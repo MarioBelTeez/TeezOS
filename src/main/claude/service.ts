@@ -266,6 +266,9 @@ export class ClaudeSession {
 			// the app behaves like their terminal rather than a bare agent.
 			settingSources: ["user", "project", "local"],
 			includePartialMessages: true,
+			// Opt in to the CLI's running/idle signal: it is how the window knows a turn is over
+			// when messages sent mid-turn were folded into it.
+			env: { ...process.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" },
 			permissionMode: this.#permissionMode,
 			canUseTool: this.#canUseTool,
 			stderr: (data: string) => this.#recordStderr(data),

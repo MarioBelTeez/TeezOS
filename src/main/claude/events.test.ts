@@ -324,3 +324,17 @@ describe("EventConverter — subagents, context use and compaction", () => {
 		expect(end).toMatchObject({ kind: "turn-end", context: { used: 20000, window: 200000 } });
 	});
 });
+
+describe("EventConverter session state", () => {
+	test("the CLI's idle and running signals become session-state events", () => {
+		const c = new EventConverter();
+		expect(c.push({ type: "system", subtype: "session_state_changed", state: "idle", session_id: "s" })).toEqual([{ kind: "session-state", sessionId: "s", state: "idle" }]);
+		expect(c.push({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" })).toEqual([{ kind: "session-state", sessionId: "s", state: "running" }]);
+	});
+
+	test("requires_action and unknown states are ignored", () => {
+		const c = new EventConverter();
+		expect(c.push({ type: "system", subtype: "session_state_changed", state: "requires_action", session_id: "s" })).toEqual([]);
+		expect(c.push({ type: "system", subtype: "session_state_changed", session_id: "s" })).toEqual([]);
+	});
+});

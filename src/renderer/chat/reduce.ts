@@ -307,6 +307,15 @@ export function reduceChat(chat: ChatView, event: UiEvent): ChatView {
 			);
 		}
 
+		case "session-state":
+			// Idle is the truth: messages typed while the agent worked were folded into one turn, so
+			// `pending` (one per message) may never come back to zero on its own.
+			if (event.state === "idle") {
+				if (!chat.running && chat.pending === 0) return chat;
+				return { ...chat, cards: expireApprovals(chat.cards), running: false, pending: 0, streamingId: null };
+			}
+			return chat.running ? chat : { ...chat, running: true, pending: Math.max(1, chat.pending) };
+
 		case "turn-cancelled":
 			// Stop interrupts the turn and drops anything queued behind it.
 			return withCard(

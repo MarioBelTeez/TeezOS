@@ -75,6 +75,16 @@ export type UiEvent =
 			readonly context: ContextUse | null;
 	  }
 	| {
+			/**
+			 * The CLI says it is running or idle: the one authoritative turn-over signal.
+			 * Messages sent while it works are coalesced into the running turn, so
+			 * counting one turn-end per message would leave the chat "working" for good.
+			 */
+			readonly kind: "session-state";
+			readonly sessionId: string;
+			readonly state: "running" | "idle";
+	  }
+	| {
 			readonly kind: "compacted";
 			readonly sessionId: string;
 			readonly trigger: "manual" | "auto";
@@ -171,6 +181,10 @@ export class EventConverter {
 	#system(message: Bag, sessionId: string): UiEvent[] {
 		const subtype = str(message["subtype"]);
 		if (subtype === "compact_boundary") return this.#compacted(message, sessionId);
+		if (subtype === "session_state_changed") {
+			const state = str(message["state"]);
+			return state === "idle" || state === "running" ? [{ kind: "session-state", sessionId, state }] : [];
+		}
 		// hook_started / hook_response / status carry nothing the UI draws.
 		if (subtype !== "init") return [];
 

@@ -232,3 +232,42 @@ describe("applyPause", () => {
 		expect(chat.cards.at(-1)).toMatchObject({ kind: "notice", text: "Continued automatically after the limit reset" });
 	});
 });
+
+describe("session-state", () => {
+	const end: UiEvent = { kind: "turn-end", sessionId: "s", ok: true, text: "done", durationMs: 1, numTurns: 1, costUsd: 0, context: null };
+	const idle: UiEvent = { kind: "session-state", sessionId: "s", state: "idle" };
+
+	test("messages typed while the agent worked are folded into one turn: idle still ends the chat's working state", () => {
+		// Four messages, one coalesced turn: one turn-end, so `pending` stays at 3.
+		let chat = addUserMessage(EMPTY_CHAT, "first");
+		for (const text of ["second", "third", "fourth"]) chat = addUserMessage(chat, text);
+		chat = reduceChat(chat, end);
+		expect(chat.running).toBe(true);
+		expect(chat.pending).toBe(3);
+
+		chat = reduceChat(chat, idle);
+		expect(chat.running).toBe(false);
+		expect(chat.pending).toBe(0);
+	});
+
+	test("idle expires an approval nobody answered", () => {
+		let chat = addApproval(addUserMessage(EMPTY_CHAT, "ask"), { id: "r1", toolName: "AskUserQuestion", input: {} });
+		chat = reduceChat(chat, idle);
+		expect(chat.cards.find((c) => c.kind === "approval")).toMatchObject({ decision: "expired" });
+	});
+
+	test("idle on a chat that is already idle changes nothing", () => {
+		expect(reduceChat(EMPTY_CHAT, idle)).toBe(EMPTY_CHAT);
+	});
+
+	test("running marks the chat working again, with at least one turn pending", () => {
+		const chat = reduceChat(EMPTY_CHAT, { kind: "session-state", sessionId: "s", state: "running" });
+		expect(chat.running).toBe(true);
+		expect(chat.pending).toBe(1);
+	});
+
+	test("running on a chat that is already working leaves its count alone", () => {
+		const working = addUserMessage(addUserMessage(EMPTY_CHAT, "a"), "b");
+		expect(reduceChat(working, { kind: "session-state", sessionId: "s", state: "running" })).toBe(working);
+	});
+});
