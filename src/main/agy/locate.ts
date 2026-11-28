@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { normaliseAgyUsage, type AgyUsage } from "../../shared/usage.ts";
+import { agyLaunch } from "./launch.ts";
 
 /**
  * Where Antigravity's CLI lives, and which models it offers.
@@ -50,7 +51,8 @@ let cached: Promise<AgyModel[]> | null = null;
 
 export function listModels(agyPath: string): Promise<AgyModel[]> {
 	cached ??= new Promise((resolve) => {
-		execFile(agyPath, ["models"], { timeout: 30_000, windowsHide: true, encoding: "utf8" }, (error, stdout) => {
+		const launch = agyLaunch(agyPath, ["models"], process.platform, process.env["ComSpec"]);
+		execFile(launch.file, [...launch.args], { timeout: 30_000, windowsHide: true, windowsVerbatimArguments: launch.verbatim, encoding: "utf8" }, (error, stdout) => {
 			const models = error ? [] : parseModels(stdout);
 			if (error || models.length === 0) cached = null; // try again next time rather than caching a failure or an unauthenticated empty list
 			resolve(models);
@@ -61,10 +63,11 @@ export function listModels(agyPath: string): Promise<AgyModel[]> {
 
 export function fetchAgyUsage(agyPath: string): Promise<AgyUsage | null> {
 	return new Promise((resolve) => {
+		const launch = agyLaunch(agyPath, ["-p", "/usage", "--output-format", "json"], process.platform, process.env["ComSpec"]);
 		execFile(
-			agyPath,
-			["-p", "/usage", "--output-format", "json"],
-			{ timeout: 20_000, windowsHide: true, encoding: "utf8" },
+			launch.file,
+			[...launch.args],
+			{ timeout: 20_000, windowsHide: true, windowsVerbatimArguments: launch.verbatim, encoding: "utf8" },
 			(error, stdout) => {
 				if (error || !stdout) {
 					resolve(null);
