@@ -168,6 +168,20 @@ export function applyPause(chat: ChatView, change: PauseChange): ChatView {
 	}
 }
 
+/**
+ * Claude's AskUserQuestion arrives twice: as the tool call and as the approval
+ * request that waits for the answer. Both draw the same question card, so the
+ * tool call is dropped when its approval card is there.
+ */
+export function withoutDuplicateQuestions(cards: readonly Card[]): readonly Card[] {
+	const asked = new Set<string>();
+	for (const card of cards) {
+		if (card.kind === "approval" && card.toolName === "AskUserQuestion") asked.add(JSON.stringify(card.input["questions"]));
+	}
+	if (asked.size === 0) return cards;
+	return cards.filter((card) => !(card.kind === "tool" && card.name === "AskUserQuestion" && asked.has(JSON.stringify(card.input["questions"]))));
+}
+
 export function addApproval(chat: ChatView, request: ApprovalRequest): ChatView {
 	return withCard(chat, (id) => ({
 		id,

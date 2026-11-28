@@ -5,7 +5,7 @@ import { useChats, type Chat } from "../state/chats.ts";
 import { useSettings } from "../state/settings.ts";
 import { useUi } from "../state/ui.ts";
 import { useEditor } from "../state/editor.ts";
-import type { PauseView } from "./reduce.ts";
+import { withoutDuplicateQuestions, type PauseView } from "./reduce.ts";
 import { CardView, type CardActions } from "./Cards.tsx";
 import { useTerminals } from "../terminal/TerminalDock.tsx";
 import { revealPanel } from "../shell/dock-actions.ts";
@@ -262,7 +262,7 @@ function ChatBody({ chat, workspace }: { readonly chat: Chat; readonly workspace
 						<p className="mt-1 font-mono text-[length:var(--chat-meta)] text-muted/70">Type @ to mention a file · Enter to send</p>
 					</div>
 				) : null}
-				{chat.cards.map((card) => (
+				{withoutDuplicateQuestions(chat.cards).map((card) => (
 					<CardView key={card.id} card={card} agentName={agentName(chat.agent)} actions={actions} streaming={card.id === chat.streamingId} />
 				))}
 				{chat.running && !chat.streamingId ? (
