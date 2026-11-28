@@ -54,7 +54,7 @@ describe("parseSubagentLaunch", () => {
 describe("unwrapTranscriptArgs", () => {
 	test("unwraps JSON-encoded strings, arrays, and objects while keeping plain values", () => {
 		const unwrapped = unwrapTranscriptArgs({
-			Path: '"C:\\\\Users\\\\rayan\\\\file.ts"',
+			Path: '"C:\\\\Users\\\\user\\\\file.ts"',
 			List: '["a","b"]',
 			Nested: '{"ok":true}',
 			Plain: "hello world",
@@ -63,7 +63,7 @@ describe("unwrapTranscriptArgs", () => {
 			Flag: true,
 		});
 		expect(unwrapped).toEqual({
-			Path: "C:\\Users\\rayan\\file.ts",
+			Path: "C:\\Users\\user\\file.ts",
 			List: ["a", "b"],
 			Nested: { ok: true },
 			Plain: "hello world",

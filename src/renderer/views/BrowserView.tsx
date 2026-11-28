@@ -51,7 +51,7 @@ export function BrowserView(): React.JSX.Element {
 	const page = useRef<HTMLDivElement>(null);
 	const active = tabs.find((t) => t.id === activeId) ?? null;
 
-	// First show in this run: the pinned sites (BelTeez Mail), else the home page.
+	// First show in this run: the pinned sites, else the home page.
 	useEffect(() => {
 		if (useBrowser.getState().pinsOpened) return;
 		useBrowser.setState({ pinsOpened: true });

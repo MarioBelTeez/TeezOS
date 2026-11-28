@@ -10,7 +10,7 @@ describe("safeMarkdownUrl", () => {
 		["docs/setup.md", "href", "docs/setup.md"],
 		["https://example.com/x.png", "src", "https://example.com/x.png"],
 		["data:image/png;base64,AAAA", "src", "data:image/png;base64,AAAA"],
-		["file:///C:/Users/rayan/Downloads/doc.pdf", "href", "file:///C:/Users/rayan/Downloads/doc.pdf"],
+		["file:///C:/Users/user/Downloads/doc.pdf", "href", "file:///C:/Users/user/Downloads/doc.pdf"],
 	])("keeps %s as %s", (url, key, expected) => {
 		expect(safeMarkdownUrl(url, key)).toBe(expected);
 	});

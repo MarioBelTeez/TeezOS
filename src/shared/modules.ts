@@ -25,7 +25,7 @@ export const DEFAULT_MODULES: Modules = {
 	terminal: { enabled: true, fontSize: 12.5, shell: "auto", cursorBlink: true },
 	brain: { enabled: true, repel: 190, linkDistance: 70, gravity: 0.05, labels: "zoom", colorByFolder: true },
 	feed: { enabled: true },
-	browser: { enabled: true, home: "https://duckduckgo.com", pins: [{ title: "BelTeez Mail", url: "https://privateemail.com" }] },
+	browser: { enabled: true, home: "https://duckduckgo.com", pins: [] },
 	agents: { enabled: true },
 	canvas: { enabled: true },
 	server: { enabled: false },
