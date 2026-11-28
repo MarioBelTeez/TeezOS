@@ -18,7 +18,7 @@ export function StatusBar(): React.JSX.Element {
 	const changes = git ? Object.keys(git.files).length : 0;
 
 	return (
-		<footer className="flex h-6 shrink-0 items-center justify-between border-t border-border bg-black/50 px-2 font-mono text-[10.5px] text-muted">
+		<footer className="flex h-6 shrink-0 items-center justify-between border-t border-border bg-inset/50 px-2 font-mono text-[10.5px] text-muted">
 			<div className="flex min-w-0 items-center gap-3">
 				{git ? (
 					<button

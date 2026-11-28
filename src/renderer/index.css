@@ -36,6 +36,9 @@
 	--color-amber: #f5a524;
 	/* Text on a solid accent fill; set per theme (src/shared/themes.ts). */
 	--color-on-red: #ffffff;
+	/* A recessed strip (status bar, composer, search boxes): black on dark themes, a darker tint on light ones. */
+	--color-inset: #000000;
+	--color-inset-rgb: 0 0 0;
 
 	--font-display: "Bebas Neue", "Arial Narrow", sans-serif;
 	--font-condensed: "Barlow Condensed", "Arial Narrow", sans-serif;
@@ -310,7 +313,7 @@ body {
 	text-underline-offset: 2px;
 }
 .prose-teez strong {
-	color: #fff;
+	color: var(--color-white, #fff);
 	font-weight: 700;
 }
 .prose-teez code {
@@ -385,7 +388,7 @@ body {
 	cursor: pointer;
 }
 .prose-teez a.wikilink:hover {
-	color: #fff;
+	color: var(--color-white, #fff);
 	border-bottom-color: var(--color-red);
 }
 .prose-teez a.wikilink.unresolved {
@@ -398,7 +401,7 @@ body {
 }
 .prose-teez mark {
 	background: #f5a52440;
-	color: #fff;
+	color: var(--color-white, #fff);
 	padding: 0 0.15em;
 }
 .prose-teez .callout {
@@ -483,7 +486,7 @@ textarea.input {
 .dockview-theme-dark.dockview-theme-dark {
 	/* Groups are see-through, so the red light on the body reaches the panels; headers sit darker above them. */
 	--dv-group-view-background-color: transparent;
-	--dv-tabs-and-actions-container-background-color: rgb(0 0 0 / 0.45);
+	--dv-tabs-and-actions-container-background-color: rgb(var(--color-inset-rgb) / 0.45);
 	--dv-tabs-and-actions-container-height: 32px;
 	--dv-tabs-and-actions-container-font-size: 12px;
 	--dv-activegroup-visiblepanel-tab-background-color: var(--color-surface-2);
@@ -502,7 +505,7 @@ textarea.input {
 	--dv-drag-over-border: 1px solid var(--color-red);
 	--dv-edge-dock-indicator-color: var(--color-red);
 	--dv-active-sash-color: var(--color-red);
-	--dv-icon-hover-background-color: rgb(255 255 255 / 0.06);
+	--dv-icon-hover-background-color: color-mix(in srgb, var(--color-white) 6%, transparent);
 	--dv-floating-border: 1px solid var(--color-border);
 	--dv-floating-titlebar-background-color: var(--color-surface);
 	--dv-context-menu-background-color: var(--color-surface-2);

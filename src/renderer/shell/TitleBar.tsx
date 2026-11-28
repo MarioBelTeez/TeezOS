@@ -32,7 +32,7 @@ export function TitleBar(): React.JSX.Element {
 			<button
 				type="button"
 				onClick={() => openPalette("files")}
-				className="no-drag my-2 flex w-[min(300px,24vw)] shrink-0 items-center gap-2 border border-border bg-black/40 px-2 font-mono text-[11px] text-muted transition-[color,border-color,box-shadow] hover:border-red/60 hover:text-text hover:shadow-[0_0_14px_var(--color-glow)]"
+				className="no-drag my-2 flex w-[min(300px,24vw)] shrink-0 items-center gap-2 border border-border bg-inset/40 px-2 font-mono text-[11px] text-muted transition-[color,border-color,box-shadow] hover:border-red/60 hover:text-text hover:shadow-[0_0_14px_var(--color-glow)]"
 			>
 				<Search size={12} />
 				<span className="flex-1 truncate text-left">

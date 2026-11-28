@@ -55,7 +55,7 @@ export function PresetPicker(): React.JSX.Element {
 						finish(false);
 					}
 				}}
-				className="no-drag my-2 w-48 shrink-0 border border-red/60 bg-black/40 px-2 font-mono text-[11px] text-text outline-none shadow-[0_0_14px_var(--color-glow)]"
+				className="no-drag my-2 w-48 shrink-0 border border-red/60 bg-inset/40 px-2 font-mono text-[11px] text-text outline-none shadow-[0_0_14px_var(--color-glow)]"
 			/>
 		);
 	}

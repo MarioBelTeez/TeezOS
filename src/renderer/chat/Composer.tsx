@@ -234,7 +234,7 @@ export function Composer({
 	};
 
 	return (
-		<footer ref={footer} className="relative shrink-0 border-t border-border bg-black/20 p-3">
+		<footer ref={footer} className="relative shrink-0 border-t border-border bg-inset/20 p-3">
 			{/* Plan limits on the left, this chat's context on the right, when there is room for them. */}
 			<UsageRails
 				row={footer}

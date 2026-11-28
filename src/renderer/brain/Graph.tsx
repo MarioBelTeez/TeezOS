@@ -261,7 +261,7 @@ export function Graph({
 
 			// Links
 			context.lineWidth = 1 / view.k;
-			context.strokeStyle = "rgba(255,255,255,0.08)";
+			context.strokeStyle = `color-mix(in srgb, ${accent.text} 8%, transparent)`;
 			context.beginPath();
 			for (const link of links) {
 				const s = typeof link.source === "object" && link.source !== null ? link.source : null;
@@ -331,7 +331,7 @@ export function Graph({
 				if (alpha <= 0.01) continue;
 
 				context.globalAlpha = alpha;
-				context.fillStyle = isHovered ? "#ffffff" : "rgba(245,240,242,0.78)";
+				context.fillStyle = isHovered ? accent.text : `color-mix(in srgb, ${accent.text} 78%, transparent)`;
 				context.fillText(node.title, node.x ?? 0, (node.y ?? 0) + node.radius + 2 / view.k);
 			}
 			context.globalAlpha = 1;

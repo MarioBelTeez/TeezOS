@@ -28,7 +28,7 @@ Electron + React + TypeScript. Windows first, Linux from source. MIT licensed.
 | **Automations** *(optional)* | Scheduled Claude Code jobs on an always-on server via `runner/` |
 
 Every module can be turned off in Settings, and you can arrange the panels into desks, one per project.
-Six dark themes ship with it (Settings → General → Appearance).
+Eight themes ship with it, six dark and two light (Settings → General → Appearance).
 
 <table>
   <tr>
@@ -37,7 +37,7 @@ Six dark themes ship with it (Settings → General → Appearance).
   </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/feed.png" alt="Feed the Brain: paste a link and a model files it into your vault"><br><sub><b>Feed</b>: turn a link into notes in your vault</sub></td>
-    <td width="50%"><img src="docs/screenshots/themes.png" alt="Settings with six dark themes"><br><sub><b>Themes</b>: six dark palettes</sub></td>
+    <td width="50%"><img src="docs/screenshots/themes.png" alt="Settings with the theme picker"><br><sub><b>Themes</b>: dark and light palettes</sub></td>
   </tr>
 </table>
 

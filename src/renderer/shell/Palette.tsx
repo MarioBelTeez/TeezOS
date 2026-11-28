@@ -116,7 +116,7 @@ export function Palette(): React.JSX.Element | null {
 						if (event.key === "Enter") choose(rows[selected]);
 					}}
 					placeholder={commandMode ? "Run a command…" : workspace ? `Find a file in ${workspace.name} — or > for commands` : "Pin a folder first"}
-					className="border-b border-red/30 bg-black/40 px-3 py-2.5 font-mono text-[13px] text-text outline-none placeholder:text-muted/70"
+					className="border-b border-red/30 bg-inset/40 px-3 py-2.5 font-mono text-[13px] text-text outline-none placeholder:text-muted/70"
 					spellCheck={false}
 				/>
 				<div ref={list} className="min-h-0 overflow-y-auto py-1">

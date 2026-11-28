@@ -7,7 +7,7 @@ import JsonWorker from "monaco-editor/language/json/json.worker?worker";
 import CssWorker from "monaco-editor/language/css/css.worker?worker";
 import HtmlWorker from "monaco-editor/language/html/html.worker?worker";
 import TsWorker from "monaco-editor/language/typescript/ts.worker?worker";
-import { DEFAULT_THEME_ID, themeById, type ThemeTokens } from "../../shared/themes.ts";
+import { DEFAULT_THEME_ID, themeById, type Theme } from "../../shared/themes.ts";
 import { THEME_EVENT, currentThemeId } from "../theme.ts";
 
 /**
@@ -38,23 +38,26 @@ self.MonacoEnvironment = {
 };
 
 /** (Re)defines the editor theme from the app theme; called again when the theme changes. */
-export function applyEditorTheme(t: ThemeTokens): void {
+export function applyEditorTheme(theme: Theme): void {
+	const t = theme.tokens;
+	const light = theme.scheme === "light";
+	const keyword = (light ? t.red : t.redHot).slice(1);
 	monaco.editor.defineTheme("belteez", {
-		base: "vs-dark",
+		base: light ? "vs" : "vs-dark",
 		inherit: true,
 		rules: [
-			{ token: "comment", foreground: "7d6a73", fontStyle: "italic" },
-			{ token: "keyword", foreground: t.redHot.slice(1) },
-			{ token: "string", foreground: "e9b8c4" },
-			{ token: "number", foreground: "f5a524" },
-			{ token: "regexp", foreground: "f5a524" },
+			{ token: "comment", foreground: light ? "8a7b82" : "7d6a73", fontStyle: "italic" },
+			{ token: "keyword", foreground: keyword },
+			{ token: "string", foreground: light ? "9a3412" : "e9b8c4" },
+			{ token: "number", foreground: light ? "b45309" : "f5a524" },
+			{ token: "regexp", foreground: light ? "b45309" : "f5a524" },
 			{ token: "type", foreground: t.text.slice(1), fontStyle: "bold" },
 			{ token: "type.identifier", foreground: t.text.slice(1) },
 			{ token: "delimiter", foreground: t.muted.slice(1) },
-			{ token: "tag", foreground: t.redHot.slice(1) },
-			{ token: "attribute.name", foreground: "e2c08d" },
-			{ token: "attribute.value", foreground: "e9b8c4" },
-			{ token: "keyword.md", foreground: t.redHot.slice(1), fontStyle: "bold" },
+			{ token: "tag", foreground: keyword },
+			{ token: "attribute.name", foreground: light ? "92400e" : "e2c08d" },
+			{ token: "attribute.value", foreground: light ? "9a3412" : "e9b8c4" },
+			{ token: "keyword.md", foreground: keyword, fontStyle: "bold" },
 			{ token: "variable", foreground: t.text.slice(1) },
 		],
 		colors: {
@@ -95,8 +98,8 @@ export function applyEditorTheme(t: ThemeTokens): void {
 }
 
 // Follow the app theme: whatever is applied now, and every change after.
-applyEditorTheme(themeById(currentThemeId() || DEFAULT_THEME_ID).tokens);
-window.addEventListener(THEME_EVENT, () => applyEditorTheme(themeById(currentThemeId()).tokens));
+applyEditorTheme(themeById(currentThemeId() || DEFAULT_THEME_ID));
+window.addEventListener(THEME_EVENT, () => applyEditorTheme(themeById(currentThemeId())));
 
 
 // The editor has no view of the project's node_modules or tsconfig, so type

@@ -139,7 +139,7 @@ export function ChatTabs({
 	};
 
 	return (
-		<header className="flex h-9 shrink-0 items-stretch border-b border-border bg-black/30">
+		<header className="flex h-9 shrink-0 items-stretch border-b border-border bg-inset/30">
 			<div role="tablist" className="flex min-w-0 flex-1 items-stretch overflow-x-auto">
 				{tabs.map((chat) => (
 					<ChatTab

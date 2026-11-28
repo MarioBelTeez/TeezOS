@@ -10,6 +10,8 @@ import type { TerminalProfile } from "../../main/terminal/service.ts";
 import { useUi } from "../state/ui.ts";
 import { useSettings } from "../state/settings.ts";
 import { DEFAULT_MODULES } from "../../shared/modules.ts";
+import { DEFAULT_THEME_ID, themeById } from "../../shared/themes.ts";
+import { THEME_EVENT, currentThemeId } from "../theme.ts";
 import { IconButton } from "../shell/IconButton.tsx";
 import { terminalKeyHandler } from "./keys.ts";
 
@@ -70,6 +72,34 @@ const THEME = {
 	brightWhite: "#ffffff",
 };
 
+/** ANSI colours for a light ground: the dark palette's pastels would vanish on paper. */
+const LIGHT_ANSI = {
+	black: "#2a2226",
+	red: "#c8102e",
+	green: "#1f7a3d",
+	yellow: "#8a5a00",
+	blue: "#1d4ed8",
+	magenta: "#9d2c9a",
+	cyan: "#0e7490",
+	white: "#5c5156",
+	brightBlack: "#7a6e74",
+	brightRed: "#e11d48",
+	brightGreen: "#2e9e57",
+	brightYellow: "#a16207",
+	brightBlue: "#2563eb",
+	brightMagenta: "#b53eb1",
+	brightCyan: "#0891b2",
+	brightWhite: "#1f1519",
+};
+
+/** The terminal palette for the applied app theme; the dark themes keep the original one. */
+function terminalTheme(): typeof THEME {
+	const theme = themeById(currentThemeId() || DEFAULT_THEME_ID);
+	if (theme.scheme === "dark") return THEME;
+	const t = theme.tokens;
+	return { ...LIGHT_ANSI, background: t.bg, foreground: t.text, cursor: t.red, cursorAccent: t.bg, selectionBackground: `${t.red}33` };
+}
+
 function terminalOptions(): { readonly fontSize: number; readonly cursorBlink: boolean } {
 	const options = useSettings.getState().settings?.modules.terminal ?? DEFAULT_MODULES.terminal;
 	return { fontSize: options.fontSize, cursorBlink: options.cursorBlink };
@@ -87,7 +117,7 @@ function makeInstance(id: string): Instance {
 		cursorStyle: "bar",
 		scrollback: 8000,
 		allowProposedApi: false,
-		theme: THEME,
+		theme: terminalTheme(),
 	});
 	const fit = new FitAddon();
 	term.loadAddon(fit);
@@ -133,6 +163,9 @@ function wireEvents(): void {
 	wired = true;
 	useSettings.subscribe((state, previous) => {
 		if (state.settings?.modules.terminal !== previous.settings?.modules.terminal) applyTerminalOptions();
+	});
+	window.addEventListener(THEME_EVENT, () => {
+		for (const { term } of instances.values()) term.options.theme = terminalTheme();
 	});
 	window.teez.terminal.onData(({ id, data }) => instances.get(id)?.term.write(data));
 	window.teez.terminal.onExit(({ id, exitCode }) => {

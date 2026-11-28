@@ -3,8 +3,11 @@
  * (`--color-red`, `--color-bg`, …) at runtime, so every Tailwind class built
  * on them follows. Palettes match SteamFamTrack's Themes so the two apps agree.
  *
- * Dark themes only: the glass panels, glows and vignette are designed for a
- * dark ground, and a light theme needs its own pass over them.
+ * Each theme is "dark" or "light". A light theme also swaps Tailwind's
+ * `--color-white` for its text colour, so the many `text-white` emphasis
+ * classes and `bg-white/5` hover tints turn dark-on-light instead of
+ * vanishing. Anything that paints its own colours (the editor, the terminal,
+ * the Brain graph) reads `scheme` and picks a palette for it.
  */
 
 export const THEME_IDS = [
@@ -14,6 +17,8 @@ export const THEME_IDS = [
 	"catppuccin-mocha",
 	"nord-frost",
 	"clean-dark",
+	"belteez-paper",
+	"catppuccin-latte",
 ] as const;
 
 export type ThemeId = (typeof THEME_IDS)[number];
@@ -36,13 +41,22 @@ export type ThemeTokens = {
 	readonly text: string;
 };
 
-export type Theme = { readonly id: ThemeId; readonly name: string; readonly tagline: string; readonly tokens: ThemeTokens };
+export type ThemeScheme = "dark" | "light";
+
+export type Theme = {
+	readonly id: ThemeId;
+	readonly name: string;
+	readonly tagline: string;
+	readonly scheme: ThemeScheme;
+	readonly tokens: ThemeTokens;
+};
 
 export const THEMES: readonly Theme[] = [
 	{
 		id: "belteez-crimson",
 		name: "BelTeez Crimson",
 		tagline: "The original: signature red on obsidian",
+		scheme: "dark",
 		tokens: {
 			red: "#e8002d",
 			redHot: "#ff1744",
@@ -60,11 +74,12 @@ export const THEMES: readonly Theme[] = [
 		id: "steam-blue",
 		name: "Steam Deck Blue",
 		tagline: "Big Picture navy and electric sky blue",
+		scheme: "dark",
 		tokens: {
 			red: "#1a9fff",
 			redHot: "#47b5ff",
 			redRgb: "26 159 255",
-			onRed: "#ffffff",
+			onRed: "#07121b",
 			bg: "#0d131a",
 			surface: "#151f2b",
 			surface2: "#1c2a3b",
@@ -77,6 +92,7 @@ export const THEMES: readonly Theme[] = [
 		id: "midnight-blurple",
 		name: "Midnight Blurple",
 		tagline: "Cozy indigo with crisp blurple highlights",
+		scheme: "dark",
 		tokens: {
 			red: "#7c6bff",
 			redHot: "#9485ff",
@@ -94,6 +110,7 @@ export const THEMES: readonly Theme[] = [
 		id: "catppuccin-mocha",
 		name: "Catppuccin Violet",
 		tagline: "Soothing dark crust with pastel mauve",
+		scheme: "dark",
 		tokens: {
 			red: "#cba6f7",
 			redHot: "#dec2ff",
@@ -111,6 +128,7 @@ export const THEMES: readonly Theme[] = [
 		id: "nord-frost",
 		name: "Nord Frost",
 		tagline: "Low-strain arctic slate and glacier blue",
+		scheme: "dark",
 		tokens: {
 			red: "#88c0d0",
 			redHot: "#a3d4e2",
@@ -128,6 +146,7 @@ export const THEMES: readonly Theme[] = [
 		id: "clean-dark",
 		name: "Obsidian Dark",
 		tagline: "Neutral carbon with electric cyan",
+		scheme: "dark",
 		tokens: {
 			red: "#38bdf8",
 			redHot: "#7dd3fc",
@@ -139,6 +158,42 @@ export const THEMES: readonly Theme[] = [
 			border: "#27272f",
 			muted: "#a1a1aa",
 			text: "#fafafa",
+		},
+	},
+	{
+		id: "belteez-paper",
+		name: "BelTeez Paper",
+		tagline: "The signature red on warm paper",
+		scheme: "light",
+		tokens: {
+			red: "#c8102e",
+			redHot: "#e11d48",
+			redRgb: "200 16 46",
+			onRed: "#ffffff",
+			bg: "#f6f2ef",
+			surface: "#ffffff",
+			surface2: "#efe9e5",
+			border: "#d9cec8",
+			muted: "#6b5b62",
+			text: "#1f1519",
+		},
+	},
+	{
+		id: "catppuccin-latte",
+		name: "Catppuccin Latte",
+		tagline: "Soft cream with a mauve accent",
+		scheme: "light",
+		tokens: {
+			red: "#8839ef",
+			redHot: "#7287fd",
+			redRgb: "136 57 239",
+			onRed: "#ffffff",
+			bg: "#eff1f5",
+			surface: "#e6e9ef",
+			surface2: "#dce0e8",
+			border: "#ccd0da",
+			muted: "#5c5f77",
+			text: "#4c4f69",
 		},
 	},
 ];
@@ -173,5 +228,10 @@ export function themeVars(theme: Theme): Readonly<Record<string, string>> {
 		"--color-text": t.text,
 		"--color-glow": `rgb(${t.redRgb} / 0.42)`,
 		"--color-glass": `rgb(${hexToRgb(t.surface)} / 0.72)`,
+		// Light themes turn Tailwind's white into the text colour (see the header).
+		"--color-white": theme.scheme === "light" ? t.text : "#ffffff",
+		"--color-inset": theme.scheme === "light" ? t.border : "#000000",
+		"--color-inset-rgb": theme.scheme === "light" ? hexToRgb(t.border) : "0 0 0",
+		"color-scheme": theme.scheme,
 	};
 }

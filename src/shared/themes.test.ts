@@ -2,6 +2,20 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { DEFAULT_THEME_ID, THEME_IDS, THEMES, isThemeId, themeById, themeVars } from "./themes.ts";
 
+/** WCAG relative luminance contrast of two "#rrggbb" colours. */
+function contrast(a: string, b: string): number {
+	const lum = (hex: string): number => {
+		const n = Number.parseInt(hex.slice(1), 16);
+		const [r, g, bl] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => {
+			const v = c / 255;
+			return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+		});
+		return 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (bl ?? 0);
+	};
+	const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+	return ((hi ?? 0) + 0.05) / ((lo ?? 0) + 0.05);
+}
+
 describe("themes", () => {
 	test("BelTeez Crimson is the default and every listed id has a theme", () => {
 		expect(DEFAULT_THEME_ID).toBe("belteez-crimson");
@@ -35,8 +49,39 @@ describe("themes", () => {
 	});
 
 	test("pastel accents get dark text on top, so solid buttons stay readable", () => {
-		for (const id of ["catppuccin-mocha", "nord-frost", "clean-dark"] as const) {
+		for (const id of ["steam-blue", "catppuccin-mocha", "nord-frost", "clean-dark"] as const) {
 			expect(themeById(id).tokens.onRed).not.toBe("#ffffff");
+		}
+	});
+});
+
+describe("light themes", () => {
+	test("there are light themes and they are flagged as such", () => {
+		expect(THEMES.filter((t) => t.scheme === "light").map((t) => t.id)).toEqual(["belteez-paper", "catppuccin-latte"]);
+		expect(themeById("belteez-crimson").scheme).toBe("dark");
+	});
+
+	test("a light theme turns Tailwind white into its text colour; a dark one keeps it white", () => {
+		expect(themeVars(themeById("belteez-paper"))["--color-white"]).toBe("#1f1519");
+		expect(themeVars(themeById("nord-frost"))["--color-white"]).toBe("#ffffff");
+	});
+
+	test("a light theme tints recessed strips with its border colour; a dark one keeps them black", () => {
+		expect(themeVars(themeById("belteez-paper"))["--color-inset"]).toBe("#d9cec8");
+		expect(themeVars(themeById("belteez-crimson"))["--color-inset"]).toBe("#000000");
+	});
+
+	test("every theme tells the browser its colour scheme", () => {
+		for (const t of THEMES) expect(themeVars(t)["color-scheme"], t.id).toBe(t.scheme);
+	});
+
+	test("text, muted text and accent-button text are readable on every theme", () => {
+		for (const { id, tokens: t } of THEMES) {
+			expect(contrast(t.text, t.bg), `${id} text on bg`).toBeGreaterThanOrEqual(7);
+			expect(contrast(t.muted, t.surface), `${id} muted on surface`).toBeGreaterThanOrEqual(4.5);
+			expect(contrast(t.muted, t.bg), `${id} muted on bg`).toBeGreaterThanOrEqual(4.5);
+			// Button labels are bold, uppercase and large: the 3:1 bar for large text.
+			expect(contrast(t.onRed, t.red), `${id} text on accent`).toBeGreaterThanOrEqual(3);
 		}
 	});
 });
