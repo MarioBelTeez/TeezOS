@@ -99,6 +99,7 @@ export function FeedView(): React.JSX.Element {
 				<EngineBar />
 				{hasGroq === false ? <GroqBanner /> : null}
 				<Composer />
+				<PendingDrafts />
 				<h2 className="mt-8 mb-2 font-condensed text-xs uppercase tracking-[0.3em] text-muted">Queue</h2>
 				{ordered.length === 0 ? (
 					<p className="font-mono text-xs text-muted">Nothing fed yet.</p>
@@ -495,6 +496,39 @@ function Results({ item }: { readonly item: FeedItem }): React.JSX.Element {
 				</div>
 			))}
 		</div>
+	);
+}
+
+/**
+ * Every skill draft on disk still waiting for review, wherever the job ran.
+ * Jobs fed from the phone run on the server and reach this PC through git,
+ * so they never sit in this queue; without this list their drafts went unseen.
+ * Install still goes through the same review dialog.
+ */
+function PendingDrafts(): React.JSX.Element | null {
+	const pending = useFeed((s) => s.pending);
+	const { install, discard } = useFeed.getState();
+	if (pending.length === 0) return null;
+	return (
+		<section aria-label="Skill drafts waiting for review" className="mt-8">
+			<h2 className="mb-2 font-condensed text-xs uppercase tracking-[0.3em] text-red-hot">
+				Skill drafts waiting for review ({pending.length})
+			</h2>
+			<ul className="flex flex-col gap-1 bg-surface p-3 ring-1 ring-red/40">
+				{pending.map((name) => (
+					<li key={name} className="flex items-center gap-2 font-mono text-[12px]">
+						<Sparkles size={12} className="shrink-0 text-red-hot" />
+						<span className="min-w-0 flex-1 truncate">{name}</span>
+						<button type="button" onClick={() => void install(name)} className="px-2 ring-1 ring-border hover:text-red-hot">
+							Review
+						</button>
+						<button type="button" onClick={() => void discard(name)} className="px-2 text-muted ring-1 ring-border hover:text-text">
+							Discard
+						</button>
+					</li>
+				))}
+			</ul>
+		</section>
 	);
 }
 

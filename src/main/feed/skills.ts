@@ -193,6 +193,33 @@ async function readDraft(vault: string, name: string): Promise<ReadDraft | { ok:
 	return { ok: true, dirs: listed.dirs, contents, skillMd, digest: hash.digest("hex") };
 }
 
+/**
+ * Drafts waiting for review: folders in `thinking/skill-drafts/` with a
+ * SKILL.md whose skill is not installed yet. Read from disk, not from the
+ * queue, so drafts a phone or server feed job wrote (and git brought here)
+ * show up too. Links are never followed; the review itself still checks
+ * everything again before anything is installed.
+ */
+export async function pendingDrafts(vault: string): Promise<readonly string[]> {
+	const root = draftsRoot(vault);
+	if ((await kind(root)) !== "dir" || !(await isExactly(vault, root, ["thinking", "skill-drafts"]))) return [];
+	let entries;
+	try {
+		entries = await readdir(root, { withFileTypes: true });
+	} catch {
+		return [];
+	}
+	const waiting: string[] = [];
+	for (const entry of entries) {
+		// A junction or symlink is not a directory here (lstat semantics).
+		if (!entry.isDirectory() || !isSkillName(entry.name)) continue;
+		if ((await kind(join(root, entry.name, "SKILL.md"))) !== "file") continue;
+		if ((await kind(join(vault, ".claude", "skills", entry.name))) !== null) continue;
+		waiting.push(entry.name);
+	}
+	return waiting.sort();
+}
+
 /** What the user confirms before an install: SKILL.md, every file, and a digest that pins this exact version. */
 export async function previewDraft(vault: string, name: string): Promise<DraftPreview> {
 	const draft = await readDraft(vault, name);

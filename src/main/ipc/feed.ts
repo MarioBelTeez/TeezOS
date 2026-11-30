@@ -7,7 +7,7 @@ import type { SettingsStore } from "../settings/store.ts";
 import type { SecretStore } from "../settings/secrets.ts";
 import { FeedRunner } from "../feed/runner.ts";
 import { commitFeedNotes } from "../feed/commit.ts";
-import { DIGEST, discardDraft, installSkill, isSkillName, previewDraft, type DraftPreview, type SkillResult } from "../feed/skills.ts";
+import { DIGEST, discardDraft, installSkill, isSkillName, pendingDrafts, previewDraft, type DraftPreview, type SkillResult } from "../feed/skills.ts";
 import { jobFolders, liveReadSource } from "../feed/live.ts";
 import { createEngineService, defaultModel } from "../feed/engines/service.ts";
 import { findFiledSource, scanSourceNotes } from "../feed/history.ts";
@@ -65,6 +65,7 @@ const CHANNELS = [
 	"feed:preview-skill",
 	"feed:install-skill",
 	"feed:discard-skill",
+	"feed:pending-skills",
 	"feed:has-groq",
 	"feed:set-groq",
 	"feed:has-gemini",
@@ -185,6 +186,11 @@ export function registerFeedIpc(
 		return skillAction<SkillResult>((vault, valid) => installSkill(vault, valid, digest))(event, name);
 	});
 	ipcMain.handle("feed:discard-skill", skillAction<SkillResult>(discardDraft));
+	// Every draft on disk still waiting for review, wherever the job ran (phone, server, this PC).
+	ipcMain.handle("feed:pending-skills", async (): Promise<readonly string[]> => {
+		const vault = store.get().vaultPath;
+		return vault ? pendingDrafts(vault) : [];
+	});
 
 	const setKey = (name: "groq" | "gemini", valid: (value: unknown) => boolean, hint: string) => (_event: unknown, key: unknown): KeyResult => {
 		const value = typeof key === "string" ? key.trim() : "";

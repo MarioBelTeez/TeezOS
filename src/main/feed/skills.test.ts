@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { discardDraft, draftRefusal, installSkill, isSkillName, previewDraft } from "./skills.ts";
+import { discardDraft, draftRefusal, installSkill, isSkillName, pendingDrafts, previewDraft } from "./skills.ts";
 
 /** Draft folders holding a SKILL.md, sorted. */
 async function listDrafts(root: string): Promise<string[]> {
@@ -195,5 +195,41 @@ describe("skills", () => {
 		expect((await discardDraft(vault, "")).ok).toBe(false);
 		expect((await discardDraft(vault, "nope")).ok).toBe(false);
 		expect(existsSync(join(vault, "thinking", "skill-drafts", "hook-pattern"))).toBe(true);
+	});
+});
+
+describe("pendingDrafts", () => {
+	const drafts = (): string => join(vault, "thinking", "skill-drafts");
+
+	test("lists drafts waiting for review, also ones another machine wrote", async () => {
+		mkdirSync(join(drafts(), "code-mode-usage"));
+		writeFileSync(join(drafts(), "code-mode-usage", "SKILL.md"), "---\nname: code-mode-usage\n---\n");
+		expect(await pendingDrafts(vault)).toEqual(["code-mode-usage", "hook-pattern"]);
+	});
+	test("leaves out installed skills, folders without SKILL.md and bad names", async () => {
+		await installSkill(vault, "hook-pattern");
+		mkdirSync(join(drafts(), "empty-draft"));
+		mkdirSync(join(drafts(), "Bad Name"));
+		writeFileSync(join(drafts(), "Bad Name", "SKILL.md"), "x");
+		writeFileSync(join(drafts(), "loose-file"), "x");
+		expect(await pendingDrafts(vault)).toEqual([]);
+	});
+	test("is empty when there is no drafts folder", async () => {
+		rmSync(drafts(), { recursive: true, force: true });
+		expect(await pendingDrafts(vault)).toEqual([]);
+	});
+	test("does not follow a linked draft", async () => {
+		const outside = mkdtempSync(join(tmpdir(), "outside-"));
+		try {
+			writeFileSync(join(outside, "SKILL.md"), "x");
+			try {
+				symlinkSync(outside, join(drafts(), "linked-draft"), "junction");
+			} catch {
+				return; // no permission to make links here; nothing to check
+			}
+			expect(await pendingDrafts(vault)).toEqual(["hook-pattern"]);
+		} finally {
+			rmSync(outside, { recursive: true, force: true });
+		}
 	});
 });

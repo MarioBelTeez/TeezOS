@@ -27,6 +27,9 @@ type FeedState = {
 	/** Source notes in the vault that a feed job wrote (for History). */
 	readonly vaultNotes: readonly VaultSource[];
 	readonly drafts: Readonly<Record<string, DraftState>>;
+	/** Drafts on disk waiting for review, from any machine (phone and server jobs too). */
+	readonly pending: readonly string[];
+	readonly refreshPending: () => Promise<void>;
 	readonly start: () => () => void;
 	readonly add: (source: string, kind: FeedKind, note: string) => Promise<boolean>;
 	readonly setGroq: (key: string) => Promise<boolean>;
@@ -53,14 +56,24 @@ export const useFeed = create<FeedState>((set, get) => ({
 	engine: null,
 	vaultNotes: [],
 	drafts: {},
+	pending: [],
+
+	refreshPending: async () => {
+		set({ pending: await window.teez.feed.pendingSkills() });
+	},
 
 	/** Loads the queue and follows it; returns the unsubscribe. */
 	start: () => {
-		const off = window.teez.feed.onChange((items) => set({ items }));
+		const off = window.teez.feed.onChange((items) => {
+			set({ items });
+			// A job that just finished may have written a draft.
+			void get().refreshPending();
+		});
 		void window.teez.feed.list().then((items) => set({ items }));
 		void get().refreshKeys();
 		void get().refreshEngine();
 		void get().refreshHistory();
+		void get().refreshPending();
 		return off;
 	},
 
@@ -131,6 +144,7 @@ export const useFeed = create<FeedState>((set, get) => ({
 		}
 		set({ drafts: { ...get().drafts, [review.name]: "installed" } });
 		toast(`Installed the ${review.name} skill.`, "success");
+		void get().refreshPending();
 	},
 
 	cancelInstall: () => {
@@ -145,6 +159,7 @@ export const useFeed = create<FeedState>((set, get) => ({
 			return;
 		}
 		set({ drafts: { ...get().drafts, [name]: "discarded" } });
+		void get().refreshPending();
 	},
 
 	/** A note the job wrote, in the Brain view. */

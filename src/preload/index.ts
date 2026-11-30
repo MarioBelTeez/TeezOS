@@ -313,6 +313,8 @@ const teez = {
 		/** Copies thinking/skill-drafts/<name> into .claude/skills/<name> if it still matches the reviewed digest; never overwrites. */
 		installSkill: (name: string, digest: string): Promise<SkillResult> => ipcRenderer.invoke("feed:install-skill", name, digest),
 		discardSkill: (name: string): Promise<SkillResult> => ipcRenderer.invoke("feed:discard-skill", name),
+		/** Names of drafts in thinking/skill-drafts still waiting for review, including ones phone or server jobs wrote. */
+		pendingSkills: (): Promise<readonly string[]> => ipcRenderer.invoke("feed:pending-skills"),
 		/** Whether a Groq key is saved; the key itself never comes back. */
 		hasGroq: (): Promise<boolean> => ipcRenderer.invoke("feed:has-groq"),
 		setGroq: (key: string): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke("feed:set-groq", key),
