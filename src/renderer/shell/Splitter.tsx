@@ -42,6 +42,11 @@ export function Splitter({
 			}}
 			onPointerUp={(event) => {
 				event.currentTarget.releasePointerCapture(event.pointerId);
+			}}
+			// Ends every drag, also one cut short (pointercancel, alt-tab, the
+			// window losing the pointer). Resetting only on pointerup left the
+			// whole window with user-select: none, so no text could be selected.
+			onLostPointerCapture={() => {
 				start.current = null;
 				document.body.style.cursor = "";
 				document.body.style.userSelect = "";
