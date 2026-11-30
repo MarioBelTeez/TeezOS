@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { agentDefaults } from "../../shared/agent-defaults.ts";
-import { ChevronDown, MessageCircleQuestionMark, SendHorizonal, Slash, Square } from "lucide-react";
+import { ChevronDown, MessageCircleQuestionMark, SendHorizonal, Slash, Smartphone, Square } from "lucide-react";
 import type { Workspace } from "../../main/settings/store.ts";
 import { CLAUDE_CHOICES, choiceOf, effortOfModelId, geminiAtEffort, modelForChoice, type Effort, type ModelChoice } from "../../shared/models.ts";
 import { effortOptions, isEffort } from "../../shared/effort.ts";
@@ -32,6 +32,7 @@ export function ComposerBar({
 	onSend,
 	onBtw,
 	onCommands,
+	onRc,
 }: {
 	readonly workspace: Workspace;
 	readonly chat: Chat | null;
@@ -39,6 +40,8 @@ export function ComposerBar({
 	readonly onSend: () => void;
 	readonly onBtw: () => void;
 	readonly onCommands: () => void;
+	/** Remote Control; null when this chat cannot be handed over (not Claude, or no turn yet). */
+	readonly onRc: (() => void) | null;
 }): React.JSX.Element {
 	const stop = useChats((s) => s.stop);
 	const menu = useUi((s) => s.composerMenu);
@@ -52,6 +55,21 @@ export function ComposerBar({
 				<MessageCircleQuestionMark size={13} />
 				<span>btw</span>
 			</BarButton>
+			{chat?.agent === "claude" ? (
+				<BarButton
+					title={
+						onRc
+							? "Remote Control (/remote-control): continue this chat on your phone or claude.ai"
+							: "Remote Control: send a first message, then the chat can go to your phone"
+					}
+					active={false}
+					disabled={!onRc || chat.running}
+					onClick={() => onRc?.()}
+				>
+					<Smartphone size={13} />
+					<span>rc</span>
+				</BarButton>
+			) : null}
 			<BarButton title="Commands (/)" active={menu === "commands"} disabled={!chat} onClick={onCommands}>
 				<Slash size={13} />
 			</BarButton>

@@ -10,8 +10,12 @@ const cli = [
 describe("mergeCommands", () => {
 	test("TeezAI's own come first and override the CLI's", () => {
 		const items = mergeCommands(cli, "claude");
-		expect(items.slice(0, 8).map((i) => i.name)).toEqual(["btw", "clear", "context", "cost", "effort", "mode", "model", "resume"]);
+		expect(items.slice(0, 9).map((i) => i.name)).toEqual(["btw", "clear", "context", "cost", "effort", "mode", "model", "remote-control", "resume"]);
 		expect(items.find((i) => i.name === "clear")?.action).toBe("clear");
+	});
+	test("/remote-control hands the chat to the phone (the SDK session has no /remote-control of its own)", () => {
+		expect(mergeCommands(cli, "claude").find((i) => i.name === "remote-control")?.action).toBe("rc");
+		expect(filterCommands(mergeCommands(cli, "claude"), "rc")[0]?.name).toBe("remote-control");
 	});
 	test("other CLI commands are inserted as text", () => {
 		const items = mergeCommands(cli, "claude");
@@ -23,7 +27,7 @@ describe("mergeCommands", () => {
 	});
 	test("CLI commands after TeezAI's are sorted by name and keep their argument hint", () => {
 		const items = mergeCommands([{ name: "review", description: "Review a PR", argumentHint: "<pr>" }, ...cli], "claude");
-		expect(items.slice(8).map((i) => i.name)).toEqual(["compact", "om-standup", "review"]);
+		expect(items.slice(9).map((i) => i.name)).toEqual(["compact", "om-standup", "review"]);
 		expect(items.find((i) => i.name === "review")?.argumentHint).toBe("<pr>");
 	});
 });

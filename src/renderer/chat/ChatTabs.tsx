@@ -5,11 +5,10 @@ import { useChats, type Chat } from "../state/chats.ts";
 import { useUi } from "../state/ui.ts";
 import { IconButton } from "../shell/IconButton.tsx";
 import { revealPanel } from "../shell/dock-actions.ts";
-import { useTerminals } from "../terminal/TerminalDock.tsx";
-import { foldHistory } from "./reduce.ts";
 import { AGENT_STYLE, agentName } from "./agent-options.ts";
 import { orderedTabs } from "./tab-order.ts";
 import { copyText, deletePastSession } from "./session-actions.ts";
+import { continueOnPhone as handOver } from "./remote-control.ts";
 
 /**
  * Every open chat of the workspace as a tab, so nothing hides behind the
@@ -18,8 +17,6 @@ import { copyText, deletePastSession } from "./session-actions.ts";
  */
 
 const TITLE_CHARS = 22;
-/** How long the app's Claude process gets to let go of a session before the CLI takes it. */
-const HANDOVER_DELAY_MS = 1500;
 const TAB_DRAG = "application/x-teez-chat-tab";
 
 type DropMark = { readonly chatId: string; readonly after: boolean };
@@ -61,32 +58,7 @@ export function ChatTabs({
 		if (neighbour) activate(workspace.id, neighbour.chatId);
 	};
 
-	/**
-	 * Hand the chat in front of you to the phone: it closes here (one process
-	 * per session) and the same session reopens in a terminal with Remote
-	 * Control on, so the Claude app shows it with its whole history. Taking it
-	 * back = close that terminal tab, then open it from Past sessions.
-	 */
-	const continueOnPhone = async (chat: Chat): Promise<void> => {
-		if (chat.running) {
-			useUi.getState().toast("Wait until Claude finishes this turn, then hand the chat over.", "error");
-			return;
-		}
-		const sessionId = chat.sessionId;
-		useChats.getState().close(chat.chatId);
-		// Let the app's own Claude process release the session before the CLI resumes it.
-		await new Promise((resolve) => setTimeout(resolve, HANDOVER_DELAY_MS));
-		revealPanel("terminal");
-		const started = await useTerminals.getState().open(workspace.id, "claude-resume-remote", undefined, sessionId);
-		if (started) {
-			useUi.getState().toast("Open the Claude app, then Code: the chat is there as TeezOS. To take it back, close that terminal tab and open it from Past sessions.");
-			return;
-		}
-		// Nothing is running it now: bring the chat back here, history and all.
-		const items = await window.teez.sessions.transcript(workspace.id, sessionId);
-		await useChats.getState().openChat(workspace.id, { agent: "claude", resume: sessionId, title: chat.title, model: chat.model, history: foldHistory(items).cards });
-		useUi.getState().toast("Could not hand the chat to your phone; it is back here.", "error");
-	};
+	const continueOnPhone = (chat: Chat): Promise<void> => handOver(workspace.id, chat);
 
 	/** Closes several tabs at once and leaves `keep` in front: one question if any is working. */
 	const closeMany = (list: readonly Chat[], keep: Chat): void => {

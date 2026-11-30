@@ -14,6 +14,7 @@ import { CommandMenu, type CommandMenuHandle } from "./CommandMenu.tsx";
 import { BtwPopover } from "./BtwPopover.tsx";
 import { ContextPopover } from "./ContextPopover.tsx";
 import { teezCommand, type CommandAction, type CommandItem } from "./commands.ts";
+import { canRemoteControl, continueOnPhone } from "./remote-control.ts";
 
 /**
  * Where a message is written: text, `@path` mentions handed over from the
@@ -139,6 +140,10 @@ export function Composer({
 			case "resume":
 				setMenu(null);
 				revealPanel("sessions");
+				return;
+			case "rc":
+				setMenu(null);
+				void continueOnPhone(workspace.id, chat);
 				return;
 		}
 	};
@@ -339,6 +344,7 @@ export function Composer({
 					onSend={submit}
 					onBtw={openBtw}
 					onCommands={openCommands}
+					onRc={canRemoteControl(chat) ? () => run("rc", "") : null}
 				/>
 			</div>
 			</div>
