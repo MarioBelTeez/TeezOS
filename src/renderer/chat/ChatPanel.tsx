@@ -12,6 +12,7 @@ import { revealPanel } from "../shell/dock-actions.ts";
 import { AGENT_STYLE, agentName } from "./agent-options.ts";
 import { SCROLL_KEYS, isReaderScroll, stickAfterChatChange, stickAfterScroll } from "./scroll.ts";
 import { ChatTabs } from "./ChatTabs.tsx";
+import { PhoneHandovers } from "./PhoneHandovers.tsx";
 import { Composer, type QuickPrompt } from "./Composer.tsx";
 import { textSizeForKey } from "./text-size.ts";
 
@@ -50,6 +51,7 @@ export function ChatPanel({
 
 	return (
 		<section data-chat-size={textSize} tabIndex={-1} onKeyDown={onKeyDown} className="flex h-full min-w-0 flex-col outline-none">
+			<PhoneHandovers workspaceId={workspace.id} />
 			<ChatTabs workspace={workspace} activeChatId={chatId ?? null} />
 			{chat ? <ChatBody chat={chat} workspace={workspace} /> : <div className="flex-1" />}
 			{chat?.pause ? <PauseBanner chatId={chat.chatId} pause={chat.pause} /> : null}
