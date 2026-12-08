@@ -33,7 +33,7 @@ describe("fileRefUrl", () => {
 		expect(fileRefUrl("src/main/index.ts", root, code)).toBe("file:///C:/Users/me/vault/src/main/index.ts");
 		expect(fileRefUrl("Downloads\\kit\\", root, code)).toBe("file:///C:/Users/me/vault/Downloads/kit/");
 		expect(fileRefUrl("C:\\Windows", null, code)).toBe("file:///C:/Windows");
-		for (const text of ["npm i -g @openai/codex", "steamft.com/wrapped", "index.ts", 'git add -- "a/b.md"', "a\nb/c.md"]) {
+		for (const text of ["npm i -g @openai/codex", "example.com/wrapped", "index.ts", 'git add -- "a/b.md"', "a\nb/c.md"]) {
 			expect(fileRefUrl(text, root, code)).toBeNull();
 		}
 	});

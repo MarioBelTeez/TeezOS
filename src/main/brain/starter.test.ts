@@ -20,6 +20,31 @@ describe("createStarterBrain", () => {
 		rmSync(dir, { recursive: true, force: true });
 	});
 
+	test("carries the working methods, and every agent is pointed at them", () => {
+		const target = path.join(dir, "Brain");
+		expect(createStarterBrain({ targetDir: target, today: "2026-12-08" }).ok).toBe(true);
+		const claude = readFileSync(path.join(target, "CLAUDE.md"), "utf-8");
+		for (const method of ["## Memory", "## Session Workflow", "## Thinking Workflow", "Atomicity", "git push"]) {
+			expect(claude).toContain(method);
+		}
+		expect(claude).toMatch(/remember/i);
+		for (const file of ["AGENTS.md", "GEMINI.md"]) {
+			expect(readFileSync(path.join(target, file), "utf-8")).toContain("CLAUDE.md");
+		}
+	});
+
+	test("ships methods only: nothing personal from the developer's own vault", () => {
+		const target = path.join(dir, "Brain");
+		createStarterBrain({ targetDir: target, today: "2026-12-08" });
+		const all = (folder: string): string[] =>
+			readdirSync(folder, { withFileTypes: true }).flatMap((entry) =>
+				entry.isDirectory() ? all(path.join(folder, entry.name)) : [readFileSync(path.join(folder, entry.name), "utf-8")],
+			);
+		const text = all(target).join("\n");
+		// No user paths, emails or project names from the developer's own setup.
+		expect(text).not.toMatch(/C:\\Users\\|@[a-z0-9-]+\.(com|it|net)|BelTeez|SteamFT|Proxmox/i);
+	});
+
 	test("generates starter brain structure and only brain/QoL skills & commands", async () => {
 		const target = path.join(dir, "TeezMind");
 		const res = createStarterBrain({

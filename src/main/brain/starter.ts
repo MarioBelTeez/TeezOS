@@ -205,22 +205,51 @@ Personal Obsidian vault — an external brain for projects, decisions, sources, 
    - \`reference/sources/\` — source notes created by **Feed the Brain** or research
    - \`thinking/\` — scratchpads, drafts, and \`thinking/skill-drafts/\`
    - \`templates/\` — note templates
+4. **Atomicity:** before writing or appending, ask whether the note covers several separate ideas. If it would have 3+ sections that make sense on their own, split it into notes that link to each other.
+5. **A note without links is a bug.** Prefer links both ways: if A links to B, B links back (concept notes may just receive backlinks).
+
+## Memory
+
+This vault is the memory. Agents forget everything between sessions; what is written here is what carries over.
+
+- When the user says **"remember …"**, write it to the matching \`brain/\` note (\`Gotchas\`, \`Patterns\`, \`Key Decisions\`, or a new topic note) with a \`[[wikilink]]\` to where it was learned. If you create a new topic note, list it in \`brain/Memories.md\`.
+- **Never keep memories in a tool's own memory folder** (such as \`~/.claude/\`): those are not in the vault, not versioned, and other agents cannot read them.
+- When the user tells you how they like to work, save it to \`brain/Working Preferences.md\` (create it if missing) and follow it from then on.
+
+## Session Workflow
+
+**Starting a substantial session:** read \`brain/North Star.md\` (goals), \`work/Index.md\` (active projects) and the \`brain/\` notes that match the topic. Ground suggestions in the North Star. \`/om-standup\` does this for you.
+
+**Ending a session:** when the user says "wrap up" (or similar), run \`/om-wrap-up\`: record what changed in the project's work note, save durable lessons to \`brain/\`, update indexes, check links and frontmatter.
+
+**Git (if this vault is a git repo):** pull before reading at the start, and finish every wrap-up with a commit and \`git push\`, so other machines see it. Stage the files you changed by name, never \`git add -A\`: another agent may have unfinished work in the same folder. Never force-push.
+
+## Thinking Workflow
+
+Use \`thinking/\` for drafts and reasoning before writing final notes. Thinking notes are scratchpads, not storage:
+
+1. Create \`thinking/YYYY-MM-DD-topic.md\` and reason there.
+2. Promote what you learned into proper notes in the right folder (one note per idea).
+3. Delete the scratchpad, or keep it only if the reasoning itself is worth reading later, linked to what it produced.
 
 ## Slash Commands (Brain & QoL)
 
 - \`/om-standup\` — Morning kickoff: reads \`Home.md\`, \`brain/North Star.md\`, and \`work/Index.md\` to suggest today's focus
 - \`/om-dump\` — Freeform capture: paste rough thoughts or notes and route them into structured, linked vault notes
-- \`/om-wrap-up\` — End-of-session review: verifies links, frontmatter, and indexes
+- \`/om-wrap-up\` — End-of-session review: saves what was learned, verifies links, frontmatter and indexes, then commits and pushes
 - \`/om-weekly\` — Weekly synthesis across your recent notes and North Star goals
 - \`/om-vault-audit\` — Structural health check for orphans, broken links, and frontmatter completeness
 - \`/om-humanize\` — Voice-calibrated editing so drafted notes sound like you
 `,
 
-		"GEMINI.md": `# TeezOS Brain — Antigravity Rules
+		"AGENTS.md": `# TeezOS Brain — Codex
 
-1. Read \`CLAUDE.md\` at the start of every session for vault conventions, folder layout, and linking rules.
-2. Always include YAML frontmatter (\`date\`, \`description\`, \`tags\`) on every note.
-3. Every new note must link to at least one existing note using \`[[wikilinks]]\` and be linked from \`work/Index.md\` or \`brain/Memories.md\`.
+Read \`CLAUDE.md\` at the start of every session and follow it: it holds this vault's conventions, folder layout, linking rules, memory system and session workflow. Slash commands live in \`.claude/commands/\`; when the user names one (such as \`/om-wrap-up\`), read that file and follow its steps.
+`,
+
+		"GEMINI.md": `# TeezOS Brain — Antigravity
+
+Read \`CLAUDE.md\` at the start of every session and follow it: it holds this vault's conventions, folder layout, linking rules, memory system and session workflow. Slash commands live in \`.claude/commands/\`; when the user names one (such as \`/om-wrap-up\`), read that file and follow its steps.
 `,
 
 		"brain/Memories.md": renderMemoriesMarkdown(opts),
@@ -493,9 +522,11 @@ Run a session wrap-up:
 
 1. **Review What Was Done**: List notes created or modified in this session.
 2. **Verify Note Quality**: Check that every touched note has YAML frontmatter (\`date\`, \`description\`, \`tags\`) and at least one \`[[wikilink]]\`.
-3. **Check Index Consistency**: Ensure new work notes are listed in \`work/Index.md\` and durable learnings are in \`brain/Memories.md\`, \`brain/Patterns.md\`, \`brain/Gotchas.md\`, or \`brain/Key Decisions.md\`.
-4. **Archive Check**: Move any completed projects from \`work/active/\` to \`work/archive/\`.
-5. **Summary**: Report what was captured, any issues fixed, and suggested next steps.
+3. **Save What Was Learned**: Update the project's work note with where things stand. Put durable lessons in \`brain/Gotchas.md\`, \`brain/Patterns.md\` or \`brain/Key Decisions.md\`, and goal changes in \`brain/North Star.md\`.
+4. **Check Index Consistency**: Ensure new work notes are listed in \`work/Index.md\` and new topic notes in \`brain/Memories.md\`.
+5. **Archive Check**: Move any completed projects from \`work/active/\` to \`work/archive/\`.
+6. **Commit and Push** (if the vault is a git repo): stage the files you changed by name (never \`git add -A\`), commit with a message describing the session, and \`git push\`. A wrap-up that is not pushed did not reach the user's other machines.
+7. **Summary**: Report what was captured, any issues fixed, and suggested next steps.
 `,
 
 		".claude/commands/om-weekly.md": `---
