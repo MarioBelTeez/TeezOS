@@ -19,7 +19,6 @@ import { ProviderSetupList } from "./ProviderSetupList.tsx";
 import { useSettings } from "../state/settings.ts";
 import { useBrain } from "../state/brain.ts";
 import { useUi } from "../state/ui.ts";
-import { Toggle } from "../views/settings/controls.tsx";
 import { PanelAnimation } from "./PanelAnimation.tsx";
 
 const USE_CASES = [
@@ -40,12 +39,6 @@ const USE_CASES = [
 		title: "Research & Feed the Brain",
 		desc: "Turn YouTube/Instagram videos, articles, and PDFs into structured source notes and atomic concepts.",
 		icon: Rss,
-	},
-	{
-		id: "Homelab & Automation Ops",
-		title: "Homelab & Automations",
-		desc: "Monitor Proxmox VE guests/UPS/backups and run scheduled 24/7 AI jobs on your home server.",
-		icon: Server,
 	},
 ] as const;
 
@@ -116,7 +109,6 @@ export function OnboardingModal({
 	readonly onClose: () => void;
 }): React.JSX.Element {
 	const settings = useSettings((s) => s.settings);
-	const setModules = useSettings((s) => s.setModules);
 	const setOnboardingCompleted = useSettings((s) => s.setOnboardingCompleted);
 	const toast = useUi((s) => s.toast);
 
@@ -125,9 +117,6 @@ export function OnboardingModal({
 		"Coding & Software Projects",
 		"Second Brain & Knowledge Graph",
 	]);
-	const [connectHomelab, setConnectHomelab] = useState<boolean>(
-		Boolean(settings?.modules.server.enabled || settings?.modules.automations.enabled),
-	);
 
 	// Step 2: Brain setup state
 	const [brainMode, setBrainMode] = useState<"starter" | "existing">(
@@ -156,17 +145,6 @@ export function OnboardingModal({
 
 	const toggleUseCase = (id: string): void => {
 		setSelectedUses((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-		if (id === "Homelab & Automation Ops" && !selectedUses.includes(id)) {
-			handleHomelabToggle(true);
-		}
-	};
-
-	const handleHomelabToggle = (on: boolean): void => {
-		setConnectHomelab(on);
-		setModules({
-			server: { enabled: on },
-			automations: { enabled: on },
-		});
 	};
 
 	const handlePickStarterLocation = async (): Promise<void> => {
@@ -363,28 +341,9 @@ export function OnboardingModal({
 								})}
 							</div>
 
-							{/* Optional Homelab Toggle (Off by default) */}
-							<div className="flex items-center justify-between gap-4 border border-border bg-surface/80 px-4 py-3.5">
-								<div className="space-y-0.5">
-									<div className="flex items-center gap-2">
-										<Server size={14} className={connectHomelab ? "text-red-hot" : "text-muted"} />
-										<span className="font-condensed text-sm uppercase tracking-wider text-text">
-											Connect a Homelab (Optional)
-										</span>
-										<span className="border border-border bg-bg px-1.5 py-0.5 font-mono text-[9.5px] text-muted">
-											Off by default
-										</span>
-									</div>
-									<p className="font-mono text-[11px] text-muted">
-										Enables the Proxmox Server &amp; 24/7 Automations modules in the sidebar. Leave this off if you don&apos;t run a home server—you can turn it on anytime in Settings.
-									</p>
-								</div>
-								<Toggle
-									value={connectHomelab}
-									label="Connect a Homelab"
-									onChange={handleHomelabToggle}
-								/>
-							</div>
+							<p className="font-mono text-[11px] text-muted">
+								Run a home server? The Server and Automations modules are off by default; turn them on anytime in Settings → Modules.
+							</p>
 						</div>
 					) : null}
 
