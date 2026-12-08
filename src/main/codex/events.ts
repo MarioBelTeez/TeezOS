@@ -41,6 +41,9 @@ export class CodexEventConverter {
 	#turnStartedAt = 0;
 	#lastText = "";
 	#context: ContextUse | null = null;
+	/** Messages already shown through deltas, so their completion is not shown again. */
+	readonly #streamedItems = new Set<string>();
+	#lastStreamedItem: string | null = null;
 
 	constructor(sessionId: () => string, now: () => number = Date.now) {
 		this.#sessionId = sessionId;
@@ -55,10 +58,18 @@ export class CodexEventConverter {
 			case "turn/started":
 				this.#turnStartedAt = this.#now();
 				this.#lastText = "";
+				this.#streamedItems.clear();
+				this.#lastStreamedItem = null;
 				return [];
 			case "item/agentMessage/delta": {
 				const delta = str(params["delta"]);
-				return delta ? [{ kind: "text-delta", sessionId, text: delta }] : [];
+				if (!delta) return [];
+				const itemId = str(params["itemId"]);
+				// A second message in the same turn would otherwise run on from the first.
+				const gap = this.#lastStreamedItem !== null && this.#lastStreamedItem !== itemId ? "\n\n" : "";
+				this.#lastStreamedItem = itemId;
+				this.#streamedItems.add(itemId);
+				return [{ kind: "text-delta", sessionId, text: gap + delta }];
 			}
 			case "item/started":
 				return this.#itemStarted(params["item"], sessionId);
@@ -100,9 +111,10 @@ export class CodexEventConverter {
 		const id = str(item["id"]);
 		if (item["type"] === "agentMessage") {
 			const text = str(item["text"]);
+			const streamed = this.#streamedItems.delete(id) || this.#streamedItems.delete("");
 			if (!text) return [];
 			this.#lastText = text;
-			return [{ kind: "text", sessionId, text }];
+			return streamed ? [] : [{ kind: "text", sessionId, text }];
 		}
 		if (!id || (item["type"] !== "commandExecution" && item["type"] !== "fileChange")) return [];
 		const status = str(item["status"]);

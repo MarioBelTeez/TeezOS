@@ -24,12 +24,20 @@ describe("CodexEventConverter", () => {
 		const deltas = of(events, "text-delta").map((e) => e.text).join("");
 		const texts = of(events, "text");
 		expect(deltas).toBe("hi");
-		expect(texts.map((e) => e.text)).toEqual(["hi"]);
+		expect(texts).toHaveLength(0);
 		const ends = of(events, "turn-end");
 		expect(ends).toHaveLength(1);
 		expect(ends[0]!.text).toBe("hi");
 		expect(ends[0]!.costUsd).toBe(0);
 		expect(ends[0]!.context?.window).toBeGreaterThan(0);
+	});
+
+	test("an unstreamed agentMessage still emits a text event on completion", () => {
+		const converter = new CodexEventConverter(() => "thread-1", () => 0);
+		expect(converter.convert("turn/started", {})).toEqual([]);
+		expect(converter.convert("item/completed", { item: { id: "msg-1", type: "agentMessage", text: "hello" } })).toEqual([
+			{ kind: "text", sessionId: "thread-1", text: "hello" },
+		]);
 	});
 
 	test("an approved command becomes a Bash tool that succeeds", () => {
