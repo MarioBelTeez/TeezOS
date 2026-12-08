@@ -4,6 +4,7 @@ import { PassThrough } from "node:stream";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgySession, permissionFlags, type ChildLike } from "./session.ts";
+import { stripTeezosContext } from "../../shared/agent-context.ts";
 import type { AgySubagentWatcherOptions } from "./subagents.ts";
 import type { UiEvent } from "../claude/events.ts";
 
@@ -47,6 +48,35 @@ const waitFor = async (check: () => boolean): Promise<void> => {
 };
 
 describe("AgySession", () => {
+	test("a new conversation's first message carries the TeezOS note; a resumed one does not", async () => {
+		const children: FakeChild[] = [];
+		const make = (resume?: string) =>
+			new AgySession({
+				agyPath: "agy.exe",
+				cwd: "C:\ws",
+				model: "m",
+				permission: "accept-edits",
+				effort: "low",
+				context: "You are in TeezOS.",
+				...(resume ? { resume } : {}),
+				onEvent: () => undefined,
+				spawn: () => {
+					const child = fakeChild();
+					children.push(child);
+					return child;
+				},
+			});
+		make().send("fix it");
+		await waitFor(() => children[0]?.input.length !== 0);
+		const first = JSON.parse(children[0]?.input ?? "").message.content as string;
+		expect(first).toContain("You are in TeezOS.");
+		expect(stripTeezosContext(first)).toBe("fix it");
+
+		make("conv-1").send("fix it");
+		await waitFor(() => children[1]?.input.length !== 0);
+		expect(JSON.parse(children[1]?.input ?? "").message.content).toBe("fix it");
+	});
+
 	test("the prompt goes in on stdin as stream-json and the run streams back as events", async () => {
 		const children: FakeChild[] = [];
 		const calls: string[][] = [];

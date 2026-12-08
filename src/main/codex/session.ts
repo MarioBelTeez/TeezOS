@@ -31,6 +31,8 @@ export type CodexSessionDeps = {
 	readonly killTree?: (child: ChildLike) => void;
 	/** Reported to Codex as the client's version. */
 	readonly clientVersion?: string;
+	/** The TeezOS note, sent as developer instructions on a new thread. */
+	readonly context?: string;
 	readonly log?: (line: string) => void;
 };
 
@@ -207,6 +209,7 @@ export class CodexSession implements AgentSession {
 				: await rpc.request<{ thread?: { id?: string } }>("thread/start", {
 						cwd: this.#deps.cwd,
 						...(this.#model ? { model: this.#model } : {}),
+						...(this.#deps.context ? { developerInstructions: this.#deps.context } : {}),
 						approvalPolicy: policy.approvalPolicy,
 						sandbox: policy.sandbox,
 					});

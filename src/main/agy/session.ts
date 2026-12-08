@@ -1,4 +1,5 @@
 import { execFile, spawn as nodeSpawn } from "node:child_process";
+import { wrapForAgy } from "../../shared/agent-context.ts";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import type { UiEvent } from "../claude/events.ts";
@@ -46,6 +47,8 @@ export type AgySessionDeps = {
 	 */
 	readonly sideQuestion?: boolean;
 	readonly resume?: string;
+	/** The TeezOS note: agy has no prompt option, so it leads the first message of a new conversation. */
+	readonly context?: string;
 	readonly onEvent: (event: UiEvent) => void;
 	readonly spawn?: SpawnFn;
 	/** Ends the process and anything it started. */
@@ -198,7 +201,8 @@ export class AgySession implements AgentSession {
 		const stderr: string[] = [];
 		let sawResult = false;
 		const written = writeTurnImages(images);
-		const prompt = written ? appendAttachedImages(text, written.paths) : text;
+		const asked = written ? appendAttachedImages(text, written.paths) : text;
+		const prompt = this.#deps.context && !this.#conversationId ? wrapForAgy(asked, this.#deps.context) : asked;
 
 		let child: ChildLike;
 		try {

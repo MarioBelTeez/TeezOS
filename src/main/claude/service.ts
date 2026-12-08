@@ -70,6 +70,8 @@ export type SessionDeps = {
 	readonly onEvent: (event: UiEvent) => void;
 	readonly onApproval: (request: ApprovalRequest) => void;
 	readonly resume?: string;
+	/** The TeezOS note, appended to Claude Code's own system prompt. */
+	readonly context?: string;
 	readonly permissionMode?: string;
 	/** "" or absent means the account's default model. */
 	readonly model?: string;
@@ -274,6 +276,8 @@ export class ClaudeSession {
 			stderr: (data: string) => this.#recordStderr(data),
 		};
 		if (this.#deps.resume !== undefined) options["resume"] = this.#deps.resume;
+		// Claude Code's own prompt, as in their terminal, plus where it is running.
+		if (this.#deps.context) options["systemPrompt"] = { type: "preset", preset: "claude_code", append: this.#deps.context };
 		if (this.#model) options["model"] = this.#model;
 		if (this.#effort) options["effort"] = this.#effort;
 

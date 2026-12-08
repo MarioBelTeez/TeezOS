@@ -105,6 +105,18 @@ describe("codexPolicy", () => {
 });
 
 describe("CodexSession", () => {
+	test("a new thread carries the TeezOS note as developer instructions; a resumed one keeps its own", async () => {
+		const fresh = setup({ context: "You are in TeezOS." });
+		fresh.session.send("hi");
+		await flush();
+		expect(fresh.child().requests("thread/start")[0]!.params).toMatchObject({ developerInstructions: "You are in TeezOS." });
+
+		const resumed = setup({ context: "You are in TeezOS.", resume: "thread-9" });
+		resumed.session.send("hi");
+		await flush();
+		expect(resumed.child().requests("thread/resume")[0]!.params).not.toHaveProperty("developerInstructions");
+	});
+
 	test("the first message starts app-server, opens a thread with the mode's policy, then a turn", async () => {
 		const { session, spawn, child } = setup();
 		session.send("hi");

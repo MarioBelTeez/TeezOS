@@ -7,6 +7,7 @@ import { resolveClaudeBinary, type LocateResult } from "../claude/locator.ts";
 import { ClaudeSession, type QueryFn } from "../claude/service.ts";
 import { ChatRegistry, type AgentKind, type SessionFactory } from "../agents/registry.ts";
 import { CLAUDE_PERMISSION_MODES, CODEX_PERMISSION_MODES, type SettingsStore } from "../settings/store.ts";
+import { teezosContext, type ContextAgent } from "../../shared/agent-context.ts";
 import { deleteSession, listSessions, readTranscript, type SessionAgent } from "../sessions/history.ts";
 import { deleteAgySession, listAgySessions, readAgyTranscript } from "../sessions/agy-history.ts";
 import { AgySession } from "../agy/session.ts";
@@ -122,6 +123,9 @@ export function registerChatIpc(
 		if (window && !window.isDestroyed()) window.webContents.send(channel, payload);
 	};
 
+	/** Where the AI is running, read fresh per chat so a newly set Brain is picked up. */
+	const contextFor = (agent: ContextAgent): string => teezosContext({ agent, vaultPath: store.get().vaultPath ?? null });
+
 	const claudeFactory: SessionFactory = (options, callbacks) => {
 		const located = locateClaude();
 		if (!located.ok) return { error: located.reason, reason: "claude-not-found" };
@@ -135,6 +139,7 @@ export function registerChatIpc(
 			effort: options.effort,
 			permissionMode: options.permission,
 			...(options.resume ? { resume: options.resume } : {}),
+			context: contextFor("claude"),
 			onEvent: callbacks.onEvent,
 			onApproval: callbacks.onApproval,
 		});
@@ -150,6 +155,7 @@ export function registerChatIpc(
 			permission: options.permission,
 			effort: options.effort,
 			...(options.resume ? { resume: options.resume } : {}),
+			context: contextFor("agy"),
 			onEvent: callbacks.onEvent,
 		});
 	};
@@ -169,6 +175,7 @@ export function registerChatIpc(
 			onEvent: callbacks.onEvent,
 			onApproval: callbacks.onApproval,
 			clientVersion: app.getVersion(),
+			context: contextFor("codex"),
 		});
 	};
 

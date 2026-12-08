@@ -1,4 +1,5 @@
 import { createReadStream } from "node:fs";
+import { stripTeezosContext } from "../../shared/agent-context.ts";
 import { readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -43,7 +44,7 @@ function workspaceMatches(workspaceUrisRaw: string, cwdUri: string): boolean {
 /** Extracts the user's prompt from `<USER_REQUEST>...</USER_REQUEST>` or raw text. */
 export function extractAgyUserText(content: string): string | null {
 	const match = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/i.exec(content);
-	const raw = (match ? match[1] : content) ?? "";
+	const raw = stripTeezosContext(((match ? match[1] : content) ?? "").trim());
 	const cleaned = raw
 		.replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/gi, "")
 		.replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/gi, "")

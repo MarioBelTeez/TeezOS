@@ -17,6 +17,11 @@ describe("extractAgyUserText", () => {
 	test("falls back to plain text when no USER_REQUEST tags exist", () => {
 		expect(extractAgyUserText("  hello world  ")).toBe("hello world");
 	});
+
+	test("the TeezOS note on a first message never shows in history", () => {
+		const raw = `<USER_REQUEST>\n<TEEZOS_CONTEXT>\nYou are in TeezOS.\n</TEEZOS_CONTEXT>\n\nfix the bug\n</USER_REQUEST>`;
+		expect(extractAgyUserText(raw)).toBe("fix the bug");
+	});
 });
 
 describe("agy session history", () => {

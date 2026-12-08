@@ -36,7 +36,7 @@ type Harness = {
 
 function harness(
 	messages: readonly unknown[] = recorded("tool-use-read"),
-	options: { resume?: string; throws?: Error; effort?: string } = {},
+	options: { resume?: string; throws?: Error; effort?: string; context?: string } = {},
 ): Harness {
 	const events: UiEvent[] = [];
 	const approvals: { id: string; toolName: string }[] = [];
@@ -86,6 +86,7 @@ function harness(
 		onApproval: (request) => approvals.push({ id: request.id, toolName: request.toolName }),
 		...(options.resume === undefined ? {} : { resume: options.resume }),
 		...(options.effort === undefined ? {} : { effort: options.effort }),
+		...(options.context === undefined ? {} : { context: options.context }),
 	});
 
 	return {
@@ -132,6 +133,12 @@ describe("ClaudeSession — starting a run", () => {
 			"text",
 			"turn-end",
 		]);
+	});
+
+	test("the TeezOS note is appended to Claude Code's own system prompt", () => {
+		const h = harness(recorded("tool-use-read"), { context: "You are in TeezOS." });
+		h.session.send("hello");
+		expect(h.calls[0]?.options["systemPrompt"]).toEqual({ type: "preset", preset: "claude_code", append: "You are in TeezOS." });
 	});
 
 	test("it runs in the workspace, on the located binary, with the user's own settings", () => {
