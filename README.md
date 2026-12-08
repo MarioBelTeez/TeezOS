@@ -1,11 +1,19 @@
 # TeezOS
 
-**One desktop workbench for AI coding agents.** Run **Claude Code**, **Codex** (ChatGPT) and the
-**Antigravity** CLI side by side, on your own subscriptions, in folders on your own computer. Around the
-chat you get a code editor, a real terminal, a notes vault the agents can read, a canvas you can sketch
-on, and a live view of every agent that is running.
+**Claude, Codex and Antigravity side by side, and everything else in one place.**
 
-Electron + React + TypeScript. Windows first, Linux from source. MIT licensed.
+Already building with the Claude app or the CLI? TeezOS runs the same agents on your own
+subscriptions, in the folders you already work in, with your past Claude Code chats still there. Open
+one chat per AI on the same project and let them work in parallel, with the editor, terminal, browser
+and your notes around them, so you stop switching windows.
+
+- **Several AIs at once.** Claude Code, Codex (works on a free ChatGPT account) and the Antigravity CLI, each in its own chat, with approvals, diffs and usage in one view.
+- **They know where they are.** Every AI is told it runs inside TeezOS: what the panels do, how you see its replies, and where your notes live.
+- **Feed the Brain.** Paste a video, article or PDF link and it becomes linked notes in your vault, so the AIs can use it later.
+- **Canvas.** Sketch a layout and send it to the chat; anything an AI draws as SVG or HTML opens there to view, mark up and send back.
+- **A Brain that fills up as you build.** A starter vault with memory, wrap-ups and session habits built in, so tomorrow's chat does not start from zero.
+
+Free and open source (MIT). Windows first, Linux from source. If it helps you, [star it](https://github.com/MarioBelTeez/TeezOS) and tell me what to fix (Settings → About has feedback and bug-report buttons).
 
 ![The Brain: a notes vault as a reader, with backlinks, search and a link graph](docs/screenshots/brain.png)
 
@@ -16,16 +24,14 @@ Electron + React + TypeScript. Windows first, Linux from source. MIT licensed.
 
 | View | What it does |
 |---|---|
-| **Code** | Pinned folders, a live file tree with git badges, a Monaco editor (tabs, save, diff against HEAD), quick open (`Ctrl+P`), commands (`Ctrl+K`), search in files, source control that commits only the files you tick, past Claude sessions of the folder |
-| **Chat** | Claude, Codex or Antigravity per workspace, with model, mode and effort pickers, approvals, markdown replies, `/` command autocomplete, and pasted or dropped screenshots |
-| **Terminal** | Real shells (node-pty + xterm.js): PowerShell, SSH hosts, `claude`, `agy` |
-| **Brain** | A markdown vault (Obsidian-style) as a reader: wikilinks, callouts, backlinks, search, a link graph, and a chat bound to the vault |
-| **Feed** | Drop a video or article link; a model summarises it into notes in your vault |
-| **Agents** | Every running chat, task and sub-agent in one live tree, with what each is doing right now |
+| **Chat** | Claude, Codex or Antigravity per workspace, several at once, with model, mode and effort pickers, approvals, Markdown replies with copy buttons, `/` command autocomplete, and pasted or dropped screenshots |
+| **Feed** | Drop a video, article or PDF link; a model turns it into source and concept notes in your vault |
 | **Canvas** | A sketchpad to draw a wireframe and send it straight into the chat, and a viewer for the SVG, HTML and Markdown an agent produces, which you can annotate and send back |
-| **Browser** | A built-in browser with pinned tabs, so links from a chat stay inside the app |
-| **Server** *(optional)* | A Proxmox host: health, UPS (NUT), ZFS, storage, guests with power and backup, tasks |
-| **Automations** *(optional)* | Scheduled Claude Code jobs on an always-on server via `runner/` |
+| **Brain** | A Markdown vault (Obsidian-style) as a reader: wikilinks, callouts, backlinks, search, a link graph, and a chat bound to the vault |
+| **Code** | Pinned folders, a live file tree with git badges, a Monaco editor (tabs, save, diff against HEAD), quick open (`Ctrl+P`), commands (`Ctrl+K`), search in files, source control that commits only the files you tick, past Claude sessions of the folder |
+| **Terminal** | Real shells (node-pty + xterm.js): PowerShell, SSH hosts, `claude`, `agy` |
+| **Agents** | Every running chat, task and sub-agent in one live tree, with what each is doing right now |
+| **Browser** | A built-in browser with pinned tabs: links from a chat open here on left click, in your own browser on middle click |
 
 Every module can be turned off in Settings, and you can arrange the panels into desks, one per project.
 Eight themes ship with it, six dark and two light (Settings → General → Appearance).
@@ -41,7 +47,7 @@ Eight themes ship with it, six dark and two light (Settings → General → Appe
   </tr>
 </table>
 
-**New here? Start with the [getting-started guide](docs/getting-started.md)**: install, connecting Claude or ChatGPT, your first project, the Brain and the Feed, plus an optional homelab part.
+**New here? Start with the [getting-started guide](docs/getting-started.md)**: install, connecting Claude or ChatGPT, your first project, the Brain and the Feed.
 
 ## Requirements
 
@@ -51,9 +57,14 @@ Eight themes ship with it, six dark and two light (Settings → General → Appe
 - Optionally a Gemini or Groq API key for Feed
 - Node.js 24+ to build from source
 
-The Server and Automations views, `runner/` and `phone/` are for people with a
-Proxmox homelab. TeezOS works fully without them; turn the modules off in
-Settings.
+### For homelab owners (optional)
+
+Off by default and not needed for anything above. If you run a Proxmox server, turn them on in
+Settings → Modules:
+
+- **Server**: health, UPS (NUT), ZFS, storage, guests with power and backup, tasks.
+- **Automations**: scheduled Claude Code jobs on an always-on server via `runner/`.
+- `phone/`: a phone companion reachable over your Tailscale network.
 
 ## Install
 
