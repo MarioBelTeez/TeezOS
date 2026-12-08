@@ -1,11 +1,11 @@
-import { memo } from "react";
+import { memo, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import { normalizeMathDelimiters } from "../../shared/math.ts";
 import { safeMarkdownUrl } from "../../shared/safe-url.ts";
-import { AlertTriangle, Check, CircleDot, Loader2, ShieldAlert, X } from "lucide-react";
+import { AlertTriangle, Check, CircleDot, Copy, Loader2, ShieldAlert, X } from "lucide-react";
 import type { Card, ToolStep } from "./reduce.ts";
 import { summarize } from "./summarize.ts";
 import { needsLogin } from "./agent-options.ts";
@@ -58,6 +58,27 @@ function openLink(event: React.MouseEvent<HTMLAnchorElement>, href: string | und
 	openInBrowser(href);
 }
 
+/** A code box with a Copy button pinned to its corner, so it stays put while the code scrolls. */
+function CodeBox({ children }: { readonly children?: React.ReactNode }): React.JSX.Element {
+	const pre = useRef<HTMLPreElement>(null);
+	const [copied, setCopied] = useState(false);
+	const copy = (): void => {
+		const text = (pre.current?.textContent ?? "").replace(/\n$/, "");
+		void navigator.clipboard.writeText(text).then(() => {
+			setCopied(true);
+			setTimeout(() => setCopied(false), 1500);
+		});
+	};
+	return (
+		<div className="code-box">
+			<pre ref={pre}>{children}</pre>
+			<button type="button" aria-label="Copy code" title={copied ? "Copied" : "Copy"} onClick={copy}>
+				{copied ? <Check size={13} /> : <Copy size={13} />}
+			</button>
+		</div>
+	);
+}
+
 export const MarkdownText = memo(function MarkdownText({ text }: { readonly text: string }) {
 	return (
 		<div className="prose-teez">
@@ -66,6 +87,7 @@ export const MarkdownText = memo(function MarkdownText({ text }: { readonly text
 				rehypePlugins={[rehypeKatex]}
 				urlTransform={safeMarkdownUrl}
 				components={{
+					pre: ({ children }) => <CodeBox>{children}</CodeBox>,
 					a: ({ href, children }) => (
 						<a href={href} target="_blank" rel="noreferrer" onClick={(event) => openLink(event, href)}>
 							{children}
