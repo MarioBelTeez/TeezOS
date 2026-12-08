@@ -226,6 +226,7 @@ function ChatBody({ chat, workspace }: { readonly chat: Chat; readonly workspace
 	return (
 		<div
 			ref={scroller}
+			data-file-root={workspace.path}
 			onWheel={markReaderInput}
 			onTouchMove={markReaderInput}
 			onPointerDown={() => {

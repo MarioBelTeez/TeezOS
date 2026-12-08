@@ -1,6 +1,7 @@
 import { useUi } from "../state/ui.ts";
 import { browserEnabled, openInBrowser } from "../browser/open.ts";
 import { areaOf, navigate } from "./side-nav.ts";
+import { fileRefUrl } from "../../shared/file-ref.ts";
 import { safeLink, universalItems, type MenuTarget } from "./universal-menu.ts";
 
 /**
@@ -34,6 +35,17 @@ function fieldSelection(field: TextField): string {
 	return field.value.slice(field.selectionStart, field.selectionEnd);
 }
 
+/** The file named under the pointer: a tool call's file, a file link, or a path in inline code. */
+function fileOf(element: Element): string | null {
+	const root = element.closest("[data-file-root]")?.getAttribute("data-file-root") ?? null;
+	const tool = element.closest("[data-file-ref]")?.getAttribute("data-file-ref");
+	if (tool) return fileRefUrl(tool, root, { code: false });
+	const href = element.closest("a[href]")?.getAttribute("href");
+	if (href) return fileRefUrl(href, root);
+	const code = element.closest("code");
+	return code && !code.closest("pre") ? fileRefUrl(code.textContent ?? "", root, { code: true }) : null;
+}
+
 export function installUniversalMenu(): () => void {
 	const onContextMenu = (event: MouseEvent): void => {
 		if (event.defaultPrevented) return;
@@ -50,6 +62,7 @@ export function installUniversalMenu(): () => void {
 			selection: field ? fieldSelection(field) : pageSelection,
 			hasText: field ? field.value.length > 0 : (host?.textContent ?? "").length > 0,
 			link: safeLink(element.closest("a[href]")?.getAttribute("href")),
+			file: fileOf(element),
 		};
 		const focusField = (): void => (field ?? host)?.focus();
 		const area = areaOf(element);
@@ -88,6 +101,8 @@ export function installUniversalMenu(): () => void {
 				openLink: (url) => (browserEnabled() ? openInBrowser(url) : window.open(url, "_blank")),
 				// "popup" makes it a new window, which the main process sends to the system browser.
 				openLinkOutside: (url) => window.open(url, "_blank", "popup"),
+				// A "popup" file URL is shown in its folder by the main process, not opened.
+				reveal: (url) => window.open(url, "_blank", "popup"),
 				back: () => navigate("back", area),
 				forward: () => navigate("forward", area),
 				palette: () => useUi.getState().openPalette("commands"),

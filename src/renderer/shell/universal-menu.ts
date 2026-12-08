@@ -4,7 +4,7 @@ import type { MenuItem } from "../state/ui.ts";
  * The right-click menu for every spot that has no menu of its own, so a
  * right-click never does nothing. What it offers comes from what is under
  * the pointer: a text field gets the editing commands, selected text gets
- * Copy, a link gets Open / Copy link; Back, Forward and the palette are
+ * Copy, a link gets Open / Copy link, a file gets View file location; Back, Forward and the palette are
  * always there. Pure: the DOM is read and the commands run elsewhere
  * (install-universal-menu.ts).
  */
@@ -20,6 +20,8 @@ export type MenuTarget = {
 	readonly hasText: boolean;
 	/** An http(s) link under the pointer. */
 	readonly link: string | null;
+	/** A local file under the pointer, as a file:/// URL. */
+	readonly file: string | null;
 };
 
 export type MenuActions = {
@@ -31,6 +33,7 @@ export type MenuActions = {
 	readonly selectAll: () => void;
 	readonly openLink: (url: string) => void;
 	readonly openLinkOutside: (url: string) => void;
+	readonly reveal: (fileUrl: string) => void;
 	readonly back: () => void;
 	readonly forward: () => void;
 	readonly palette: () => void;
@@ -46,7 +49,14 @@ export function safeLink(href: string | null | undefined): string | null {
 
 export function universalItems(target: MenuTarget, actions: MenuActions): MenuItem[] {
 	const items: MenuItem[] = [];
-	const { link, selection } = target;
+	const { link, file, selection } = target;
+
+	if (file) {
+		items.push(
+			{ label: "View file location", onSelect: () => actions.reveal(file) },
+			{ separator: true },
+		);
+	}
 
 	if (link) {
 		items.push(

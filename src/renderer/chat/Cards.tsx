@@ -205,7 +205,7 @@ export const CardView = memo(function CardView({
 			const isEdit = /^(Edit|MultiEdit|Write|replace_file_content|write_to_file|multi_replace_file_content)$/.test(card.name);
 			return (
 				<details className="group/tool bg-surface ring-1 ring-border">
-					<summary className="flex cursor-pointer items-center gap-2 px-3 py-1.5 font-mono text-[length:var(--chat-tool)] text-muted marker:content-none">
+					<summary data-file-ref={path ?? undefined} className="flex cursor-pointer items-center gap-2 px-3 py-1.5 font-mono text-[length:var(--chat-tool)] text-muted marker:content-none">
 						<StatusIcon status={card.status} />
 						<span className="shrink-0 text-text">{card.name}</span>
 						<span className="min-w-0 truncate">{summarize(card.input)}</span>

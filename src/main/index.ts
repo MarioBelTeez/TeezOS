@@ -17,6 +17,7 @@ import { SecretStore } from "./settings/secrets.ts";
 import { loadWindowState, trackWindowState } from "./window-state.ts";
 import { isNetworkFileUrl } from "./net-guard.ts";
 import { isLocalFileUrl } from "../shared/safe-url.ts";
+import { linkDestination } from "../shared/link-target.ts";
 import { registerIconIpc } from "./ipc/icons.ts";
 import { startPresence, type Presence } from "./discord/start.ts";
 import { PresenceTracker } from "./discord/presence.ts";
@@ -34,7 +35,6 @@ const BACKGROUND = "#08060A";
 type LinkRouting = { readonly inBrowser: () => boolean };
 
 /** Longest link handed to the built-in browser (its IPC refuses longer); longer ones go to the system browser. */
-const MAX_BROWSER_LINK = 2048;
 
 function createWindow(links: LinkRouting): BrowserWindow {
 	const stateFile = join(app.getPath("userData"), "window-state.json");
@@ -119,11 +119,11 @@ function createWindow(links: LinkRouting): BrowserWindow {
 		}
 	};
 
-	// The built-in browser panel takes them when it is on; Shift+click
-	// ("new-window") always goes to the system browser (or reveals local files).
+	// The built-in browser panel takes them when it is on; middle click and
+	// Shift+click go to the system browser. A "new-window" file URL is revealed.
 	window.webContents.setWindowOpenHandler(({ url, disposition }) => {
 		if (/^https?:\/\//i.test(url)) {
-			if (disposition !== "new-window" && url.length <= MAX_BROWSER_LINK && links.inBrowser()) {
+			if (linkDestination(disposition, url, links.inBrowser()) === "app") {
 				window.webContents.send("browser:open-request", { url });
 			} else {
 				void shell.openExternal(url);

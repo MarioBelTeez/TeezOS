@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from "vitest";
 import type { MenuItem } from "../state/ui.ts";
 import { safeLink, universalItems, type MenuActions, type MenuTarget } from "./universal-menu.ts";
 
-const target = (over: Partial<MenuTarget> = {}): MenuTarget => ({ editable: false, readOnly: false, selection: "", hasText: false, link: null, ...over });
+const target = (over: Partial<MenuTarget> = {}): MenuTarget => ({ editable: false, readOnly: false, selection: "", hasText: false, link: null, file: null, ...over });
 const actions = (): MenuActions => ({
 	undo: vi.fn(),
 	redo: vi.fn(),
@@ -12,6 +12,7 @@ const actions = (): MenuActions => ({
 	selectAll: vi.fn(),
 	openLink: vi.fn(),
 	openLinkOutside: vi.fn(),
+	reveal: vi.fn(),
 	back: vi.fn(),
 	forward: vi.fn(),
 	palette: vi.fn(),
@@ -57,6 +58,14 @@ describe("universalItems", () => {
 		expect(labels(items).slice(0, 3)).toEqual(["Open link", "Open in system browser", "Copy link address"]);
 		item(items, "Open link").onSelect();
 		expect(a.openLink).toHaveBeenCalledWith("https://belteez.com");
+	});
+
+	test("a file comes first, with View file location", () => {
+		const a = actions();
+		const items = universalItems(target({ file: "file:///C:/x/a.md" }), a);
+		expect(labels(items)[0]).toBe("View file location");
+		item(items, "View file location").onSelect();
+		expect(a.reveal).toHaveBeenCalledWith("file:///C:/x/a.md");
 	});
 });
 
