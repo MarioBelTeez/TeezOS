@@ -25,7 +25,9 @@ describe("normalizeSettings", () => {
 		}).workspaces;
 		expect(icons.map((w) => w.icon)).toEqual(["initials", undefined]);
 		expect(normalizeSettings({ agent: { notify: "yes" } }).agent.notify).toBe(true);
-		expect(normalizeSettings({ agent: { presence: "private" } }).agent.presence).toBe("private");
+		// "Hide names" is gone with the folder line: it means On now.
+		expect(normalizeSettings({ agent: { presence: "private" } }).agent.presence).toBe("on");
+		expect(normalizeSettings({ agent: { presence: "off" } }).agent.presence).toBe("off");
 		expect(normalizeSettings({ agent: { presence: "loud" } }).agent.presence).toBe("on");
 	});
 

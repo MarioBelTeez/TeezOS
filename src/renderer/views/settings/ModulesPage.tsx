@@ -137,21 +137,18 @@ export function DiscordPage(): React.JSX.Element | null {
 			<Row
 				label="Discord status"
 				hint={
-					presence === "private"
-						? "Shows that Claude is working or waiting, never which workspace."
-						: presence === "on"
-							? "Shows Playing TeezOS, what Claude is doing and the workspace, while the Discord app is open."
-							: "Nothing is shown on Discord."
+					presence === "on"
+						? "Shows Playing TeezOS and what your AI is doing (never your folders), with a Star on GitHub button for others, while the Discord app is open."
+						: "Nothing is shown on Discord."
 				}
 			>
 				<Segmented
 					value={presence}
 					options={[
 						{ id: "on", label: "On" },
-						{ id: "private", label: "Hide names" },
 						{ id: "off", label: "Off" },
 					]}
-					onChange={(id) => setAgent({ presence: id === "private" || id === "off" ? id : "on" })}
+					onChange={(id) => setAgent({ presence: id === "off" ? "off" : "on" })}
 				/>
 			</Row>
 		</Section>

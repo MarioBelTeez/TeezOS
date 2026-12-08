@@ -1,6 +1,6 @@
 import type { UiEvent } from "../claude/events.ts";
 import type { AgentKind } from "../agents/registry.ts";
-import { visible } from "../agents/attention.ts";
+import { GITHUB_REPO } from "../../shared/about-links.ts";
 
 /**
  * What TeezAI tells Discord. Pure: the tracker follows each chat through a
@@ -8,8 +8,9 @@ import { visible } from "../agents/attention.ts";
  * text. The service decides when to send it.
  */
 
-export type PresenceMode = "on" | "private" | "off";
-export const PRESENCE_MODES: readonly PresenceMode[] = ["on", "private", "off"];
+export type PresenceMode = "on" | "off";
+/** "private" (Hide names) was dropped with the folder line; a saved one reads as the default, On. */
+export const PRESENCE_MODES: readonly PresenceMode[] = ["on", "off"];
 
 type ChatState = {
 	readonly agent: AgentKind;
@@ -98,46 +99,37 @@ export class PresenceTracker {
 /** The shape Discord's SET_ACTIVITY takes; only the fields TeezAI uses. */
 export type Activity = {
 	readonly details: string;
-	readonly state?: string;
 	readonly timestamps: { readonly start: number };
 	readonly assets: { readonly large_image: string; readonly large_text: string };
+	/** Shown to people looking at the profile, not to the user themselves (Discord's rule). */
+	readonly buttons: readonly { readonly label: string; readonly url: string }[];
 };
 
 export type ActivityContext = {
 	readonly mode: PresenceMode;
-	readonly activeWorkspace: string | null;
 	readonly version: string;
 	readonly startedAt: number;
 };
 
 const AGENT_NAME: Record<AgentKind, string> = { claude: "Claude", agy: "Antigravity", codex: "Codex" };
-/** Discord refuses a field shorter than 2 or longer than 128 characters. */
-const MAX_FIELD = 128;
 /** The key of the logo uploaded under Rich Presence → Art Assets. */
 export const LARGE_IMAGE = "teezai";
-
-function clean(text: string): string {
-	const shown = visible(text).trim();
-	return shown.length > MAX_FIELD ? `${shown.slice(0, MAX_FIELD - 1)}…` : shown;
-}
 
 export function buildActivity(snapshot: PresenceSnapshot, context: ActivityContext): Activity | null {
 	if (context.mode === "off") return null;
 
-	let details = "Idle";
-	let workspace = context.activeWorkspace;
+	// Folder names never go out: they are private, and "in TeezMind" read badly.
+	let details = "Tinkering";
 	if (snapshot.state !== "idle") {
 		const name = AGENT_NAME[snapshot.agent];
 		details = snapshot.state === "waiting" ? `${name} is waiting for approval` : `${name} is working`;
 		if (snapshot.running > 1) details += ` · ${snapshot.running} chats`;
-		workspace = snapshot.workspace;
 	}
 
-	const where = context.mode === "on" && workspace ? clean(workspace) : "";
 	return {
 		details,
-		...(where ? { state: clean(`in ${where}`) } : {}),
 		timestamps: { start: context.startedAt },
 		assets: { large_image: LARGE_IMAGE, large_text: `TeezOS ${context.version}` },
+		buttons: [{ label: "Star on GitHub", url: GITHUB_REPO }],
 	};
 }

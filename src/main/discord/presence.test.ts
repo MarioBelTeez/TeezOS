@@ -2,7 +2,8 @@ import { describe, expect, test } from "vitest";
 import { PresenceTracker, buildActivity } from "./presence.ts";
 
 const STARTED = 1_700_000_000_000;
-const base = { mode: "on" as const, activeWorkspace: "TeezMind", version: "0.2.6", startedAt: STARTED };
+const base = { mode: "on" as const, version: "0.2.6", startedAt: STARTED };
+const STAR = [{ label: "Star on GitHub", url: "https://github.com/MarioBelTeez/TeezOS" }];
 
 describe("PresenceTracker", () => {
 	test("a chat moves from idle to working to waiting and back", () => {
@@ -87,14 +88,15 @@ describe("buildActivity", () => {
 		expect(buildActivity({ state: "idle", running: 0 }, { ...base, mode: "off" })).toBeNull();
 	});
 
-	test("working names the agent and the workspace", () => {
-		const activity = buildActivity({ state: "working", agent: "claude", workspace: "teezai", running: 1 }, base);
+	test("working names the agent, never the folder, and offers the GitHub button", () => {
+		const activity = buildActivity({ state: "working", agent: "claude", workspace: "clientsite", running: 1 }, base);
 		expect(activity).toEqual({
 			details: "Claude is working",
-			state: "in teezai",
 			timestamps: { start: STARTED },
 			assets: { large_image: "teezai", large_text: "TeezOS 0.2.6" },
+			buttons: STAR,
 		});
+		expect(JSON.stringify(activity)).not.toContain("clientsite");
 	});
 
 	test("several running chats say how many", () => {
@@ -107,37 +109,9 @@ describe("buildActivity", () => {
 		expect(activity?.details).toBe("Claude is waiting for approval");
 	});
 
-	test("idle shows the active workspace", () => {
+	test("nothing running reads Tinkering, with the button", () => {
 		const activity = buildActivity({ state: "idle", running: 0 }, base);
-		expect(activity).toMatchObject({ details: "Idle", state: "in TeezMind" });
-	});
-
-	test("hidden names never reach Discord", () => {
-		const working = buildActivity({ state: "working", agent: "claude", workspace: "clientsite", running: 1 }, { ...base, mode: "private" });
-		const idle = buildActivity({ state: "idle", running: 0 }, { ...base, mode: "private" });
-		expect(JSON.stringify([working, idle])).not.toMatch(/clientsite|TeezMind/);
-		expect(working?.state).toBeUndefined();
-	});
-
-	test("no active workspace leaves the second line out", () => {
-		const activity = buildActivity({ state: "idle", running: 0 }, { ...base, activeWorkspace: null });
-		expect(activity?.state).toBeUndefined();
-	});
-
-	const RIGHT_TO_LEFT_OVERRIDE = String.fromCharCode(0x202e);
-	const ZERO_WIDTH_SPACE = String.fromCharCode(0x200b);
-
-	test("names are cleaned and fit Discord's limits", () => {
-		const long = `a${RIGHT_TO_LEFT_OVERRIDE}${"b".repeat(300)}`;
-		const activity = buildActivity({ state: "working", agent: "claude", workspace: long, running: 1 }, base);
-		expect(activity?.state?.length).toBeLessThanOrEqual(128);
-		expect(activity?.state).not.toContain(RIGHT_TO_LEFT_OVERRIDE);
-	});
-
-	test("a one-letter name still makes a valid field; an invisible one is left out", () => {
-		const activity = buildActivity({ state: "working", agent: "claude", workspace: "x", running: 1 }, base);
-		expect(activity?.state).toBe("in x");
-		const bare = buildActivity({ state: "idle", running: 0 }, { ...base, activeWorkspace: ZERO_WIDTH_SPACE });
-		expect(bare?.state).toBeUndefined();
+		expect(activity).toMatchObject({ details: "Tinkering", buttons: STAR });
+		expect(activity).not.toHaveProperty("state");
 	});
 });

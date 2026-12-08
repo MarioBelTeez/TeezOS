@@ -28,6 +28,7 @@ const activity = (details: string): Activity => ({
 	details,
 	timestamps: { start: 1 },
 	assets: { large_image: "teezai", large_text: "TeezAI" },
+	buttons: [],
 });
 
 describe("PresenceService", () => {

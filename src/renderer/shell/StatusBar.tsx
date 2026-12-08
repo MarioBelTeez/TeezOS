@@ -1,4 +1,5 @@
-import { Bot, GitBranch, TerminalSquare } from "lucide-react";
+import { Bot, GitBranch, Star, TerminalSquare } from "lucide-react";
+import { useUi } from "../state/ui.ts";
 import { agentName } from "../chat/agent-options.ts";
 import { useActiveWorkspace } from "../state/settings.ts";
 import { useTree } from "../state/tree.ts";
@@ -53,6 +54,14 @@ export function StatusBar(): React.JSX.Element {
 				>
 					<TerminalSquare size={11} />
 					Terminal
+				</button>
+				<button
+					type="button"
+					onClick={() => useUi.getState().openSettings("about")}
+					className="flex items-center hover:text-red-hot"
+					title="About TeezOS: star it, send feedback, credits"
+				>
+					<Star size={11} />
 				</button>
 			</div>
 		</footer>

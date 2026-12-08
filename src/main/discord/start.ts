@@ -21,10 +21,8 @@ export function startPresence(store: SettingsStore): Presence {
 		() => new DiscordIpc(DISCORD_CLIENT_ID, pipeCandidates(process.platform, process.env)),
 		() => {
 			const settings = store.get();
-			const active = settings.workspaces.find((w) => w.id === settings.activeWorkspaceId);
 			return buildActivity(tracker.snapshot(), {
 				mode: settings.agent.presence,
-				activeWorkspace: active?.name ?? null,
 				version: app.getVersion(),
 				startedAt,
 			});
