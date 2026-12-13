@@ -48,6 +48,10 @@ export type ChatOptions = {
 	/** Claude: "" sends none (the model default). Antigravity: low / medium / high. */
 	readonly effort: string;
 	readonly resume?: string;
+	/** "lead": a Teez Orchestrator chat, which may start and steer other chats. "helper": the TeezAI Helper's chat. */
+	readonly role?: "lead" | "helper" | "worker";
+	/** Added to the agent process's environment (the Lead's `teezos` token and PATH). */
+	readonly env?: Readonly<Record<string, string>>;
 };
 
 export type SessionFactory = (

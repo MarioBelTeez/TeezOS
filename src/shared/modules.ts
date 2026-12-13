@@ -7,7 +7,7 @@ export type LabelMode = "always" | "zoom" | "never";
 export type ShellChoice = "auto" | "powershell" | "gitbash" | "cmd";
 export type BrowserPin = { readonly title: string; readonly url: string };
 export type Modules = {
-	readonly chat: { readonly enabled: true; readonly textSize: TextSize; readonly handover: boolean; readonly autoContinue: boolean };
+	readonly chat: { readonly enabled: true; readonly textSize: TextSize; readonly handover: boolean; readonly autoContinue: boolean; readonly phoneMirror: boolean; readonly leadWorkers: LeadWorkers };
 	readonly editor: { readonly enabled: true; readonly fontSize: number; readonly wordWrap: boolean; readonly minimap: boolean; readonly tabSize: 2 | 4 };
 	readonly terminal: { readonly enabled: boolean; readonly fontSize: number; readonly shell: ShellChoice; readonly cursorBlink: boolean };
 	readonly brain: { readonly enabled: boolean; readonly repel: number; readonly linkDistance: number; readonly gravity: number; readonly labels: LabelMode; readonly colorByFolder: boolean };
@@ -19,8 +19,11 @@ export type Modules = {
 	readonly automations: { readonly enabled: boolean };
 };
 
+/** Which AIs the TeezAI Lead may start workers with. */
+export type LeadWorkers = { readonly claude: boolean; readonly codex: boolean; readonly agy: boolean };
+
 export const DEFAULT_MODULES: Modules = {
-	chat: { enabled: true, textSize: "m", handover: true, autoContinue: true },
+	chat: { enabled: true, textSize: "m", handover: true, autoContinue: true, phoneMirror: false, leadWorkers: { claude: true, codex: true, agy: true } },
 	editor: { enabled: true, fontSize: 13, wordWrap: false, minimap: true, tabSize: 2 },
 	terminal: { enabled: true, fontSize: 12.5, shell: "auto", cursorBlink: true },
 	brain: { enabled: true, repel: 190, linkDistance: 70, gravity: 0.05, labels: "zoom", colorByFolder: true },
@@ -87,7 +90,9 @@ export function normalizeModules(raw: unknown, legacyHiddenViews: readonly strin
 			enabled: true,
 			textSize: pick(chat["textSize"], ["s", "m", "l"], DEFAULT_MODULES.chat.textSize),
 			handover: bool(chat["handover"], DEFAULT_MODULES.chat.handover),
-			autoContinue: bool(chat["autoContinue"], DEFAULT_MODULES.chat.autoContinue)
+			autoContinue: bool(chat["autoContinue"], DEFAULT_MODULES.chat.autoContinue),
+			phoneMirror: bool(chat["phoneMirror"], DEFAULT_MODULES.chat.phoneMirror),
+			leadWorkers: readLeadWorkers(chat["leadWorkers"]),
 		},
 		editor: {
 			enabled: true,
@@ -149,4 +154,10 @@ export function mergeModules(current: Modules, patch: unknown): Modules {
 		if (typeof part === "object" && part !== null) next[id] = { ...current[id], ...part };
 	}
 	return next as Modules;
+}
+
+function readLeadWorkers(value: unknown): LeadWorkers {
+	const v = typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+	const on = (key: keyof LeadWorkers): boolean => (typeof v[key] === "boolean" ? (v[key] as boolean) : DEFAULT_MODULES.chat.leadWorkers[key]);
+	return { claude: on("claude"), codex: on("codex"), agy: on("agy") };
 }

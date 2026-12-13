@@ -10,8 +10,8 @@ import { Empty, ErrorLine, IconButton, ScreenHeader, Sheet } from "../components
 import { browserStorage, createDraft } from "../draft.ts";
 
 /**
- * Chat first: the app opens here, on the newest chat, with the composer
- * focused. The draft survives a failed send and a closed app; a new chat is
+ * The phone's own chats: opens on the newest one, with the composer
+ * focused when the tab is shown. The draft survives a failed send and a closed app; a new chat is
  * only made on the server when its first message goes out.
  */
 

@@ -1,8 +1,9 @@
 import { useEffect, useRef } from "react";
 import { agentDefaults } from "../../shared/agent-defaults.ts";
-import { ChevronDown, MessageCircleQuestionMark, SendHorizonal, Slash, Smartphone, Square } from "lucide-react";
+import { ChevronDown, SendHorizonal, Slash, Square } from "lucide-react";
 import type { Workspace } from "../../main/settings/store.ts";
-import { CLAUDE_CHOICES, choiceOf, effortOfModelId, geminiAtEffort, modelForChoice, type Effort, type ModelChoice } from "../../shared/models.ts";
+import { ROLE_OPTIONS, modelLabel, roleLabel } from "./composer-labels.ts";
+import { choiceOf, effortOfModelId, geminiAtEffort, modelForChoice, type Effort, type ModelChoice } from "../../shared/models.ts";
 import { effortOptions, isEffort } from "../../shared/effort.ts";
 
 const isAgyEffort = (value: string): value is Effort => isEffort("agy", value);
@@ -12,10 +13,12 @@ import { useUi, type ComposerMenu, type MenuItem } from "../state/ui.ts";
 import { useAgents, useModelChoices } from "../state/agents.ts";
 import { AGY_PERMISSIONS, CLAUDE_PERMISSIONS, CODEX_PERMISSIONS, emptyModelsItem } from "./agent-options.ts";
 import { planModelSwitch } from "./model-switch.ts";
+import { buildHandover } from "./handover.ts";
+import { agentName } from "./agent-options.ts";
 
 /**
- * The row under the text box: which model, how much it may do on its own and
- * how hard it thinks, then Send. Every model of both agents sits in one list; picking one of the
+ * The row under the text box: role (Orchestrator or Plain chat), which model,
+ * how much it may do on its own and how hard it thinks, then Send. Every model of both agents sits in one list; picking one of the
  * other agent opens a new chat beside this one (see `planModelSwitch`).
  */
 
@@ -30,46 +33,24 @@ export function ComposerBar({
 	chat,
 	canSend,
 	onSend,
-	onBtw,
 	onCommands,
-	onRc,
 }: {
 	readonly workspace: Workspace;
 	readonly chat: Chat | null;
 	readonly canSend: boolean;
 	readonly onSend: () => void;
-	readonly onBtw: () => void;
 	readonly onCommands: () => void;
 	/** Remote Control; null when this chat cannot be handed over (not Claude, or no turn yet). */
-	readonly onRc: (() => void) | null;
 }): React.JSX.Element {
 	const stop = useChats((s) => s.stop);
 	const menu = useUi((s) => s.composerMenu);
 	return (
 		<div className="flex items-center gap-3 pr-1.5 pb-1.5 pl-3 font-mono text-[length:var(--chat-meta)] text-muted">
+			<RolePicker workspace={workspace} chat={chat} />
 			<ModelPicker workspace={workspace} chat={chat} />
 			{chat ? <ModePicker chat={chat} /> : null}
 			{chat ? <EffortPicker chat={chat} /> : null}
 			<div className="flex-1" />
-			<BarButton title="Side question (/btw) — answered without adding to the chat" active={menu === "btw"} disabled={!chat} onClick={onBtw}>
-				<MessageCircleQuestionMark size={13} />
-				<span>btw</span>
-			</BarButton>
-			{chat?.agent === "claude" ? (
-				<BarButton
-					title={
-						onRc
-							? "Remote Control (/remote-control): continue this chat on your phone or claude.ai"
-							: "Remote Control: send a first message, then the chat can go to your phone"
-					}
-					active={false}
-					disabled={!onRc || chat.running}
-					onClick={() => onRc?.()}
-				>
-					<Smartphone size={13} />
-					<span>rc</span>
-				</BarButton>
-			) : null}
 			<BarButton title="Commands (/)" active={menu === "commands"} disabled={!chat} onClick={onCommands}>
 				<Slash size={13} />
 			</BarButton>
@@ -176,14 +157,51 @@ function PickerButton({
 }
 
 /**
- * What the current chat runs on. A model id no longer offered (an old
- * setting, a Gemini Antigravity has dropped) shows as itself.
+ * Teez Orchestrator on, or back off. The role is fixed when a chat starts
+ * (it decides what the AI is told and whether it gets the `teezos` command),
+ * so either way a new chat opens on the same model, with the hand-over.
  */
-function modelLabel(chat: Chat | null, choices: readonly ModelChoice[]): string {
-	if (!chat) return CLAUDE_CHOICES[0]?.label ?? "";
-	const choice = choiceOf(chat.agent, chat.model, choices);
-	if (choice) return choice.label;
-	return chat.model || "Default";
+function useOrchestrate(workspace: Workspace, chat: Chat | null): (on: boolean) => Promise<void> {
+	const settings = useSettings((s) => s.settings);
+	return async (on: boolean): Promise<void> => {
+		let from = chat;
+		if (!from) {
+			const id = await useChats.getState().ensureChat(workspace.id);
+			from = id ? (useChats.getState().chats[id] ?? null) : null;
+		}
+		if (!from || Boolean(from.lead) === on) return;
+		const handover = settings?.modules.chat.handover ?? true;
+		const blank = from.cards.length === 0 && !from.running;
+		const prefill = handover && !blank ? buildHandover(from.cards, agentName(from.agent), from.title) : "";
+		const made = await useChats.getState().openChat(workspace.id, {
+			agent: from.agent,
+			model: from.model,
+			permission: from.permission,
+			effort: from.effort,
+			...(on ? { lead: true } : {}),
+			...(blank ? {} : { title: from.title }),
+			prefill,
+		});
+		// An empty chat is replaced rather than left behind as a second blank tab.
+		if (made && blank) useChats.getState().close(from.chatId);
+	};
+}
+
+/** Orchestrator or Plain chat: whether this chat may start workers with your other AIs. */
+function RolePicker({ workspace, chat }: { readonly workspace: Workspace; readonly chat: Chat | null }): React.JSX.Element {
+	const orchestrate = useOrchestrate(workspace, chat);
+	const lead = Boolean(chat?.lead);
+	const open = (rect: DOMRect): void =>
+		useUi.getState().openMenu(
+			rect.left,
+			rect.bottom + 2,
+			ROLE_OPTIONS.map((o) => {
+				const current = (o.id === "lead") === lead;
+				return { label: `${current ? "● " : "  "}${o.label}`, hint: o.hint, onSelect: () => (current ? undefined : void orchestrate(o.id === "lead")) };
+			}),
+			rect.top - 2,
+		);
+	return <PickerButton label="role" value={roleLabel(chat)} title="Role: switching opens a new chat on the same model, with the hand-over" onOpen={open} />;
 }
 
 function ModelPicker({ workspace, chat }: { readonly workspace: Workspace; readonly chat: Chat | null }): React.JSX.Element {
@@ -231,6 +249,8 @@ function ModelPicker({ workspace, chat }: { readonly workspace: Workspace; reado
 			// A hand-over continues the same work: the tab keeps its name rather
 			// than taking the first words of "Context from the … chat".
 			...(from && plan.prefill ? { title: from.title } : {}),
+			// An Orchestrator chat moved to another AI stays an Orchestrator.
+			...(from?.lead ? { lead: true } : {}),
 			prefill: plan.prefill,
 		});
 		// The switch changes this chat only: the defaults change in Settings → Chat or with a preset.
@@ -262,7 +282,7 @@ function ModelPicker({ workspace, chat }: { readonly workspace: Workspace; reado
 	};
 
 	const button = useOpenOnRequest("model", open);
-	return <PickerButton buttonRef={button} label="model" value={modelLabel(chat, choices)} title="Model — the other agent's models open a new chat" onOpen={open} />;
+	return <PickerButton buttonRef={button} label="model" value={modelLabel(chat, choices)} title="Model: picking another AI's model opens a new chat" onOpen={open} />;
 }
 
 /** A labelled value that opens a menu of options; the mode and effort pickers. */

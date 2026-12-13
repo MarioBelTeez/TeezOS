@@ -3,6 +3,7 @@ import { useUi } from "../state/ui.ts";
 import { PAGE_MODULE, SETTINGS_LABEL, SETTINGS_PAGES, type SettingsPageId } from "./settings/nav.ts";
 import { GeneralPage } from "./settings/GeneralPage.tsx";
 import { ChatPage } from "./settings/ChatPage.tsx";
+import { ConnectionsPage } from "./settings/ConnectionsPage.tsx";
 import { EditorPage } from "./settings/EditorPage.tsx";
 import { TerminalPage } from "./settings/TerminalPage.tsx";
 import { BrainPage } from "./settings/BrainPage.tsx";
@@ -17,6 +18,7 @@ import { AboutPage } from "./settings/AboutPage.tsx";
 const PAGES: Readonly<Record<SettingsPageId, () => React.JSX.Element | null>> = {
 	general: GeneralPage,
 	chat: ChatPage,
+	connections: ConnectionsPage,
 	editor: EditorPage,
 	terminal: TerminalPage,
 	brain: BrainPage,

@@ -1,6 +1,7 @@
 import type { ContextUse, UiEvent } from "../../main/claude/events.ts";
 import type { ApprovalRequest } from "../../main/claude/service.ts";
 import type { PauseChange } from "../../main/agents/auto-continue.ts";
+import { parseQuestionInput } from "../../shared/questions.ts";
 
 /**
  * A chat as the window draws it: a list of cards built from the event stream.
@@ -171,15 +172,50 @@ export function applyPause(chat: ChatView, change: PauseChange): ChatView {
 /**
  * Claude's AskUserQuestion arrives twice: as the tool call and as the approval
  * request that waits for the answer. Both draw the same question card, so the
- * tool call is dropped when its approval card is there.
+ * tool call is dropped when its approval card is there. They are matched on
+ * the question text alone: the approval's copy of the input can carry fields
+ * the tool call's lacks, so comparing the raw input left both cards on screen.
+ * The same question can be asked again later in a chat, and the approval
+ * carries no tool-call id, so the k-th approval of a question pairs with the
+ * k-th tool call of it, in order. An approval still pending once its own tool
+ * call has finished was settled some other way (answered elsewhere, or the run
+ * moved on), so it shows as dismissed rather than waiting for a click that
+ * goes nowhere. An input with no readable question is never paired.
  */
 export function withoutDuplicateQuestions(cards: readonly Card[]): readonly Card[] {
-	const asked = new Set<string>();
+	const key = (input: Readonly<Record<string, unknown>>): string =>
+		parseQuestionInput(input)
+			.map((q) => q.question)
+			.join("\n");
+	const tools = new Map<string, Card[]>();
+	const approvals = new Map<string, Card[]>();
 	for (const card of cards) {
-		if (card.kind === "approval" && card.toolName === "AskUserQuestion") asked.add(JSON.stringify(card.input["questions"]));
+		const isTool = card.kind === "tool" && card.name === "AskUserQuestion";
+		const isApproval = card.kind === "approval" && card.toolName === "AskUserQuestion";
+		if (!isTool && !isApproval) continue;
+		const k = key(card.input);
+		if (!k) continue;
+		const bucket = isTool ? tools : approvals;
+		bucket.set(k, [...(bucket.get(k) ?? []), card]);
 	}
-	if (asked.size === 0) return cards;
-	return cards.filter((card) => !(card.kind === "tool" && card.name === "AskUserQuestion" && asked.has(JSON.stringify(card.input["questions"]))));
+	if (approvals.size === 0) return cards;
+	const hidden = new Set<Card>();
+	const settled = new Set<Card>();
+	for (const [k, asked] of approvals) {
+		const calls = tools.get(k) ?? [];
+		asked.forEach((approval, index) => {
+			const call = calls[index];
+			if (!call) return;
+			hidden.add(call);
+			if (approval.kind === "approval" && approval.decision === "pending" && call.kind === "tool" && call.status !== "running") settled.add(approval);
+		});
+	}
+	const out: Card[] = [];
+	for (const card of cards) {
+		if (hidden.has(card)) continue;
+		out.push(settled.has(card) && card.kind === "approval" ? { ...card, decision: "deny" } : card);
+	}
+	return out;
 }
 
 export function addApproval(chat: ChatView, request: ApprovalRequest): ChatView {

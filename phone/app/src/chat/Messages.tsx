@@ -4,6 +4,8 @@ import { noticeLabel } from "../chat-stream.ts";
 import { Markdown } from "../components/Markdown.tsx";
 import { duration } from "../format.ts";
 import { nearBottom } from "../scroll.ts";
+import { questionsOf, answersMessage } from "../pc-stream.ts";
+import { ApprovalView, QuestionForm, type Approve } from "./Approval.tsx";
 
 /**
  * A chat's cards for a phone: the user's messages on the right, replies as
@@ -41,7 +43,7 @@ function Message({ card, streaming, onActions }: { card: Card & { kind: "user" |
 		<div className={`group flex items-start gap-1 ${mine ? "flex-row-reverse" : ""}`}>
 			<div
 				{...(onActions ? press : {})}
-				className={`min-w-0 select-text ${mine ? "max-w-[85%] rounded-2xl bg-surface-2 px-3.5 py-2.5 font-sans text-[16px] leading-relaxed whitespace-pre-wrap shadow-[inset_0_0_0_1px_var(--color-border)]" : "flex-1 px-0.5 py-1.5"} ${streaming ? "stream-caret" : ""}`}
+				className={`min-w-0 select-text ${mine ? "max-w-[85%] rounded-2xl bg-surface-2 px-3.5 py-2.5 font-sans text-[16px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] shadow-[inset_0_0_0_1px_var(--color-border)]" : "flex-1 px-0.5 py-1.5"} ${streaming ? "stream-caret" : ""}`}
 			>
 				{mine ? card.text : <Markdown text={card.text} />}
 			</div>
@@ -54,9 +56,10 @@ function Message({ card, streaming, onActions }: { card: Card & { kind: "user" |
 	);
 }
 
-function Line({ children, tone = "muted" }: { children: ReactNode; tone?: "muted" | "error" | "notice" }): ReactNode {
+/** `oneLine`: cut to one line with an ellipsis (a tool's command or path can be a whole script); otherwise long words wrap anywhere. Never wider than the screen. */
+function Line({ children, tone = "muted", oneLine = false }: { children: ReactNode; tone?: "muted" | "error" | "notice"; oneLine?: boolean }): ReactNode {
 	const colour = tone === "error" ? "border-red-hot text-[#ff8da0]" : tone === "notice" ? "border-violet text-text" : "border-border text-muted";
-	return <p className={`border-l-2 px-3 py-1 font-mono text-[13px] ${colour}`}>{children}</p>;
+	return <p className={`min-w-0 border-l-2 px-3 py-1 font-mono text-[13px] ${oneLine ? "truncate" : "[overflow-wrap:anywhere]"} ${colour}`}>{children}</p>;
 }
 
 function toolSummary(input: Readonly<Record<string, unknown>>): string {
@@ -64,16 +67,31 @@ function toolSummary(input: Readonly<Record<string, unknown>>): string {
 	return typeof first === "string" ? first : "";
 }
 
-function CardView({ card, streamingId, onActions }: { card: Card; streamingId: string | null; onActions?: (text: string) => void }): ReactNode {
+function CardView({
+	card,
+	streamingId,
+	onActions,
+	onApprove,
+	onAnswer,
+}: {
+	card: Card;
+	streamingId: string | null;
+	onActions?: (text: string) => void;
+	onApprove?: Approve;
+	onAnswer?: (text: string) => void;
+}): ReactNode {
 	switch (card.kind) {
 		case "user":
 		case "assistant":
 			return <Message card={card} streaming={card.id === streamingId} {...(onActions ? { onActions } : {})} />;
 		case "tool": {
+			// A question from an agent that cannot wait (headless Antigravity): answered with a message, as on the desktop.
+			const questions = onAnswer && card.name === "ask_question" ? questionsOf(card.name, card.input) : [];
+			if (onAnswer && questions.length > 0) return <QuestionForm questions={questions} onSubmit={(answers) => onAnswer(answersMessage(answers))} />;
 			const mark = card.status === "running" ? "…" : card.status === "failed" ? "✕" : "✓";
 			return (
-				<Line>
-					{mark} {card.name} <span className="opacity-70">{toolSummary(card.input)}</span>
+				<Line oneLine>
+					{mark} {card.name} <span className="opacity-70">{toolSummary(card.input).replace(/\s+/g, " ")}</span>
 				</Line>
 			);
 		}
@@ -86,11 +104,34 @@ function CardView({ card, streamingId, onActions }: { card: Card; streamingId: s
 		case "turn":
 			return <p className="text-right font-mono text-[11px] text-muted/70">{duration(card.durationMs / 1000)}</p>;
 		case "approval":
-			return <Line>{card.toolName} needed an approval the phone cannot give.</Line>;
+			// A PC chat (onApprove set) can be answered from here; the phone's own chats cannot ask.
+			return onApprove ? (
+				<ApprovalView card={card} onApprove={onApprove} />
+			) : (
+				<Line>{card.toolName} needed an approval the phone cannot give.</Line>
+			);
 	}
 }
 
-export function Messages({ cards, streamingId, running, onActions, empty }: { cards: readonly Card[]; streamingId: string | null; running: boolean; onActions?: (text: string) => void; empty?: ReactNode }): ReactNode {
+export function Messages({
+	cards,
+	streamingId,
+	running,
+	onActions,
+	onApprove,
+	onAnswer,
+	empty,
+}: {
+	cards: readonly Card[];
+	streamingId: string | null;
+	running: boolean;
+	onActions?: (text: string) => void;
+	/** PC chats only: answer an approval or a question from the phone. */
+	onApprove?: Approve;
+	/** PC chats only: send a message (answers to a question the agent could not wait for). */
+	onAnswer?: (text: string) => void;
+	empty?: ReactNode;
+}): ReactNode {
 	const end = useRef<HTMLDivElement>(null);
 	const stick = useRef(true);
 	const last = cards.at(-1);
@@ -120,7 +161,7 @@ export function Messages({ cards, streamingId, running, onActions, empty }: { ca
 			) : (
 				<div className="flex flex-col gap-3 py-3">
 					{cards.map((card) => (
-						<CardView key={card.id} card={card} streamingId={streamingId} {...(onActions ? { onActions } : {})} />
+						<CardView key={card.id} card={card} streamingId={streamingId} {...(onActions ? { onActions } : {})} {...(onApprove ? { onApprove } : {})} {...(onAnswer ? { onAnswer } : {})} />
 					))}
 					{running && streamingId === null ? (
 						<p className="flex items-center gap-2 font-mono text-[13px] text-muted">

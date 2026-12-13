@@ -11,6 +11,8 @@ import { createChatService } from "./chat/setup.ts";
 import { createCaptures } from "./routes/captures.ts";
 import { createChatsRoute } from "./routes/chats.ts";
 import { createFeedRoute } from "./feed-setup.ts";
+import { MirrorHub } from "./mirror/hub.ts";
+import { createMirrorRoute } from "./routes/mirror.ts";
 import { RunsWatcher } from "./runs-watcher.ts";
 import { loadRunnerClient } from "./runner-client.ts";
 import { PushService, loadVapid } from "./push.ts";
@@ -50,6 +52,9 @@ const push = vapid ? new PushService({ file: path.join(config.dataDir, "push.jso
 // No push for a reply the user is already watching (the chat is open on the phone).
 if (push) pushReplies(chats.service, (payload) => push.notify(payload));
 
+// Phone mirror: the PC's live chats. The PC side needs secretsDir/mirror-token (read per request).
+const mirror = new MirrorHub(push ? { notify: (payload) => void push.notify(payload).catch((error: unknown) => console.error("phone: mirror push failed", error)) } : {});
+
 // Server monitoring needs proxmox.json; it is read again on each request until it exists.
 const firstClient = loadProxmoxClient(config.secretsDir);
 let proxmox = firstClient;
@@ -71,6 +76,7 @@ const routes: readonly Route[] = [
 	createServerRoute({ api: proxmoxClient, look: (api) => look(api), overview: (api) => buildOverview(api) }),
 	createPushRoute({ push, publicKey: vapid?.publicKey ?? "" }),
 	createRunsRoute({ client: runner, startedByPhone }),
+	createMirrorRoute({ hub: mirror, secretsDir: config.secretsDir }),
 ];
 
 const report = (error: unknown): void => console.error("phone: capture retry failed", error);

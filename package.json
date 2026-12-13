@@ -1,6 +1,6 @@
 {
   "name": "teezai",
-  "version": "0.5.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Desktop app where Claude Code runs: folder workspaces, chat with approvals, built-in terminal.",
   "type": "module",
@@ -72,9 +72,11 @@
       "private": false,
       "releaseType": "release"
     },
-    "npmRebuild": false
+    "npmRebuild": false,
+    "afterPack": "scripts/check-pack.cjs"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.1",
     "@anthropic-ai/claude-agent-sdk": "0.3.273",
     "dockview": "8.3.1",
     "dockview-core": "8.3.1",

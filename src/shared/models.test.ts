@@ -37,8 +37,8 @@ describe("CLAUDE_CHOICES", () => {
 		expect(CLAUDE_CHOICES.map((c) => [c.id, c.label, c.agent])).toEqual([
 			["opus", "Opus 5.5", "claude"],
 			["sonnet", "Sonnet 5.5", "claude"],
-			["haiku", "Haiku", "claude"],
-			["fable", "Fable", "claude"],
+			["haiku", "Haiku 5.5", "claude"],
+			["fable", "Fable 5.2", "claude"],
 		]);
 	});
 });
@@ -110,7 +110,7 @@ describe("geminiChoices", () => {
 		expect(geminiChoices([{ id: "gemini-nano", label: "Gemini Nano" }])).toEqual([{ id: "gemini-nano", label: "Gemini Nano", agent: "agy" }]);
 	});
 
-	test("groups xhigh variants into their family and keeps levelless orchestrators", () => {
+	test("groups xhigh variants into their family and leaves out Antigravity's orchestrators", () => {
 		const choices = geminiChoices([
 			{ id: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)" },
 			{ id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" },
@@ -124,9 +124,9 @@ describe("geminiChoices", () => {
 		expect(choices).toEqual([
 			{ id: "gemini-4-neon", label: "Gemini 4 Neon", agent: "agy" },
 			{ id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", agent: "agy" },
-			{ id: "gemini-pro-orchestrator-neon", label: "Gemini Pro Orchestrator Neon", agent: "agy" },
-			{ id: "gemini-pro-orchestrator", label: "Gemini Pro Orchestrator", agent: "agy" },
 		]);
+		// Listed under another id, an "Orchestrator" label is still left out.
+		expect(geminiChoices([{ id: "gemini-x-medium", label: "Orchestrator (Carbon)" }])).toEqual([]);
 	});
 
 	test("an empty list (agy missing) offers no Gemini", () => {

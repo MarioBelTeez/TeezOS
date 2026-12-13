@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { RAIL_MAX_WIDTH, RAIL_MIN_SPACE, agyLimitRows, barTone, contextSummary, formatPct, formatResetsIn, formatTokens, limitRows, railLayout, weeklyShare } from "./usage-rails.ts";
+import { RAIL_MAX_WIDTH, RAIL_MIN_SPACE, barHeight, barTitle, barTone, contextSummary, formatCountdown, formatPct, formatResetAt, formatResetsIn, formatTokens, limitRows, railLayout, usageColumns, weeklyShare } from "./usage-rails.ts";
 import type { AgyUsage, ClaudeUsage } from "../../shared/usage.ts";
 
 const MIN = 60_000;
@@ -33,6 +33,22 @@ describe("formatResetsIn", () => {
 	});
 });
 
+describe("formatCountdown / formatResetAt", () => {
+	test("countdown drops the 'resets in' words", () => {
+		expect(formatCountdown(NOW + 2 * HOUR + 14 * MIN, NOW)).toBe("2h 14m");
+		expect(formatCountdown(NOW + 3 * DAY + 4 * HOUR, NOW)).toBe("3d 4h");
+		expect(formatCountdown(NOW - MIN, NOW)).toBe("now");
+		expect(formatCountdown(null, NOW)).toBeNull();
+	});
+	test("clock time within a day, weekday beyond", () => {
+		const soon = NOW + 2 * HOUR;
+		const d = new Date(soon);
+		expect(formatResetAt(soon, NOW)).toBe(`${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`);
+		expect(formatResetAt(NOW + 3 * DAY, NOW)).toMatch(/^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) \d\d:\d\d$/);
+		expect(formatResetAt(null, NOW)).toBeNull();
+	});
+});
+
 describe("formatPct", () => {
 	test("whole percent", () => {
 		expect(formatPct(42.4)).toBe("42%");
@@ -53,18 +69,18 @@ describe("barTone", () => {
 });
 
 describe("railLayout", () => {
-	test("hidden unless each side has at least 180 px free", () => {
-		expect(RAIL_MIN_SPACE).toBe(180);
-		expect(railLayout(1180 + 2 * 179, 1180)).toBeNull();
-		expect(railLayout(1180 + 2 * 180, 1180)).not.toBeNull();
+	test("hidden unless the right side has room for the whole panel (300 px: up to ~270 of columns plus the gap)", () => {
+		expect(RAIL_MIN_SPACE).toBe(300);
+		expect(railLayout(1180 + 2 * 299, 1180)).toBeNull();
+		expect(railLayout(1180 + 2 * 300, 1180)).not.toBeNull();
 	});
 	test("a composer as wide as its row (narrow window) leaves no rails", () => {
 		expect(railLayout(900, 900)).toBeNull();
 		expect(railLayout(0, 0)).toBeNull();
 	});
 	test("the rail fills the free side less its gap to the composer, up to a cap", () => {
-		const tight = railLayout(1180 + 2 * 180, 1180);
-		expect(tight).toEqual({ width: 180 - (tight?.gap ?? 0), gap: tight?.gap });
+		const tight = railLayout(1180 + 2 * 300, 1180);
+		expect(tight).toEqual({ width: 300 - (tight?.gap ?? 0), gap: tight?.gap });
 		expect(tight!.width).toBeGreaterThan(0);
 		expect(railLayout(2400, 1180)?.width).toBe(RAIL_MAX_WIDTH);
 	});
@@ -165,63 +181,66 @@ describe("formatTokens / contextSummary", () => {
 	});
 });
 
-describe("agyLimitRows", () => {
-	const agySample: AgyUsage = {
-		geminiFiveHour: { pct: 2, resetsAt: null },
-		geminiWeekly: { pct: 1, resetsAt: null },
-		argonWeekly: { pct: 38, resetsAt: null },
-		thirdPartyFiveHour: { pct: 0, resetsAt: null },
-		thirdPartyWeekly: { pct: 0, resetsAt: null },
+describe("usageColumns", () => {
+	const claude: ClaudeUsage = {
+		fiveHour: { pct: 18, resetsAt: null },
+		weekly: { pct: 56, resetsAt: null },
+		weeklyOpus: { pct: 31, resetsAt: null },
+		weeklySonnet: null,
+		models: [],
 	};
+	const agy: AgyUsage = {
+		geminiFiveHour: { pct: 10, resetsAt: null },
+		geminiWeekly: { pct: 20, resetsAt: null },
+		argonWeekly: { pct: 38, resetsAt: null },
+		thirdPartyFiveHour: { pct: 70, resetsAt: null },
+		thirdPartyWeekly: { pct: 80, resetsAt: null },
+	};
+	const pcts = (bars: readonly { window: { pct: number } | null }[]): (number | null)[] => bars.map((b) => b.window?.pct ?? null);
 
-	test("Gemini 4 Argon puts Argon weekly and Gemini 5h first, keeping other buckets scrollable", () => {
-		expect(agyLimitRows(agySample, "gemini-4-argon-high").map((r) => r.label)).toEqual([
-			"Argon wk",
-			"Gemini 5h",
-			"Gemini wk",
-			"3P 5-hour",
-			"3P Weekly",
-		]);
+	test("nothing loaded yet: three columns, every bar empty, the chat's AI active", () => {
+		const cols = usageColumns(null, null, "claude", "");
+		expect(cols.map((c) => c.agent)).toEqual(["claude", "agy", "codex"]);
+		expect(cols.flatMap((c) => pcts(c.bars))).toEqual([null, null, null, null, null, null]);
+		expect(cols.map((c) => c.active)).toEqual([true, false, false]);
 	});
 
-	test("Gemini Flash/Hydrogen shows Gemini 5h, Gemini wk, Argon wk first, then 3P buckets", () => {
-		expect(agyLimitRows(agySample, "gemini-3.8-flash-high").map((r) => r.label)).toEqual([
-			"Gemini 5h",
-			"Gemini wk",
-			"Argon wk",
-			"3P 5-hour",
-			"3P Weekly",
-		]);
+	test("Claude: 5-hour and week as the bars, the model's weekly share in the tooltip lines", () => {
+		const col = usageColumns(claude, null, "claude", "opus")[0]!;
+		expect(col.bars.map((b) => b.label)).toEqual(["5-hour", "Week"]);
+		expect(pcts(col.bars)).toEqual([18, 56]);
+		expect(col.extra).toContain("Opus wk 31% used");
 	});
 
-	test("Claude or GPT inside Antigravity puts 3P 5-hour and 3P Weekly first, then Gemini buckets", () => {
-		expect(agyLimitRows(agySample, "claude-opus-5-5-high").map((r) => r.label)).toEqual([
-			"3P 5-hour",
-			"3P Weekly",
-			"Gemini 5h",
-			"Gemini wk",
-			"Argon wk",
-		]);
-		expect(agyLimitRows(agySample, "claude-sonnet-5-5-medium").map((r) => r.label)).toEqual([
-			"3P 5-hour",
-			"3P Weekly",
-			"Gemini 5h",
-			"Gemini wk",
-			"Argon wk",
-		]);
-		expect(agyLimitRows(agySample, "opus").map((r) => r.label)).toEqual([
-			"3P 5-hour",
-			"3P Weekly",
-			"Gemini 5h",
-			"Gemini wk",
-			"Argon wk",
-		]);
-		expect(agyLimitRows(agySample, "sonnet").map((r) => r.label)).toEqual([
-			"3P 5-hour",
-			"3P Weekly",
-			"Gemini 5h",
-			"Gemini wk",
-			"Argon wk",
-		]);
+	test("Gemini model on Antigravity shows the Gemini buckets", () => {
+		const col = usageColumns(null, agy, "agy", "gemini-4-neon-high")[1]!;
+		expect(pcts(col.bars)).toEqual([10, 20]);
+		expect(col.active).toBe(true);
+	});
+
+	test("Claude or GPT through Antigravity switches to the third-party buckets, Gemini's go to the tooltip", () => {
+		const col = usageColumns(null, agy, "agy", "claude-opus-5-5-high")[1]!;
+		expect(pcts(col.bars)).toEqual([70, 80]);
+		expect(col.extra.join(" ")).toContain("Gemini");
+	});
+
+	test("an Argon model shows Gemini 5h and the Argon week", () => {
+		expect(pcts(usageColumns(null, agy, "agy", "gemini-pro-orchestrator-argon")[1]!.bars)).toEqual([10, 38]);
+	});
+
+	test("Codex never reports usage", () => {
+		expect(pcts(usageColumns(claude, agy, "codex", "gpt-6-luna")[2]!.bars)).toEqual([null, null]);
+	});
+});
+
+describe("barHeight / barTitle", () => {
+	test("heights are clamped to 0..100", () => {
+		expect(barHeight(-5)).toBe(0);
+		expect(barHeight(140)).toBe(100);
+		expect(barHeight(42.4)).toBe(42.4);
+	});
+	test("titles name the AI and window, with used and reset, or say not reported", () => {
+		expect(barTitle("Codex", { label: "5-hour", window: null }, 0)).toBe("Codex 5-hour: not reported");
+		expect(barTitle("Claude", { label: "5-hour", window: { pct: 18, resetsAt: NOW + 2 * HOUR + 14 * MIN } }, NOW)).toBe("Claude 5-hour: 18% used · resets in 2h 14m");
 	});
 });

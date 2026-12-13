@@ -2,7 +2,8 @@ import { effortLabel } from "../../shared/effort.ts";
 import { agentDefaults } from "../../shared/agent-defaults.ts";
 import { create } from "zustand";
 import type { AgentKind } from "../../main/agents/registry.ts";
-import type { ChatApproval, ChatEvent, ChatPause } from "../../preload/index.ts";
+import type { ChatApproval, ChatEvent, ChatPause, ChatRemote } from "../../preload/index.ts";
+import type { ChatSpawned } from "../../shared/orchestrator.ts";
 import { splitDataUrl } from "../../shared/images.ts";
 import { useUi } from "./ui.ts";
 import { chatToEvict, moveTab } from "../chat/tab-order.ts";
@@ -34,6 +35,10 @@ export type Chat = ChatView & {
 	readonly effort: string;
 	readonly title: string;
 	readonly createdAt: number;
+	/** Opened by a Teez Orchestrator chat (a worker). */
+	readonly byLead?: boolean;
+	/** A Teez Orchestrator chat: it can start workers with the `teezos` command. */
+	readonly lead?: boolean;
 };
 
 export type OpenChatOptions = {
@@ -47,6 +52,10 @@ export type OpenChatOptions = {
 	readonly history?: readonly Card[];
 	/** Text put in the composer, not sent: the hand-over from a chat with the other agent. */
 	readonly prefill?: string;
+	/** Teez Orchestrator: an ordinary tab that also gets the `teezos` command to start workers. */
+	readonly lead?: boolean;
+	/** The TeezAI Helper's chat: no tab, it lives in the Helper drawer or panel. */
+	readonly helper?: boolean;
 };
 
 type ChatsState = {
@@ -54,6 +63,10 @@ type ChatsState = {
 	readonly activeByWorkspace: Readonly<Record<string, string>>;
 	/** Tab order per workspace: new chats at the end, rearranged by dragging. Not saved, like the chats. */
 	readonly orderByWorkspace: Readonly<Record<string, readonly string[]>>;
+	/** The TeezAI Helper's current chat, if one is open. */
+	readonly helperChatId: string | null;
+	/** A worker the Lead opened: a tab at the end, not brought to the front. */
+	readonly handleSpawned: (spawned: ChatSpawned) => void;
 	readonly openChat: (workspaceId: string, options?: OpenChatOptions) => Promise<string | null>;
 	readonly ensureChat: (workspaceId: string) => Promise<string | null>;
 	readonly activate: (workspaceId: string, chatId: string) => void;
@@ -69,6 +82,8 @@ type ChatsState = {
 	readonly close: (chatId: string) => void;
 	readonly handleEvent: (envelope: ChatEvent) => void;
 	readonly handleApproval: (envelope: ChatApproval) => void;
+	/** A message sent or an approval answered from the phone: shown as if done here. */
+	readonly handleRemote: (remote: ChatRemote) => void;
 	readonly handlePause: (change: ChatPause) => void;
 	/** Cancel the wait for a limit reset; the banner goes when main confirms. */
 	readonly cancelPause: (chatId: string) => void;
@@ -96,13 +111,14 @@ export const useChats = create<ChatsState>((set, get) => {
 		chats: {},
 		activeByWorkspace: {},
 		orderByWorkspace: {},
+		helperChatId: null,
 
 		openChat: async (workspaceId, options = {}) => {
 			// The chat in front of you now is never the one closed to make room:
 			// switching agents opens a new chat next to it, not instead of it.
 			const previous = get().activeByWorkspace[workspaceId];
-			const inWorkspace = Object.values(get().chats).filter((c) => c.workspaceId === workspaceId);
-			const evict = chatToEvict(inWorkspace, previous, MAX_CHATS_PER_WORKSPACE);
+			const inWorkspace = Object.values(get().chats).filter((c) => c.workspaceId === workspaceId && c.chatId !== get().helperChatId);
+			const evict = options.helper ? null : chatToEvict(inWorkspace, previous, MAX_CHATS_PER_WORKSPACE);
 			if (evict && !window.confirm(`Close the oldest idle chat «${evict.title}»?`)) return null;
 
 			const settings = await window.teez.settings.get();
@@ -119,6 +135,7 @@ export const useChats = create<ChatsState>((set, get) => {
 				permission,
 				effort,
 				...(options.resume ? { resume: options.resume } : {}),
+				...(options.lead ? { role: "lead" as const } : options.helper ? { role: "helper" as const } : {}),
 			});
 			if (!chatId) return null;
 
@@ -142,7 +159,15 @@ export const useChats = create<ChatsState>((set, get) => {
 				effort,
 				title: options.title ?? early?.title ?? "New chat",
 				createdAt: Date.now(),
+				...(options.lead ? { lead: true } : {}),
 			};
+			if (options.helper) {
+				const old = get().helperChatId;
+				set({ chats: { ...get().chats, [chatId]: chat }, helperChatId: chatId });
+				// One Helper chat at a time: a new one replaces the last.
+				if (old && old !== chatId) get().close(old);
+				return chatId;
+			}
 			const order = get().orderByWorkspace[workspaceId] ?? [];
 			set({
 				chats: { ...get().chats, [chatId]: chat },
@@ -243,7 +268,7 @@ export const useChats = create<ChatsState>((set, get) => {
 						[chat.workspaceId]: (get().orderByWorkspace[chat.workspaceId] ?? []).filter((id) => id !== chatId),
 					}
 				: get().orderByWorkspace;
-			set({ chats, activeByWorkspace, orderByWorkspace });
+			set({ chats, activeByWorkspace, orderByWorkspace, ...(get().helperChatId === chatId ? { helperChatId: null } : {}) });
 		},
 
 		handleEvent: ({ chatId, event }) => {
@@ -268,9 +293,50 @@ export const useChats = create<ChatsState>((set, get) => {
 			update(chatId, (chat) => ({ ...chat, ...reduceChat(chat, event) }));
 		},
 
+		handleSpawned: (spawned) => {
+			if (closed.has(spawned.chatId)) return;
+			// Events may have come first (the task was sent at once): keep what they folded in.
+			const early = get().chats[spawned.chatId];
+			const base: ChatView = early ?? EMPTY_CHAT;
+			const chat: Chat = {
+				...base,
+				...(early ? {} : addUserMessage(base, spawned.task)),
+				chatId: spawned.chatId,
+				workspaceId: spawned.workspaceId,
+				agent: spawned.agent,
+				model: spawned.model,
+				permission: spawned.permission,
+				effort: spawned.effort,
+				title: spawned.title,
+				createdAt: Date.now(),
+				byLead: true,
+			};
+			const order = get().orderByWorkspace[spawned.workspaceId] ?? [];
+			set({
+				chats: { ...get().chats, [spawned.chatId]: chat },
+				orderByWorkspace: {
+					...get().orderByWorkspace,
+					[spawned.workspaceId]: order.includes(spawned.chatId) ? order : [...order, spawned.chatId],
+				},
+				// A workspace with no chat open shows the worker; otherwise the open chat stays in front.
+				...(get().activeByWorkspace[spawned.workspaceId] ? {} : { activeByWorkspace: { ...get().activeByWorkspace, [spawned.workspaceId]: spawned.chatId } }),
+			});
+		},
+
 		handleApproval: ({ chatId, request }) => {
 			if (closed.has(chatId)) return;
 			update(chatId, (chat) => ({ ...chat, ...addApproval(chat, request) }));
+		},
+
+		handleRemote: (remote) => {
+			if (closed.has(remote.chatId) || !get().chats[remote.chatId]) return;
+			if (remote.kind === "user") {
+				update(remote.chatId, (chat) => ({
+					...chat,
+					...addUserMessage(chat, remote.text),
+					title: chat.title === "New chat" ? remote.text.replace(/\s+/g, " ").slice(0, 60) : chat.title,
+				}));
+			} else update(remote.chatId, (chat) => ({ ...chat, ...decideApproval(chat, remote.requestId, remote.decision) }));
 		},
 
 		handlePause: (change) => {

@@ -7,6 +7,11 @@ import { SettingsStore, firstRunWorkspaces } from "./settings/store.ts";
 import { registerSettingsIpc } from "./ipc/settings.ts";
 import { registerWorkspaceIpc } from "./ipc/workspace.ts";
 import { registerChatIpc } from "./ipc/chat.ts";
+import { registerAgentsIpc } from "./ipc/agents.ts";
+import { connectionSecrets, registerConnectionsIpc } from "./ipc/connections.ts";
+import { ConnectionManager } from "./connections/manager.ts";
+import { registerMirrorIpc } from "./ipc/mirror.ts";
+import { MirrorBridge } from "./mirror/bridge.ts";
 import { registerBtwIpc } from "./ipc/btw.ts";
 import { registerUpdateIpc } from "./ipc/update.ts";
 import { registerTerminalIpc } from "./ipc/terminal.ts";
@@ -26,7 +31,6 @@ import { LEGACY_LOGIN_ITEM, dataDirFor } from "./data-dir.ts";
 import { BrowserManager } from "./browser/manager.ts";
 import { registerBrowserIpc } from "./ipc/browser.ts";
 import { registerFeedIpc } from "./ipc/feed.ts";
-import { registerAgentsIpc } from "./ipc/agents.ts";
 
 /** BelTeez `--bg`. Set on the window so startup never flashes white. */
 const BACKGROUND = "#08060A";
@@ -265,11 +269,16 @@ void app.whenReady().then(() => {
 	const stopSettings = registerSettingsIpc(store, currentWindow);
 	// A capture run never shows on Discord.
 	const presence: Presence = isCaptureMode() ? { tracker: new PresenceTracker(), changed: () => {}, stop: () => {} } : startPresence(store);
-	const chats = registerChatIpc(store, currentWindow, {}, presence);
+	// Every chat, as the phone mirror would send it; it only leaves the PC while mirroring is on.
+	const mirror = new MirrorBridge();
+	// Outside services every chat can call through `teezos`; their keys stay in the encrypted store.
+	const connections = new ConnectionManager(join(app.getPath("userData"), "connections.json"), connectionSecrets(new SecretStore(join(app.getPath("userData"), "secrets.json"))));
+	registerConnectionsIpc(connections);
+	app.on("will-quit", () => void connections.closeAll());
+	const chats = registerChatIpc(store, currentWindow, {}, presence, mirror, connections);
 	const stopBtw = registerBtwIpc(store, chats, currentWindow);
 	const terminals = registerTerminalIpc(store, currentWindow);
 	registerBrainIpc(store, currentWindow);
-	registerAgentsIpc();
 	const secrets = new SecretStore(join(app.getPath("userData"), "secrets.json"));
 	const stopServer = registerServerIpc(store, secrets, currentWindow);
 	const stopAutomations = registerAutomationsIpc(store, secrets, currentWindow);
@@ -280,6 +289,8 @@ void app.whenReady().then(() => {
 		terminals.killWorkspace(workspaceId);
 	});
 	const stopUpdates = registerUpdateIpc(currentWindow, secrets);
+	registerAgentsIpc();
+	const stopMirror = registerMirrorIpc(store, secrets, mirror, currentWindow);
 	registerIconIpc(store, currentWindow);
 	const browser = new BrowserManager(
 		currentWindow,
@@ -292,6 +303,7 @@ void app.whenReady().then(() => {
 		if (!settings.modules.browser.enabled) browser.disposeAll();
 	});
 	app.on("will-quit", () => {
+		stopMirror();
 		stopUpdates();
 		stopWorkspaces();
 		stopSettings();

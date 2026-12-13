@@ -7,14 +7,13 @@ import { MAX_IMAGES } from "../../shared/images.ts";
 import { IMAGE_TYPES, prepareImage, type PastedImage } from "./pasted-images.ts";
 import { agentName } from "./agent-options.ts";
 import { ComposerBar } from "./ComposerBar.tsx";
-import { UsageRails } from "./UsageRails.tsx";
+import { ResetTimes, UsageRails, UsageStrip, useRailLayout } from "./UsageRails.tsx";
 import { combineDraft } from "./draft.ts";
 import { revealPanel } from "../shell/dock-actions.ts";
 import { CommandMenu, type CommandMenuHandle } from "./CommandMenu.tsx";
 import { BtwPopover } from "./BtwPopover.tsx";
 import { ContextPopover } from "./ContextPopover.tsx";
 import { teezCommand, type CommandAction, type CommandItem } from "./commands.ts";
-import { canRemoteControl, continueOnPhone } from "./remote-control.ts";
 
 /**
  * Where a message is written: text, `@path` mentions handed over from the
@@ -46,6 +45,7 @@ export function Composer({
 	const area = useRef<HTMLTextAreaElement>(null);
 	const box = useRef<HTMLDivElement>(null);
 	const footer = useRef<HTMLElement>(null);
+	const railLayout = useRailLayout(footer, box);
 	const menuHandle = useRef<CommandMenuHandle>(null);
 	const insert = useUi((s) => s.composerInsert);
 	const imageInsert = useUi((s) => s.composerImageInsert);
@@ -59,6 +59,9 @@ export function Composer({
 	const [btwRound, setBtwRound] = useState(0);
 	const closeMenu = useCallback(() => setMenu(null), [setMenu]);
 	const send = useChats((s) => s.send);
+	const compact = (): void => {
+		if (chat) send(chat.chatId, "/compact");
+	};
 	const stop = useChats((s) => s.stop);
 
 	// Text handed over from the tree or the editor ("Ask the agent about this"),
@@ -141,10 +144,6 @@ export function Composer({
 				setMenu(null);
 				revealPanel("sessions");
 				return;
-			case "rc":
-				setMenu(null);
-				void continueOnPhone(workspace.id, chat);
-				return;
 		}
 	};
 
@@ -177,10 +176,6 @@ export function Composer({
 		setMenu("commands");
 	};
 
-	const openBtw = (): void => {
-		setBtwSeed("");
-		setMenu(menu === "btw" ? null : "btw");
-	};
 
 	const onDraftChange = (next: string): void => {
 		const wasSlash = SLASH.test(draft);
@@ -240,15 +235,9 @@ export function Composer({
 
 	return (
 		<footer ref={footer} className="relative shrink-0 border-t border-border bg-inset/20 p-3">
-			{/* Plan limits on the left, this chat's context on the right, when there is room for them. */}
-			<UsageRails
-				row={footer}
-				composer={box}
-				chat={chat}
-				onCompact={() => {
-					if (chat) send(chat.chatId, "/compact");
-				}}
-			/>
+			{/* Plan limits and this chat's context, right of the composer when there is room, else in a line under it. */}
+			{railLayout ? <ResetTimes layout={railLayout} chat={chat} /> : null}
+			{railLayout ? <UsageRails layout={railLayout} chat={chat} onCompact={compact} /> : null}
 			{/* On a wide screen the composer keeps the conversation's width rather than running edge to edge. */}
 			<div ref={box} className="relative mx-auto w-full max-w-[var(--chat-column)]">
 			{chat && menu === "commands" ? (
@@ -342,11 +331,10 @@ export function Composer({
 					chat={chat}
 					canSend={Boolean(chat) && (draft.trim() !== "" || images.length > 0)}
 					onSend={submit}
-					onBtw={openBtw}
 					onCommands={openCommands}
-					onRc={canRemoteControl(chat) ? () => run("rc", "") : null}
 				/>
 			</div>
+			{railLayout ? null : <UsageStrip chat={chat} onCompact={compact} />}
 			</div>
 		</footer>
 	);

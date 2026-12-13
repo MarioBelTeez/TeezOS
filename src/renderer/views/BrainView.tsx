@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import Markdown from "react-markdown";
 import { safeMarkdownUrl } from "../../shared/safe-url.ts";
-import { normalizeMathDelimiters } from "../../shared/math.ts";
+import { normalizeMathDelimiters, REMARK_MATH_OPTIONS } from "../../shared/math.ts";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
@@ -314,7 +314,7 @@ function Reader(): React.JSX.Element {
 				</div>
 				<div className="prose-teez prose-note mt-6">
 					<Markdown
-						remarkPlugins={[remarkGfm, remarkMath, remarkObsidian]}
+						remarkPlugins={[remarkGfm, [remarkMath, REMARK_MATH_OPTIONS], remarkObsidian]}
 						rehypePlugins={[rehypeKatex]}
 						urlTransform={urlTransform}
 						components={{

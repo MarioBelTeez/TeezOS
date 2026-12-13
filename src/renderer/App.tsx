@@ -15,6 +15,8 @@ import { treeWants, useAgentTree } from "./state/agent-tree.ts";
 import { sampleAgentTree } from "./agents/sample.ts";
 import { TitleBar } from "./shell/TitleBar.tsx";
 import { ActivityBar } from "./shell/ActivityBar.tsx";
+import { HelperDrawer } from "./helper/HelperDrawer.tsx";
+import { toggleHelper } from "./helper/actions.ts";
 import { StatusBar } from "./shell/StatusBar.tsx";
 import { ContextMenu, Toasts } from "./shell/Overlays.tsx";
 import { Palette } from "./shell/Palette.tsx";
@@ -145,7 +147,7 @@ function Shell(): React.JSX.Element {
 				// Closed chats are dropped by the chats store; their late events are dropped here too.
 				if (chat) {
 					useAgentTree.getState().apply(
-						{ chatId: chat.chatId, title: chat.title, agent: chat.agent, model: chat.model || (chat.agent === "claude" ? "opus" : "") },
+						{ chatId: chat.chatId, title: chat.byLead ? `TeezAI › ${chat.title}` : chat.title, agent: chat.agent, model: chat.model || (chat.agent === "claude" ? "opus" : "") },
 						event,
 					);
 				}
@@ -160,6 +162,19 @@ function Shell(): React.JSX.Element {
 			}
 		});
 		const offApproval = window.teez.chat.onApproval((envelope) => useChats.getState().handleApproval(envelope));
+		const offRemote = window.teez.chat.onRemote((remote) => useChats.getState().handleRemote(remote));
+		const offSpawned = window.teez.chat.onSpawned((spawned) => useChats.getState().handleSpawned(spawned));
+		// The chat in front (the active desk's active tab), so the TeezAI Helper can read it with `teezos chat`.
+		let focused: string | null | undefined;
+		const reportFocus = (): void => {
+			const workspaceId = activeWorkspaceIdOf(useSettings.getState().settings);
+			const id = workspaceId ? (useChats.getState().activeByWorkspace[workspaceId] ?? null) : null;
+			if (id === focused) return;
+			focused = id;
+			window.teez.chat.focus(id);
+		};
+		const offFocusChats = useChats.subscribe(reportFocus);
+		const offFocusSettings = useSettings.subscribe(reportFocus);
 		const offPause = window.teez.chat.onPause((change) => useChats.getState().handlePause(change));
 		const offFs = window.teez.files.onChange((change) => {
 			useTree.getState().refresh(change.workspaceId, change.dirs);
@@ -192,6 +207,10 @@ function Shell(): React.JSX.Element {
 			offEvent();
 			offChats();
 			offApproval();
+			offRemote();
+			offSpawned();
+			offFocusChats();
+			offFocusSettings();
 			offPause();
 			offFs();
 			offRun();
@@ -221,6 +240,9 @@ function Shell(): React.JSX.Element {
 			} else if (ctrl && !event.shiftKey && key === "b") {
 				event.preventDefault();
 				togglePanel("explorer");
+			} else if (ctrl && event.shiftKey && key === "a") {
+				event.preventDefault();
+				toggleHelper();
 			} else if (ctrl && !event.shiftKey && key === "j") {
 				event.preventDefault();
 				togglePanel("chat");
@@ -292,6 +314,7 @@ function Shell(): React.JSX.Element {
 							<SettingsView />
 						</div>
 					) : null}
+					<HelperDrawer />
 				</main>
 			</div>
 			<StatusBar />

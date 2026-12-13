@@ -2,19 +2,38 @@ import type { AgentKind } from "../../main/agents/registry.ts";
 import type { AgyUsage, ClaudeUsage, UsageWindow } from "../../shared/usage.ts";
 
 /**
- * The rails either side of the composer: plan limits on the left (5-hour,
- * week, model share), this chat's context on the right. Only the pure parts live here, so they can be tested:
- * whether there is room, how a reset time reads, which colour a bar takes.
+ * The usage panel right of the composer: two vertical bars per AI (5-hour,
+ * week) and this chat's context. Only the pure parts live here, so they can be
+ * tested: whether there is room, which window each bar shows, how a reset time
+ * reads, which colour a bar takes. `limitRows` still feeds the Feed view.
  */
 
-/** Each side needs this much free space beside the composer, or no rail shows. */
-export const RAIL_MIN_SPACE = 180;
+/** The right side needs this much free space beside the composer (the panel's widest, ~270 px, plus the gap), or the panel hides. */
+export const RAIL_MIN_SPACE = 300;
 /** Past this a rail stops growing; a very wide window keeps it compact. */
-export const RAIL_MAX_WIDTH = 240;
+export const RAIL_MAX_WIDTH = 280;
 /** Space kept between a rail and the composer. */
 export const RAIL_GAP = 24;
 
 const MINUTE = 60_000;
+
+/** "2h 14m", "3d 4h", "14m", "now"; null when the time is unknown. */
+export function formatCountdown(resetsAt: number | null, now: number): string | null {
+	const long = formatResetsIn(resetsAt, now);
+	return long === null ? null : long.replace(/^resets (in )?/, "");
+}
+
+/**
+ * The local clock time a window resets at: "21:40" when it is within a day,
+ * else the weekday with it, "Thu 10:00". Null when the time is unknown.
+ */
+export function formatResetAt(resetsAt: number | null, now: number): string | null {
+	if (resetsAt === null) return null;
+	const at = new Date(resetsAt);
+	const time = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+	if (resetsAt - now < 24 * 60 * MINUTE) return time;
+	return `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][at.getDay()]} ${time}`;
+}
 
 /** "resets in 2h 14m", "resets in 3d 4h", "resets in 14m"; null when the time is unknown. */
 export function formatResetsIn(resetsAt: number | null, now: number): string | null {
@@ -87,34 +106,86 @@ export function limitRows(usage: ClaudeUsage, agent: AgentKind = "claude", model
 	return rows;
 }
 
+export type UsageAgent = "claude" | "agy" | "codex";
+export type UsageBar = { readonly label: string; readonly window: UsageWindow | null };
+export type UsageColumn = {
+	readonly agent: UsageAgent;
+	readonly name: string;
+	/** The 5-hour window, then the week. */
+	readonly bars: readonly [UsageBar, UsageBar];
+	/** Tooltip lines beyond the two bars, e.g. "Opus wk 31% used". */
+	readonly extra: readonly string[];
+	/** The current chat runs on this AI. */
+	readonly active: boolean;
+};
+
+const usedLine = (label: string, window: UsageWindow | null): string | null => (window ? `${label} ${formatPct(window.pct)} used` : null);
+const lines = (...entries: (string | null)[]): string[] => entries.filter((e): e is string => e !== null);
+
 /**
- * Antigravity plan limits for the left rail, putting the active model's buckets
- * first and keeping all other available buckets below so everything can be
- * scrolled without switching models.
+ * One column per AI for the usage panel: Claude, Gemini (Antigravity), Codex.
+ * Each shows its 5-hour window and its week. Inside Antigravity a Claude or
+ * GPT model draws on the third-party buckets and an Argon model on the Argon
+ * week, so those take the bars; the rest go in the tooltip. Codex reports no
+ * usage, so its bars stay empty.
  */
-export function agyLimitRows(usage: AgyUsage, model: string): readonly LimitRow[] {
-	const id = model.toLowerCase();
-	const all: readonly (readonly [string, UsageWindow | null])[] = [
-		["Gemini 5h", usage.geminiFiveHour],
-		["Gemini wk", usage.geminiWeekly],
-		["Argon wk", usage.argonWeekly],
-		["3P 5-hour", usage.thirdPartyFiveHour],
-		["3P Weekly", usage.thirdPartyWeekly],
-	];
-	const priority =
-		id.includes("claude") || id.includes("opus") || id.includes("sonnet") || id.includes("gpt")
-			? ["3P 5-hour", "3P Weekly"]
-			: id.includes("argon")
-				? ["Argon wk", "Gemini 5h"]
-				: ["Gemini 5h", "Gemini wk", "Argon wk"];
-	const ordered = [...priority, ...all.map(([label]) => label).filter((label) => !priority.includes(label))];
-	const byLabel = new Map(all);
-	const rows: LimitRow[] = [];
-	for (const label of ordered) {
-		const window = byLabel.get(label);
-		if (window) rows.push({ label, window, size: "main" });
-	}
-	return rows;
+export function usageColumns(usage: ClaudeUsage | null, agyUsage: AgyUsage | null, agent: AgentKind, model: string): readonly UsageColumn[] {
+	// The share follows a Claude chat's model; from any other chat, Claude Code's default (Opus).
+	const share = usage ? weeklyShare(usage, "claude", agent === "claude" ? model : "") : null;
+	const claude: UsageColumn = {
+		agent: "claude",
+		name: "Claude",
+		bars: [
+			{ label: "5-hour", window: usage?.fiveHour ?? null },
+			{ label: "Week", window: usage?.weekly ?? null },
+		],
+		extra: lines(share ? usedLine(`${share.label} wk`, share.window) : null),
+		active: agent === "claude",
+	};
+
+	const id = agent === "agy" ? model.toLowerCase() : "";
+	const thirdParty = /claude|opus|sonnet|gpt/.test(id);
+	const argon = id.includes("argon");
+	const a = agyUsage;
+	const bars: readonly [UsageBar, UsageBar] = thirdParty
+		? [
+				{ label: "3P 5-hour", window: a?.thirdPartyFiveHour ?? null },
+				{ label: "3P week", window: a?.thirdPartyWeekly ?? null },
+			]
+		: [
+				{ label: "5-hour", window: a?.geminiFiveHour ?? null },
+				argon ? { label: "Argon week", window: a?.argonWeekly ?? null } : { label: "Week", window: a?.geminiWeekly ?? null },
+			];
+	const extra = !a
+		? []
+		: thirdParty
+			? lines(usedLine("Gemini 5h", a.geminiFiveHour), usedLine("Gemini wk", a.geminiWeekly), usedLine("Argon wk", a.argonWeekly))
+			: lines(argon ? usedLine("Gemini wk", a.geminiWeekly) : usedLine("Argon wk", a.argonWeekly), usedLine("3P 5h", a.thirdPartyFiveHour), usedLine("3P wk", a.thirdPartyWeekly));
+	const gemini: UsageColumn = { agent: "agy", name: "Gemini", bars, extra, active: agent === "agy" };
+
+	const codex: UsageColumn = {
+		agent: "codex",
+		name: "Codex",
+		bars: [
+			{ label: "5-hour", window: null },
+			{ label: "Week", window: null },
+		],
+		extra: ["Codex does not report its usage"],
+		active: agent === "codex",
+	};
+	return [claude, gemini, codex];
+}
+
+/** A bar's fill height in percent, kept inside the track. */
+export function barHeight(pct: number): number {
+	return Math.min(100, Math.max(0, pct));
+}
+
+/** "Claude 5-hour: 18% used · resets in 2h 14m"; "Codex 5-hour: not reported". */
+export function barTitle(name: string, bar: UsageBar, now: number): string {
+	if (!bar.window) return `${name} ${bar.label}: not reported`;
+	const resets = formatResetsIn(bar.window.resetsAt, now);
+	return `${name} ${bar.label}: ${formatPct(bar.window.pct)} used${resets ? ` · ${resets}` : ""}`;
 }
 
 /** Compact appears from this share of the context window. */

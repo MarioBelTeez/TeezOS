@@ -13,10 +13,14 @@ export const SESSIONS_CHANGED = "teez:sessions-changed";
 /** A head start for a closed chat's Claude process to let go of the file; the main process retries after. */
 const RELEASE_MS = 300;
 
-/** Opens a past session in a new chat tab and continues it with its full context. */
+/**
+ * Opens a past session in a new chat tab and continues it with its full
+ * context. An Orchestrator's session reopens as an Orchestrator chat, so it
+ * gets the `teezos` command back.
+ */
 export async function openPastSession(
 	workspaceId: string,
-	session: Pick<SessionSummary, "id" | "title"> & { readonly agent?: SessionAgent },
+	session: Pick<SessionSummary, "id" | "title"> & { readonly agent?: SessionAgent; readonly role?: SessionSummary["role"] },
 ): Promise<void> {
 	const agent: SessionAgent = session.agent ?? "claude";
 	const items = await window.teez.sessions.transcript(workspaceId, session.id, agent);
@@ -28,6 +32,7 @@ export async function openPastSession(
 		title: session.title,
 		history: foldHistory(items).cards,
 		...(model ? { model } : {}),
+		...(session.role === "lead" ? { lead: true } : {}),
 	});
 	revealPanel("chat");
 }

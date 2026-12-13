@@ -22,6 +22,33 @@ describe("withoutDuplicateQuestions", () => {
 		expect(withoutDuplicateQuestions(cards).map((c) => c.id)).toEqual(["t2", "t3", "a"]);
 	});
 
+	test("matches on the question text, not the exact input (the approval's copy can carry extra fields)", () => {
+		const approvalQuestions = [{ question: "Which colour?", header: "Colour", multiSelect: false, options: [{ label: "Red", description: "" }, { label: "Blue", description: "" }] }];
+		const cards = [tool("AskUserQuestion", { questions }), approval("AskUserQuestion", { questions: approvalQuestions })];
+		expect(withoutDuplicateQuestions(cards).map((c) => c.kind)).toEqual(["approval"]);
+	});
+
+	test("an approval still pending after its tool call finished is shown as settled, not left open", () => {
+		const finished: Card = { id: "t", kind: "tool", toolUseId: "t", name: "AskUserQuestion", input: { questions }, status: "failed", result: "Denied in TeezOS." };
+		const result = withoutDuplicateQuestions([finished, approval("AskUserQuestion", { questions })]);
+		expect(result).toHaveLength(1);
+		expect(result[0]).toMatchObject({ kind: "approval", decision: "deny" });
+	});
+
+	test("the same question asked again later stays open: each approval pairs with its own tool call, in order", () => {
+		const first: Card = { id: "t1", kind: "tool", toolUseId: "t1", name: "AskUserQuestion", input: { questions }, status: "done", result: "Red" };
+		const answered: Card = { id: "a1", kind: "approval", requestId: "a1", toolName: "AskUserQuestion", input: { questions }, decision: "allow" };
+		const cards = [first, answered, tool("AskUserQuestion", { questions }, "t2"), approval("AskUserQuestion", { questions }, "a2")];
+		const result = withoutDuplicateQuestions(cards);
+		expect(result.map((c) => c.id)).toEqual(["a1", "a2"]);
+		expect(result[1]).toMatchObject({ decision: "pending" });
+	});
+
+	test("an unreadable question input is never paired", () => {
+		const cards = [tool("AskUserQuestion", { questions: "nope" }), approval("AskUserQuestion", { questions: 42 })];
+		expect(withoutDuplicateQuestions(cards)).toHaveLength(2);
+	});
+
 	test("an Antigravity ask_question card is never dropped", () => {
 		const cards = [tool("ask_question", { questions }), approval("AskUserQuestion", { questions })];
 		expect(withoutDuplicateQuestions(cards)).toHaveLength(2);

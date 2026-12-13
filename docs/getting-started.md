@@ -135,7 +135,8 @@ A phone web app (add it to your home screen) for chats with your notes, the Feed
 3. Run `bash phone/deploy/provision.sh <vmid>` as root. The first run prints a vault deploy key and a Tailscale login link. Do both, then run it again.
 4. On the phone, with Tailscale on, open the address it printed, then **Share → Add to Home Screen**.
 5. In TeezOS on the PC: **Settings → Feed → Send keys to the phone server**, so the phone's Feed can use your Gemini or Groq key.
-6. Optional: the iPhone Share Sheet shortcut in [`phone/shortcut/README.md`](../phone/shortcut/README.md).
+6. Optional, **Phone mirror** (watch and continue your PC chats from the phone): set the `TEEZ_PHONE_URL` environment variable on the PC to the phone server's https address, restart TeezOS, then **Settings → Chat → Phone mirror → Set up**. It is off until you turn it on.
+7. Optional: the iPhone Share Sheet shortcut in [`phone/shortcut/README.md`](../phone/shortcut/README.md).
 
 ---
 

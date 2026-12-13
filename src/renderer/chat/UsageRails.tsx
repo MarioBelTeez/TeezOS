@@ -2,20 +2,22 @@ import { useEffect, useMemo, useState } from "react";
 import type { UsageWindow } from "../../shared/usage.ts";
 import { useUsage } from "../state/usage.ts";
 import type { Chat } from "../state/chats.ts";
-import { agyLimitRows, barTone, contextSummary, formatPct, formatResetsIn, limitRows, railLayout, type BarTone, type ContextSummary } from "./usage-rails.ts";
+import { barHeight, barTitle, barTone, contextSummary, formatCountdown, formatPct, formatResetAt, formatResetsIn, railLayout, usageColumns, type BarTone, type ContextSummary, type UsageColumn } from "./usage-rails.ts";
+import { AgentMark } from "./AgentMark.tsx";
 
 /**
- * The empty space either side of the composer on a wide window: Claude's plan
- * limits on the left (5-hour, week and model share, scrolling when they overflow), this
- * chat's context and cost on the right. Nothing shows when either side lacks
- * room, or when there is nothing to show. A Gemini chat still sees Claude's
- * limits, dimmed: Antigravity reports neither its quota nor its context.
+ * The empty space right of the composer on a wide window: one panel with two
+ * vertical bars per AI (5-hour and week, % used), then this chat's context.
+ * It never scrolls; when there is no room beside the composer, `UsageStrip`
+ * shows the same figures as one line under it instead. `Meter` below is the
+ * horizontal bar the Feed view still uses.
  */
 
-type Layout = { readonly width: number; readonly gap: number; readonly composerWidth: number };
+export type RailLayout = { readonly width: number; readonly gap: number; readonly composerWidth: number };
+type Layout = RailLayout;
 
 /** How the empty space measures up, kept in step with the window by a ResizeObserver. */
-function useRailLayout(row: React.RefObject<HTMLElement | null>, composer: React.RefObject<HTMLElement | null>): Layout | null {
+export function useRailLayout(row: React.RefObject<HTMLElement | null>, composer: React.RefObject<HTMLElement | null>): Layout | null {
 	const [layout, setLayout] = useState<Layout | null>(null);
 	useEffect(() => {
 		const rowElement = row.current;
@@ -94,88 +96,215 @@ export function Meter({ label, window, now, size = "main" }: { readonly label: s
 	);
 }
 
-function ContextRail({ summary, running, onCompact }: { readonly summary: ContextSummary; readonly running: boolean; readonly onCompact: () => void }): React.JSX.Element {
-	if (summary.kind === "unreported") return <p className="truncate font-mono text-[10px] text-muted/80">Context not reported by Antigravity</p>;
-	const tone = barTone(summary.pct);
+/** One vertical track, filled from the bottom; empty with "––" when the window is not reported. */
+function VBar({ pct, title, label }: { readonly pct: number | null; readonly title: string; readonly label: string }): React.JSX.Element {
+	const tone = pct === null ? "normal" : barTone(pct);
 	return (
-		<>
-			<div className="flex items-baseline justify-between gap-2 font-condensed text-[11px] font-semibold uppercase tracking-[0.18em] text-muted">
-				<span>Context</span>
-				<span className={`font-mono text-[13px] tracking-normal ${FIGURE[tone]}`}>{summary.pct}%</span>
+		<div className="flex flex-col items-center gap-1" title={title}>
+			<span className={`font-mono text-[10.5px] leading-none ${pct === null ? "text-muted" : FIGURE[tone]}`}>{pct === null ? "––" : formatPct(pct)}</span>
+			<div
+				className="relative h-12 w-2 overflow-hidden bg-border/80"
+				role="meter"
+				aria-label={label}
+				aria-valuemin={0}
+				aria-valuemax={100}
+				aria-valuenow={pct === null ? undefined : Math.round(pct)}
+			>
+				{pct === null ? null : <div className={`absolute inset-x-0 bottom-0 transition-[height] duration-500 ${FILL[tone]}`} style={{ height: `${barHeight(pct)}%` }} />}
 			</div>
-			<div className="h-1.5 overflow-hidden bg-border/80" role="meter" aria-label="Context used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={summary.pct}>
-				<div className={`h-full transition-[width] duration-500 ${FILL[tone]}`} style={{ width: `${summary.pct}%` }} />
+		</div>
+	);
+}
+
+function AgentColumn({ column, now }: { readonly column: UsageColumn; readonly now: number }): React.JSX.Element {
+	const empty = column.bars.every((b) => b.window === null);
+	const tooltip = [column.name, ...column.bars.map((b) => barTitle(column.name, b, now)), ...column.extra].join("\n");
+	return (
+		<div className={`flex flex-col items-center gap-1.5 transition-opacity ${empty ? "opacity-45" : column.active ? "" : "opacity-60"}`} title={tooltip}>
+			<div className="flex gap-1.5">
+				{column.bars.map((bar) => (
+					<VBar key={bar.label} pct={bar.window?.pct ?? null} title={barTitle(column.name, bar, now)} label={`${column.name} ${bar.label} used`} />
+				))}
 			</div>
-			<p className="truncate font-mono text-[10.5px] text-muted">
-				{summary.used} / {summary.window} · {summary.pct}%
-			</p>
-			<p className="truncate font-mono text-[10.5px] text-muted">
-				Session {summary.cost} · {summary.turns}
-			</p>
-			{summary.canCompact ? (
+			<span className={column.active ? "text-text" : "text-muted"}>
+				<AgentMark agent={column.agent} />
+			</span>
+		</div>
+	);
+}
+
+function ContextColumn({ summary, running, onCompact }: { readonly summary: ContextSummary | null; readonly running: boolean; readonly onCompact: () => void }): React.JSX.Element {
+	const reported = summary?.kind === "claude" ? summary : null;
+	const title = reported ? `Context: ${reported.used} / ${reported.window} tokens · ${reported.cost} · ${reported.turns}` : summary?.kind === "unreported" ? "Context: not reported by this AI" : "Context: shows after the first answer";
+	return (
+		<div className={`flex flex-col items-center gap-1.5 ${reported ? "" : "opacity-45"}`} title={title}>
+			<VBar pct={reported ? reported.pct : null} title={title} label="Context used" />
+			{/* From 80 % the label becomes the Compact button, in the same row, so the panel never grows taller. */}
+			{reported?.canCompact ? (
 				<button
 					type="button"
 					disabled={running}
 					title={running ? "Wait for the turn to finish" : "Summarize the conversation so far to free up context"}
 					onClick={onCompact}
-					className="cut-corner self-start bg-surface px-2.5 py-1 font-condensed text-[11px] font-semibold uppercase tracking-wider text-muted ring-1 ring-border enabled:hover:text-text enabled:hover:ring-red/50 disabled:opacity-40"
+					className="cut-corner bg-surface px-1.5 font-condensed text-[10px] font-semibold uppercase leading-[14px] tracking-wider text-muted ring-1 ring-border enabled:hover:text-text enabled:hover:ring-red/50 disabled:opacity-40"
 				>
 					Compact
 				</button>
-			) : null}
-		</>
+			) : (
+				<span className="font-condensed text-[10px] font-semibold uppercase leading-[14px] tracking-[0.14em] text-muted">ctx</span>
+			)}
+		</div>
 	);
 }
 
-export function UsageRails({
-	row,
-	composer,
-	chat,
-	onCompact,
-}: {
-	readonly row: React.RefObject<HTMLElement | null>;
-	readonly composer: React.RefObject<HTMLElement | null>;
-	readonly chat: Chat | null;
-	readonly onCompact: () => void;
-}): React.JSX.Element | null {
+/** The usage figures both layouts share: one column per AI and this chat's context. */
+function useUsageFigures(chat: Chat | null): { readonly columns: readonly UsageColumn[]; readonly summary: ContextSummary | null } {
 	const usage = useUsage((s) => s.usage);
 	const agyUsage = useUsage((s) => s.agyUsage);
-	const layout = useRailLayout(row, composer);
-	const now = useNow((usage !== null || agyUsage !== null) && layout !== null);
 	const agent = chat?.agent ?? "claude";
 	const model = chat?.model ?? "";
-	const gemini = agent === "agy";
-	const rows = useMemo(() => {
-		if (gemini && agyUsage) return agyLimitRows(agyUsage, model);
-		const claudeRows = usage ? limitRows(usage, agent, model) : [];
-		const extraAgy = agyUsage ? agyLimitRows(agyUsage, "") : [];
-		return [...claudeRows, ...extraAgy];
-	}, [gemini, agyUsage, usage, agent, model]);
+	const columns = useMemo(() => usageColumns(usage, agyUsage, agent, model), [usage, agyUsage, agent, model]);
 	const context = chat?.context ?? null;
 	const cost = chat?.totalCostUsd ?? 0;
 	const turns = chat?.turns ?? 0;
 	const summary = useMemo(() => (chat ? contextSummary(agent, context, cost, turns) : null), [chat, agent, context, cost, turns]);
-	if (!layout) return null;
+	return { columns, summary };
+}
 
-	const offset = `calc(50% + ${layout.composerWidth / 2 + layout.gap}px)`;
-	const rail = "absolute top-3 flex max-h-[calc(100%-0.75rem)] flex-col gap-2 overflow-y-auto pr-1 transition-opacity";
-	const dim = gemini && !agyUsage ? "opacity-45" : "";
+/** The panel right of the composer; only rendered when `layout` says there is room. */
+export function UsageRails({
+	layout,
+	chat,
+	onCompact,
+}: {
+	readonly layout: RailLayout;
+	readonly chat: Chat | null;
+	readonly onCompact: () => void;
+}): React.JSX.Element {
+	const now = useNow(true);
+	const { columns, summary } = useUsageFigures(chat);
 
 	return (
-		<>
-			{rows.length > 0 ? (
-				<aside className={`${rail} ${dim}`} style={{ right: offset, width: layout.width }} title={gemini && agyUsage ? "Antigravity plan usage" : "Claude plan usage"}>
-					{rows.map((r) => (
-						<Meter key={r.label} label={r.label} window={r.window} now={now} size={r.size} />
-					))}
-					{gemini && !agyUsage ? <p className="truncate font-mono text-[10px] text-muted/80">Antigravity quota: loading…</p> : null}
-				</aside>
+		<aside
+			className="absolute top-3 flex items-start gap-3 whitespace-nowrap font-mono"
+			style={{ left: `calc(50% + ${layout.composerWidth / 2 + layout.gap}px)`, maxWidth: layout.width }}
+			aria-label="Plan usage and context"
+		>
+			{columns.map((column) => (
+				<AgentColumn key={column.agent} column={column} now={now} />
+			))}
+			<div className="w-px self-stretch bg-border/60" />
+			<ContextColumn summary={summary} running={chat?.running ?? false} onCompact={onCompact} />
+		</aside>
+	);
+}
+
+const shortLabel = (label: string): string => (/5-hour/.test(label) ? "5h" : "wk");
+
+/**
+ * The panel left of the composer, mirroring the bars on the right: when each
+ * AI's 5-hour window and week reset, as a countdown and a clock time. AIs that
+ * report nothing are left out. Only rendered when `layout` says there is room.
+ */
+export function ResetTimes({ layout, chat }: { readonly layout: RailLayout; readonly chat: Chat | null }): React.JSX.Element | null {
+	const now = useNow(true);
+	const { columns } = useUsageFigures(chat);
+	const shown = columns.filter((c) => c.bars.some((b) => b.window?.resetsAt != null));
+	if (shown.length === 0) return null;
+	return (
+		<aside
+			className="absolute top-3 flex flex-col items-end gap-2 whitespace-nowrap font-mono text-[10.5px] text-muted"
+			style={{ right: `calc(50% + ${layout.composerWidth / 2 + layout.gap}px)`, maxWidth: layout.width }}
+			aria-label="Plan reset times"
+		>
+			{shown.map((column) => (
+				<div key={column.agent} className={`flex items-start gap-2 ${column.active ? "" : "opacity-60"}`}>
+					<div className="grid grid-cols-[auto_auto_auto] items-baseline gap-x-2 gap-y-0.5 text-right">
+						{column.bars.map((bar) => {
+							const countdown = formatCountdown(bar.window?.resetsAt ?? null, now);
+							const at = formatResetAt(bar.window?.resetsAt ?? null, now);
+							return (
+								<div key={bar.label} className="contents" title={barTitle(column.name, bar, now)}>
+									<span className="font-condensed text-[10px] font-semibold uppercase tracking-wider">{shortLabel(bar.label)}</span>
+									<span className={column.active ? "text-text" : ""}>{countdown ?? "––"}</span>
+									<span>{at ?? ""}</span>
+								</div>
+							);
+						})}
+					</div>
+					<span className={`mt-0.5 ${column.active ? "text-text" : "text-muted"}`}>
+						<AgentMark agent={column.agent} />
+					</span>
+				</div>
+			))}
+		</aside>
+	);
+}
+
+/** A short horizontal bar for the strip; empty when the window is not reported. */
+function MiniBar({ pct, title }: { readonly pct: number | null; readonly title: string }): React.JSX.Element {
+	const tone = pct === null ? "normal" : barTone(pct);
+	return (
+		<span className="inline-flex items-center gap-1" title={title}>
+			<span className="relative h-1 w-6 overflow-hidden bg-border/80" role="meter" aria-label={title} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct === null ? undefined : Math.round(pct)}>
+				{pct === null ? null : <span className={`absolute inset-y-0 left-0 ${FILL[tone]}`} style={{ width: `${barHeight(pct)}%` }} />}
+			</span>
+			<span className={pct === null ? "text-muted" : FIGURE[tone]}>{pct === null ? "––" : formatPct(pct)}</span>
+		</span>
+	);
+}
+
+/**
+ * The same figures as one line under the composer, for when the chat is too
+ * narrow for the side panel (side panels open, small window). AIs that report
+ * nothing are left out; Compact shows from 80 % context, as in the panel.
+ */
+export function UsageStrip({ chat, onCompact }: { readonly chat: Chat | null; readonly onCompact: () => void }): React.JSX.Element | null {
+	const now = useNow(true);
+	const { columns, summary } = useUsageFigures(chat);
+	const shown = columns.filter((c) => c.bars.some((b) => b.window !== null));
+	const reported = summary?.kind === "claude" ? summary : null;
+	if (shown.length === 0 && !reported) return null;
+	return (
+		<div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[10.5px] text-muted" aria-label="Plan usage and context">
+			{shown.map((column) => (
+				<span
+					key={column.agent}
+					className={`inline-flex items-center gap-2 ${column.active ? "" : "opacity-60"}`}
+					title={[column.name, ...column.bars.map((b) => barTitle(column.name, b, now)), ...column.extra].join("\n")}
+				>
+					<span className={column.active ? "text-text" : "text-muted"}>
+						<AgentMark agent={column.agent} />
+					</span>
+					{column.bars.map((bar) => {
+						const countdown = formatCountdown(bar.window?.resetsAt ?? null, now);
+						return (
+							<span key={bar.label} className="inline-flex items-center gap-1">
+								<span className="font-condensed text-[10px] font-semibold uppercase tracking-wider">{shortLabel(bar.label)}</span>
+								<MiniBar pct={bar.window?.pct ?? null} title={barTitle(column.name, bar, now)} />
+								{countdown ? <span className="opacity-70">↻{countdown}</span> : null}
+							</span>
+						);
+					})}
+				</span>
+			))}
+			{reported ? (
+				<span className="inline-flex items-center gap-1" title={`Context: ${reported.used} / ${reported.window} tokens · ${reported.cost} · ${reported.turns}`}>
+					<span className="font-condensed text-[10px] font-semibold uppercase tracking-wider">ctx</span>
+					<MiniBar pct={reported.pct} title={`Context ${reported.used} / ${reported.window}`} />
+					{reported.canCompact ? (
+						<button
+							type="button"
+							disabled={chat?.running ?? false}
+							onClick={onCompact}
+							title="Summarize the conversation so far to free up context"
+							className="ml-1 cut-corner bg-surface px-1.5 font-condensed text-[10px] font-semibold uppercase leading-[14px] tracking-wider text-muted ring-1 ring-border enabled:hover:text-text enabled:hover:ring-red/50 disabled:opacity-40"
+						>
+							Compact
+						</button>
+					) : null}
+				</span>
 			) : null}
-			{summary ? (
-				<aside className={`${rail} ${summary.kind === "unreported" ? "opacity-45" : ""}`} style={{ left: offset, width: layout.width }} title="This chat's context">
-					<ContextRail summary={summary} running={chat?.running ?? false} onCompact={onCompact} />
-				</aside>
-			) : null}
-		</>
+		</div>
 	);
 }

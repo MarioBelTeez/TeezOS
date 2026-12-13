@@ -7,7 +7,7 @@ import { fuzzyScore } from "../../shared/fuzzy.ts";
  * ones. Pure, so the merge and the filter are tested without a window.
  */
 
-export type CommandAction = "insert" | "clear" | "model" | "mode" | "effort" | "context" | "cost" | "resume" | "btw" | "rc";
+export type CommandAction = "insert" | "clear" | "model" | "mode" | "effort" | "context" | "cost" | "resume" | "btw";
 
 export type CommandItem = {
 	readonly name: string;
@@ -28,7 +28,6 @@ const TEEZ_COMMANDS: readonly TeezCommand[] = [
 	{ name: "effort", description: "Pick how hard the agent thinks", action: "effort", claudeOnly: false },
 	{ name: "mode", description: "Pick what the agent may do on its own", action: "mode", claudeOnly: false },
 	{ name: "model", description: "Pick the model", action: "model", claudeOnly: false },
-	{ name: "remote-control", description: "Continue this chat on your phone or claude.ai (RC)", action: "rc", claudeOnly: true },
 	{ name: "resume", description: "Open Past sessions", action: "resume", claudeOnly: true },
 ];
 
@@ -36,10 +35,13 @@ function ownCommands(agent: AgentKind): CommandItem[] {
 	return TEEZ_COMMANDS.filter((c) => agent === "claude" || !c.claudeOnly).map(({ claudeOnly: _, ...item }) => item);
 }
 
+/** CLI commands not offered: Remote Control is replaced by TeezOS Phone, which mirrors every PC chat. */
+const HIDDEN: ReadonlySet<string> = new Set(["remote-control"]);
+
 export function mergeCommands(cli: readonly SlashCommandInfo[], agent: AgentKind): CommandItem[] {
 	const own = ownCommands(agent);
 	if (agent !== "claude") return own;
-	const taken = new Set(own.map((c) => c.name));
+	const taken = new Set([...own.map((c) => c.name), ...HIDDEN]);
 	const rest = cli
 		.filter((c) => !taken.has(c.name))
 		.map((c): CommandItem => ({

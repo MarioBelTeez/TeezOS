@@ -3,7 +3,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
-import { normalizeMathDelimiters } from "../../shared/math.ts";
+import { normalizeMathDelimiters, REMARK_MATH_OPTIONS } from "../../shared/math.ts";
 import { safeMarkdownUrl } from "../../shared/safe-url.ts";
 import { AlertTriangle, Check, CircleDot, Copy, Loader2, ShieldAlert, X } from "lucide-react";
 import type { Card, ToolStep } from "./reduce.ts";
@@ -83,7 +83,7 @@ export const MarkdownText = memo(function MarkdownText({ text }: { readonly text
 	return (
 		<div className="prose-teez">
 			<Markdown
-				remarkPlugins={[remarkGfm, remarkMath]}
+				remarkPlugins={[remarkGfm, [remarkMath, REMARK_MATH_OPTIONS]]}
 				rehypePlugins={[rehypeKatex]}
 				urlTransform={safeMarkdownUrl}
 				components={{

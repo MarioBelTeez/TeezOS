@@ -98,7 +98,7 @@ export function parseClaudeAuthStatus(output: string): { readonly loggedIn: bool
 	}
 }
 
-async function checkClaude(): Promise<ProviderState> {
+export async function checkClaude(): Promise<ProviderState> {
 	const claudePath = locateClaude();
 	if (!claudePath) return { id: "claude", installed: false, loggedIn: false };
 	return new Promise((resolve) => {

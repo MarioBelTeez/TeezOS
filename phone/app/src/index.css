@@ -205,6 +205,8 @@ progress.meter.warn::-moz-progress-bar {
 
 .scroll-y {
 	overflow-y: auto;
+	/* Nothing inside may push the screen sideways: wide content (code, tables) scrolls in its own box. */
+	overflow-x: hidden;
 	-webkit-overflow-scrolling: touch;
 	overscroll-behavior: contain;
 }

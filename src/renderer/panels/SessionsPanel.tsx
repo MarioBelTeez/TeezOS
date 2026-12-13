@@ -109,6 +109,7 @@ export function SessionsPanel({ workspace }: { readonly workspace: Workspace }):
 						<p className="line-clamp-2 text-[13px] leading-snug">{session.title}</p>
 						<p className="mt-0.5 font-mono text-[10px] text-muted">
 							<span className="mr-1.5 uppercase text-red/90">{session.agent}</span>
+							{session.role === "lead" ? <span className="mr-1.5 uppercase text-text">Orchestrator</span> : null}
 							{opening === session.id ? "opening…" : ago(session.modified)} · {Math.max(1, Math.round(session.size / 1024))} KB
 						</p>
 					</button>

@@ -33,6 +33,8 @@ export type CodexSessionDeps = {
 	readonly clientVersion?: string;
 	/** The TeezOS note, sent as developer instructions on a new thread. */
 	readonly context?: string;
+	/** Added to the process environment: the Lead's `teezos` command finds TeezOS through it. */
+	readonly env?: Readonly<Record<string, string>>;
 	readonly log?: (line: string) => void;
 };
 
@@ -188,7 +190,7 @@ export class CodexSession implements AgentSession {
 	}
 
 	async #start(): Promise<boolean> {
-		const child = (this.#deps.spawn ?? defaultSpawn)(this.#deps.codexPath, ["app-server"], { cwd: this.#deps.cwd });
+		const child = (this.#deps.spawn ?? defaultSpawn)(this.#deps.codexPath, ["app-server"], { cwd: this.#deps.cwd, ...(this.#deps.env ? { env: this.#deps.env } : {}) });
 		this.#child = child;
 		const rpc = new CodexRpc(
 			child,

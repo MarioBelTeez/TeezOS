@@ -20,6 +20,8 @@ export type SessionSummary = {
 	readonly title: string;
 	readonly modified: number;
 	readonly size: number;
+	/** "lead": a Teez Orchestrator chat, reopened as one (see sessions/roles.ts). */
+	readonly role?: "lead";
 };
 
 export type HistoryItem = { readonly kind: "user"; readonly text: string } | UiEvent;

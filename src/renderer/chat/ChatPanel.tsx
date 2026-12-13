@@ -12,7 +12,6 @@ import { revealPanel } from "../shell/dock-actions.ts";
 import { AGENT_STYLE, agentName } from "./agent-options.ts";
 import { SCROLL_KEYS, isReaderScroll, stickAfterChatChange, stickAfterScroll } from "./scroll.ts";
 import { ChatTabs } from "./ChatTabs.tsx";
-import { PhoneHandovers } from "./PhoneHandovers.tsx";
 import { Composer, type QuickPrompt } from "./Composer.tsx";
 import { textSizeForKey } from "./text-size.ts";
 
@@ -51,7 +50,6 @@ export function ChatPanel({
 
 	return (
 		<section data-chat-size={textSize} tabIndex={-1} onKeyDown={onKeyDown} className="flex h-full min-w-0 flex-col outline-none">
-			<PhoneHandovers workspaceId={workspace.id} />
 			<ChatTabs workspace={workspace} activeChatId={chatId ?? null} />
 			{chat ? <ChatBody chat={chat} workspace={workspace} /> : <div className="flex-1" />}
 			{chat?.pause ? <PauseBanner chatId={chat.chatId} pause={chat.pause} /> : null}
@@ -77,7 +75,7 @@ function PauseBanner({ chatId, pause }: { readonly chatId: string; readonly paus
 	);
 }
 
-function ChatBody({ chat, workspace }: { readonly chat: Chat; readonly workspace: Workspace }): React.JSX.Element {
+export function ChatBody({ chat, workspace }: { readonly chat: Chat; readonly workspace: Workspace }): React.JSX.Element {
 	const scroller = useRef<HTMLDivElement>(null);
 	const stick = useRef(true);
 	const shownChat = useRef<string | null>(null);
@@ -256,11 +254,11 @@ function ChatBody({ chat, workspace }: { readonly chat: Chat; readonly workspace
 								AGENT_STYLE[chat.agent].heading
 							}`}
 						>
-							{AGENT_STYLE[chat.agent].title}
+							{chat.lead ? "TEEZ ORCHESTRATOR" : AGENT_STYLE[chat.agent].title}
 						</p>
 						<p className="mt-2 font-mono text-[length:var(--chat-meta)] text-muted">
 							Runs in <span className="text-text">{workspace.name}</span>
-							{AGENT_STYLE[chat.agent].tagline}
+							{chat.lead ? ` on ${agentName(chat.agent)}, and hands parts of the job to your other AIs: each worker opens as its own tab.` : AGENT_STYLE[chat.agent].tagline}
 						</p>
 						<p className="mt-1 font-mono text-[length:var(--chat-meta)] text-muted/70">Type @ to mention a file · Enter to send</p>
 					</div>

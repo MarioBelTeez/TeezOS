@@ -31,7 +31,7 @@ export type ChildLike = {
 	kill(): unknown;
 };
 
-export type SpawnFn = (file: string, args: readonly string[], options: { readonly cwd: string }) => ChildLike;
+export type SpawnFn = (file: string, args: readonly string[], options: { readonly cwd: string; readonly env?: Readonly<Record<string, string>> }) => ChildLike;
 
 export type AgySessionDeps = {
 	readonly agyPath: string;
@@ -49,6 +49,8 @@ export type AgySessionDeps = {
 	readonly resume?: string;
 	/** The TeezOS note: agy has no prompt option, so it leads the first message of a new conversation. */
 	readonly context?: string;
+	/** Added to the process environment: the Lead's `teezos` command finds TeezOS through it. */
+	readonly env?: Readonly<Record<string, string>>;
 	readonly onEvent: (event: UiEvent) => void;
 	readonly spawn?: SpawnFn;
 	/** Ends the process and anything it started. */
@@ -61,6 +63,7 @@ export type AgySessionDeps = {
 export const defaultSpawn: SpawnFn = (file, args, options) =>
 	nodeSpawn(file, [...args], {
 		cwd: options.cwd,
+		...(options.env ? { env: { ...process.env, ...options.env } } : {}),
 		windowsHide: true,
 		stdio: ["pipe", "pipe", "pipe"],
 		// Its own process group on Linux, so Stop can take its helpers down too.
@@ -206,7 +209,7 @@ export class AgySession implements AgentSession {
 
 		let child: ChildLike;
 		try {
-			child = (this.#deps.spawn ?? defaultSpawn)(this.#deps.agyPath, this.args(written ? [written.dir] : []), { cwd: this.#deps.cwd });
+			child = (this.#deps.spawn ?? defaultSpawn)(this.#deps.agyPath, this.args(written ? [written.dir] : []), { cwd: this.#deps.cwd, ...(this.#deps.env ? { env: this.#deps.env } : {}) });
 		} catch (error) {
 			written?.cleanup();
 			this.#emit({ kind: "run-error", sessionId: this.#conversationId, reason: "agy-not-found", message: String(error) });

@@ -18,6 +18,8 @@ import type { EngineId, EngineStatus, FeedPrefs } from "../shared/feed-engine.ts
 import type { VaultSource } from "../shared/feed-history.ts";
 import type { ModelChoices } from "../main/ipc/feed.ts";
 import type { AgyUsage, ClaudeUsage } from "../shared/usage.ts";
+import type { ChatSpawned } from "../shared/orchestrator.ts";
+import type { ConnectionsState } from "../main/ipc/connections.ts";
 import type { ExtrasStatus, InstallResult, LoginResult, ProviderId, ProviderState } from "../main/agents/setup.ts";
 import type { DraftPreview, SkillResult } from "../main/feed/skills.ts";
 import type { HistoryItem, SessionSummary } from "../main/sessions/history.ts";
@@ -54,6 +56,12 @@ export type ClaudeStatus =
 export type ChatEvent = { readonly chatId: string; readonly event: UiEvent };
 export type ChatPause = PauseChange;
 export type ChatApproval = { readonly chatId: string; readonly request: ApprovalRequest };
+/** Something done to a chat from the phone (Phone mirror), for the window to show. */
+export type ChatRemote =
+	| { readonly chatId: string; readonly kind: "user"; readonly text: string }
+	| { readonly chatId: string; readonly kind: "decided"; readonly requestId: string; readonly decision: "allow" | "deny" };
+export type MirrorState = { readonly status: "off" | "connecting" | "connected" | "error"; readonly detail: string };
+export type MirrorStatus = { readonly enabled: boolean; readonly hasToken: boolean; readonly state: MirrorState };
 export type FsChangeEvent = FsChange & { readonly workspaceId: string };
 
 export type ServerResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: string };
@@ -65,6 +73,8 @@ export type CreateChatRequest = {
 	readonly permission?: string;
 	readonly effort?: string;
 	readonly resume?: string;
+	/** "lead": a Teez Orchestrator chat, given the `teezos` command to start workers. "helper": the TeezAI Helper chat. */
+	readonly role?: "lead" | "helper";
 };
 
 /** Subscribe to a channel; returns the unsubscribe function React needs. */
@@ -154,6 +164,8 @@ const teez = {
 		approve: (chatId: string, id: string, decision: "allow" | "deny", updatedInput?: Record<string, unknown>): void =>
 			ipcRenderer.send("chat:approve", chatId, id, decision, updatedInput),
 		stop: (chatId: string): void => ipcRenderer.send("chat:stop", chatId),
+		/** The chat in front of the user (null for none), for the TeezAI Helper's `teezos chat`. */
+		focus: (chatId: string | null): void => ipcRenderer.send("chat:focus", chatId),
 		close: (chatId: string): void => ipcRenderer.send("chat:close", chatId),
 		setModel: (chatId: string, model: string): Promise<void> =>
 			ipcRenderer.invoke("chat:set-model", chatId, model),
@@ -164,6 +176,10 @@ const teez = {
 		commands: (chatId: string): Promise<SlashCommandInfo[]> => ipcRenderer.invoke("chat:commands", chatId),
 		onEvent: (handler: (event: ChatEvent) => void) => on("chat:event", handler),
 		onApproval: (handler: (approval: ChatApproval) => void) => on("chat:approval", handler),
+		/** A message sent, or an approval answered, from the phone. */
+		onRemote: (handler: (remote: ChatRemote) => void) => on("chat:remote", handler),
+		/** A worker the TeezAI Lead opened: it gets a tab like any chat. */
+		onSpawned: (handler: (spawned: ChatSpawned) => void) => on("chat:spawned", handler),
 		/** A chat is waiting for a plan limit to reset, was resumed by itself, or its wait ended. */
 		onPause: (handler: (change: ChatPause) => void) => on("chat:pause", handler),
 		/** Cancel the chat's automatic continue. */
@@ -335,6 +351,11 @@ const teez = {
 	phone: {
 		/** Sends the saved Gemini and Groq keys to the phone server over SSH; the keys never reach the window. */
 		sendKeys: (): Promise<{ ok: boolean; message: string }> => ipcRenderer.invoke("phone:send-keys"),
+		/** Phone mirror: whether it is on, set up, and connected. */
+		mirrorStatus: (): Promise<MirrorStatus> => ipcRenderer.invoke("mirror:status"),
+		/** Makes a new token for this PC and puts it on the phone server over SSH; the token never reaches the window. */
+		setupMirror: (): Promise<{ ok: boolean; message: string }> => ipcRenderer.invoke("mirror:setup"),
+		onMirrorState: (handler: (state: MirrorState) => void) => on("mirror:state", handler),
 	},
 	agents: {
 		agyStatus: (): Promise<{ available: boolean; models: { id: string; label: string }[] }> =>
@@ -347,6 +368,12 @@ const teez = {
 		/** Antigravity's plan limits from `agy -p "/usage" --output-format json`; null when unavailable. */
 		agyUsage: (): Promise<AgyUsage | null> => ipcRenderer.invoke("usage:agy-get"),
 		setupStatus: (): Promise<ProviderState[]> => ipcRenderer.invoke("agents:setup-status"),
+		/** Settings → Connections. Keys are sent to be saved, never read back: only which are set. */
+		connections: (): Promise<ConnectionsState> => ipcRenderer.invoke("connections:list"),
+		saveConnection: (connection: unknown, secrets: Record<string, string>): Promise<{ ok: boolean; error?: string; state: ConnectionsState }> =>
+			ipcRenderer.invoke("connections:save", connection, secrets),
+		removeConnection: (id: string): Promise<ConnectionsState> => ipcRenderer.invoke("connections:remove", id),
+		testConnection: (id: string): Promise<{ text: string; failed: boolean }> => ipcRenderer.invoke("connections:test", id),
 		login: (id: ProviderId): Promise<LoginResult> => ipcRenderer.invoke("agents:setup-login", id),
 		install: (id: ProviderId): Promise<InstallResult> => ipcRenderer.invoke("agents:setup-install", id),
 		openExternal: (url: string): Promise<void> => ipcRenderer.invoke("agents:open-external", url),

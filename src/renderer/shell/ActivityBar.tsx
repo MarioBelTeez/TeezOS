@@ -1,5 +1,8 @@
 import { useState } from "react";
 import { Settings as SettingsIcon } from "lucide-react";
+import { useHelper } from "../helper/helper.ts";
+import { toggleHelper } from "../helper/actions.ts";
+import { TeezIcon } from "../helper/TeezIcon.tsx";
 import type { ViewId } from "../../shared/dock.ts";
 import { useSettings } from "../state/settings.ts";
 import { useUi } from "../state/ui.ts";
@@ -132,6 +135,7 @@ const shown = view === "desk" && visible.includes(VIEW_PANEL[v]);
 
 			<div className="flex-1" />
 
+			<HelperButton />
 			<button
 				type="button"
 				title="Settings"
@@ -144,5 +148,23 @@ const shown = view === "desk" && visible.includes(VIEW_PANEL[v]);
 				<SettingsIcon size={19} strokeWidth={1.6} className={view === "settings" ? "glow-icon" : ""} />
 			</button>
 		</nav>
+	);
+}
+
+/** Opens the TeezAI Helper: its drawer over any view, or its panel when it is on the desk. */
+function HelperButton(): React.JSX.Element {
+	const drawer = useHelper((s) => s.open);
+	const shown = useDesk((s) => s.visible.includes("helper"));
+	const open = drawer || shown;
+	return (
+		<button
+			type="button"
+			title="TeezAI Helper (Ctrl+Shift+A)"
+			aria-label="TeezAI Helper"
+			onClick={toggleHelper}
+			className={`flex h-10 w-10 items-center justify-center transition-colors ${open ? "tab-active text-red-hot" : "text-muted hover:text-text"}`}
+		>
+			<TeezIcon size={19} className={open ? "glow-icon" : ""} />
+		</button>
 	);
 }

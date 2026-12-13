@@ -6,6 +6,7 @@ import { CLAUDE_CHOICES, withCurrentOption } from "../../../shared/models.ts";
 import { CLAUDE_EFFORT_OPTIONS, CODEX_EFFORT_OPTIONS } from "../../../shared/effort.ts";
 import { Row, Section, Segmented, Select, Toggle, type Option } from "./controls.tsx";
 import { ProviderSetupList } from "../../onboarding/ProviderSetupList.tsx";
+import { PhoneMirrorSection } from "./PhoneMirrorSection.tsx";
 
 const CLAUDE_OPTIONS: readonly Option[] = [{ id: "", label: "Default" }, ...CLAUDE_CHOICES.map((c) => ({ id: c.id, label: c.label }))];
 
@@ -104,6 +105,22 @@ export function ChatPage(): React.JSX.Element | null {
 					<Toggle value={chat.autoContinue} label="Auto-continue after the limit resets" onChange={(autoContinue) => setModules({ chat: { autoContinue } })} />
 				</Row>
 			</Section>
+			<Section title="Teez Orchestrator">
+				{(["claude", "codex", "agy"] as const).map((id) => (
+					<Row
+						key={id}
+						label={`Workers with ${id === "claude" ? "Claude" : id === "codex" ? "Codex" : "Antigravity"}`}
+						hint={id === "claude" ? "Which AIs a Teez Orchestrator chat may start workers with. Turned off, it uses the others (it can still orchestrate itself, when it is the Orchestrator chat's model)." : undefined}
+					>
+						<Toggle
+							value={chat.leadWorkers[id]}
+							label={`Workers with ${id}`}
+							onChange={(on) => setModules({ chat: { leadWorkers: { ...chat.leadWorkers, [id]: on } } })}
+						/>
+					</Row>
+				))}
+			</Section>
+			<PhoneMirrorSection />
 		</>
 	);
 }

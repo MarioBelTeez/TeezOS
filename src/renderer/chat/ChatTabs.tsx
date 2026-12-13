@@ -8,7 +8,6 @@ import { revealPanel } from "../shell/dock-actions.ts";
 import { AGENT_STYLE, agentName } from "./agent-options.ts";
 import { orderedTabs } from "./tab-order.ts";
 import { copyText, deletePastSession } from "./session-actions.ts";
-import { continueOnPhone as handOver } from "./remote-control.ts";
 
 /**
  * Every open chat of the workspace as a tab, so nothing hides behind the
@@ -40,11 +39,13 @@ export function ChatTabs({
 }): React.JSX.Element {
 	const chats = useChats((s) => s.chats);
 	const order = useChats((s) => s.orderByWorkspace[workspace.id]);
+	// The TeezAI Helper lives in its drawer or panel, not in a tab.
+	const helperChatId = useChats((s) => s.helperChatId);
 	const activate = useChats((s) => s.activate);
 	const [dropMark, setDropMark] = useState<DropMark | null>(null);
 	const tabs = useMemo(
-		() => orderedTabs(Object.values(chats).filter((c) => c.workspaceId === workspace.id), order ?? []),
-		[chats, order, workspace.id],
+		() => orderedTabs(Object.values(chats).filter((c) => c.workspaceId === workspace.id && c.chatId !== helperChatId), order ?? []),
+		[chats, order, workspace.id, helperChatId],
 	);
 	const active = activeChatId ? chats[activeChatId] : undefined;
 
@@ -58,7 +59,6 @@ export function ChatTabs({
 		if (neighbour) activate(workspace.id, neighbour.chatId);
 	};
 
-	const continueOnPhone = (chat: Chat): Promise<void> => handOver(workspace.id, chat);
 
 	/** Closes several tabs at once and leaves `keep` in front: one question if any is working. */
 	const closeMany = (list: readonly Chat[], keep: Chat): void => {
@@ -86,7 +86,6 @@ export function ChatTabs({
 			},
 			...(saved
 				? [
-						{ label: "Continue this chat on your phone", onSelect: () => void continueOnPhone(chat) },
 						{ label: "Copy session ID", onSelect: () => copyText(chat.sessionId, "Session ID") },
 						{ separator: true as const },
 						{ label: "Delete session…", danger: true, onSelect: () => void deletePastSession(workspace.id, chat.sessionId, chat.title) },
@@ -98,9 +97,7 @@ export function ChatTabs({
 	const openHistory = (): void => {
 		const rect = document.activeElement?.getBoundingClientRect();
 		const newestFirst = [...tabs].reverse();
-		const phone = active && active.agent === "claude" && active.sessionId ? active : null;
 		useUi.getState().openMenu(rect?.left ?? 600, (rect?.bottom ?? 40) + 4, [
-			...(phone ? [{ label: "Continue this chat on your phone", onSelect: () => void continueOnPhone(phone) }, { separator: true as const }] : []),
 			...newestFirst.map((c) => ({
 				label: `${c.chatId === activeChatId ? "● " : ""}${c.title}  ·  ${agentName(c.agent)}`,
 				onSelect: () => activate(workspace.id, c.chatId),

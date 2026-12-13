@@ -17,8 +17,8 @@ export type ListedModel = { readonly id: string; readonly label: string };
 export const CLAUDE_CHOICES: readonly ModelChoice[] = [
 	{ id: "opus", label: "Opus 5.5", agent: "claude" },
 	{ id: "sonnet", label: "Sonnet 5.5", agent: "claude" },
-	{ id: "haiku", label: "Haiku", agent: "claude" },
-	{ id: "fable", label: "Fable", agent: "claude" },
+	{ id: "haiku", label: "Haiku 5.5", agent: "claude" },
+	{ id: "fable", label: "Fable 5.2", agent: "claude" },
 ];
 
 const LEVEL_SUFFIX = /-(?:low|medium|high|xhigh|thinking)$/;
@@ -44,6 +44,8 @@ export function geminiChoices(available: readonly ListedModel[]): ModelChoice[] 
 	const choices: ModelChoice[] = [];
 	for (const model of available) {
 		if (!model.id.startsWith("gemini-") && !model.id.startsWith("claude-")) continue;
+		// Antigravity's own "Orchestrator" models are left out, so they are not confused with Teez Orchestrator (the role picker).
+		if (/orchestrator/i.test(model.id) || /orchestrator/i.test(model.label)) continue;
 		const id = geminiFamily(model.id);
 		if (choices.some((c) => c.id === id)) continue;
 		choices.push({ id, label: model.label.replace(LEVEL_LABEL, ""), agent: "agy" });

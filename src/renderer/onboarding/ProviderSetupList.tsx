@@ -142,36 +142,7 @@ export function ProviderSetupList({
 				const state = providers.find((p) => p.id === meta.id);
 				const busyThis = busyId === meta.id;
 				const ready = Boolean(state?.installed && state?.loggedIn);
-				const handleInstallEcc = async (): Promise<void> => {
-		setBusyId("ecc");
-		setError(null);
-		try {
-			const res = await window.teez.agents.installEcc();
-			if (res.ok) toast("ECC (Everything Claude Code) installed!", "success");
-			else setError(res.error ?? "ECC install failed.");
-			await refresh();
-		} finally {
-			setBusyId(null);
-		}
-	};
-
-	const handleInstallFeedTools = async (): Promise<void> => {
-		setBusyId("feed");
-		setError(null);
-		try {
-			const res = await window.teez.agents.installFeedTools();
-			if (res.ok) toast("Video tools installed for Feed the Brain!", "success");
-			else setError(res.error ?? "Video tools install failed.");
-			await refresh();
-		} finally {
-			setBusyId(null);
-		}
-	};
-
-	const feedTools = extras?.feedTools;
-	const feedReady = Boolean(feedTools?.watchScript && feedTools.python && feedTools.ytdlp && feedTools.ffmpeg);
-
-	return (
+				return (
 					<div
 						key={meta.id}
 						className={`cut-corner flex flex-wrap items-center justify-between gap-4 border p-4 ${

@@ -40,6 +40,7 @@ export const PANEL_MODULE: Readonly<Record<PanelKind, ModuleId>> = {
 	canvas: "canvas",
 	server: "server",
 	automations: "automations",
+	helper: "chat",
 };
 
 export function panelEnabled(panel: PanelKind, modules: Modules): boolean {

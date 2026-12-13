@@ -102,7 +102,7 @@ export function validateConfig(config: PhoneConfig): string[] {
 }
 
 /** The secret files the service reads; --check-config says which exist, never what is in them. */
-const SECRET_FILES = ["keys.json", "vapid.json", "proxmox.json", "runner-token", "claude-token"] as const;
+const SECRET_FILES = ["keys.json", "vapid.json", "proxmox.json", "runner-token", "claude-token", "mirror-token"] as const;
 
 /** `--check-config`: parses and validates the environment the way a start would, without starting anything. */
 export function checkConfig(env: NodeJS.ProcessEnv): { ok: boolean; text: string } {

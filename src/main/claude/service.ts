@@ -72,6 +72,8 @@ export type SessionDeps = {
 	readonly resume?: string;
 	/** The TeezOS note, appended to Claude Code's own system prompt. */
 	readonly context?: string;
+	/** Added to the process environment: the Lead's `teezos` command finds TeezOS through it. */
+	readonly env?: Readonly<Record<string, string>>;
 	readonly permissionMode?: string;
 	/** "" or absent means the account's default model. */
 	readonly model?: string;
@@ -270,7 +272,7 @@ export class ClaudeSession {
 			includePartialMessages: true,
 			// Opt in to the CLI's running/idle signal: it is how the window knows a turn is over
 			// when messages sent mid-turn were folded into it.
-			env: { ...process.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" },
+			env: { ...process.env, ...this.#deps.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" },
 			permissionMode: this.#permissionMode,
 			canUseTool: this.#canUseTool,
 			stderr: (data: string) => this.#recordStderr(data),

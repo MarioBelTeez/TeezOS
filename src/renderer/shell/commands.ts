@@ -2,6 +2,7 @@ import { activeWorkspaceIdOf, useSettings } from "../state/settings.ts";
 import { useUi } from "../state/ui.ts";
 import { useEditor } from "../state/editor.ts";
 import { useChats } from "../state/chats.ts";
+import { toggleHelper } from "../helper/actions.ts";
 import { useTree } from "../state/tree.ts";
 import { PANEL_KINDS } from "../../shared/desks.ts";
 import { VIEW_META } from "./views.ts";
@@ -95,6 +96,11 @@ export function buildCommands(): Command[] {
 			id: "workspace.pin",
 			label: "Pin a folder…",
 			run: () => void window.teez.workspaces.pin().then((pinned) => pinned && openWorkspace(pinned.id)),
+		},
+		{
+			id: "helper.toggle",
+			label: "TeezAI: open or close the Helper (Ctrl+Shift+A)",
+			run: toggleHelper,
 		},
 	];
 

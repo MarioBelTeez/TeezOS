@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { EMPTY_TREE, applyChatEvent, endChat, isAgyCommand, visibleRoots } from "./tree.ts";
+import { EMPTY_TREE, applyChatEvent, endChat, isAgyCommand, isAgyRun, visibleRoots } from "./tree.ts";
 
 const meta = { chatId: "c1", title: "Build 0.3.0", agent: "claude" as const, model: "opus" };
 const start = (toolUseId: string, name: string, input: Record<string, unknown>, parentToolUseId: string | null = null) =>
@@ -34,6 +34,17 @@ describe("agent tree", () => {
 		expect(isAgyCommand("cd x && agy.exe -p y")).toBe(true);
 		expect(isAgyCommand("echo agy")).toBe(false);
 		expect(isAgyCommand("npm run agyle")).toBe(false);
+	});
+
+	test("agy commands that run no prompt are not Antigravity runs", () => {
+		expect(isAgyRun('agy -p "map it"')).toBe(true);
+		expect(isAgyRun("agy --print --model flash < prompt.txt")).toBe(true);
+		expect(isAgyRun("agy --prompt=hi")).toBe(true);
+		expect(isAgyRun("agy --help")).toBe(false);
+		expect(isAgyRun("agy models")).toBe(false);
+		expect(isAgyRun("echo -p")).toBe(false);
+		const t = applyChatEvent(EMPTY_TREE, meta, start("H", "Bash", { command: "agy --help" }), 1);
+		expect(Object.values(t.nodes).some((n) => n.kind === "antigravity")).toBe(false);
 	});
 	test("old finished roots drop out of view", () => {
 		let t = applyChatEvent(EMPTY_TREE, meta, start("A", "Agent", { description: "x" }), 0);

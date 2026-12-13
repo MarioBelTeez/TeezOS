@@ -9,6 +9,7 @@ import { ChatRegistry, type AgentKind, type SessionFactory } from "../agents/reg
 import { CLAUDE_PERMISSION_MODES, CODEX_PERMISSION_MODES, type SettingsStore } from "../settings/store.ts";
 import { teezosContext, type ContextAgent } from "../../shared/agent-context.ts";
 import { deleteSession, listSessions, readTranscript, type SessionAgent } from "../sessions/history.ts";
+import { SessionRoles, withRoles } from "../sessions/roles.ts";
 import { deleteAgySession, listAgySessions, readAgyTranscript } from "../sessions/agy-history.ts";
 import { AgySession } from "../agy/session.ts";
 import { fetchAgyUsage, listModels, resolveAgy } from "../agy/locate.ts";
@@ -25,6 +26,17 @@ import { UsageProbe } from "../claude/usage-probe.ts";
 import { AutoContinue } from "../agents/auto-continue.ts";
 import { join } from "node:path";
 import type { PresenceTracker } from "../discord/presence.ts";
+import type { MirrorBridge } from "../mirror/bridge.ts";
+import type { MirrorEvent } from "../../shared/mirror.ts";
+import { Orchestrator, type WorkerCreate } from "../orchestrator/service.ts";
+import { startOrchestratorServer } from "../orchestrator/server.ts";
+import { formatPeek } from "../../shared/peek.ts";
+import { installCli, leadEnv, type CliPaths } from "../orchestrator/cli.ts";
+import { CLAUDE_CHOICES } from "../../shared/models.ts";
+import { AGY_CALL, helperContext, leadContext, type Manifest } from "../../shared/orchestrator.ts";
+import { connectionsContext } from "../../shared/connections.ts";
+import type { ConnectionManager } from "../connections/manager.ts";
+import { checkClaude } from "../agents/setup.ts";
 
 /** Lets the Discord status follow the chats; `changed` is called when it should be redrawn. */
 export type ChatPresence = { readonly tracker: PresenceTracker; readonly changed: () => void };
@@ -114,6 +126,8 @@ export function registerChatIpc(
 	getWindow: () => BrowserWindow | null,
 	extra: ExtraFactories = {},
 	presence?: ChatPresence,
+	mirror?: MirrorBridge,
+	connections?: ConnectionManager,
 ): ChatRegistry {
 	const track = (changed: boolean | undefined): void => {
 		if (changed) presence?.changed();
@@ -124,7 +138,19 @@ export function registerChatIpc(
 	};
 
 	/** Where the AI is running, read fresh per chat so a newly set Brain is picked up. */
-	const contextFor = (agent: ContextAgent): string => teezosContext({ agent, vaultPath: store.get().vaultPath ?? null });
+	const contextFor = (agent: ContextAgent, role?: "lead" | "helper" | "worker", hasToken = false): string => {
+		const plain = teezosContext({ agent, vaultPath: store.get().vaultPath ?? null });
+		// Services the chat can call, by name only: their tools are listed when an AI asks.
+		const names = hasToken && cli ? (connections?.enabled().map((c) => c.id) ?? []) : [];
+		const how = agent === "agy" ? { powershell: AGY_CALL } : { cli: agent === "claude" || process.platform !== "win32" ? (cli?.sh ?? "") : (cli?.cmd ?? "") };
+		const base = names.length > 0 ? [plain, connectionsContext(names, how)].join("\n\n") : plain;
+		if (role === "helper") return [base, helperContext(cli ? how : null)].join("\n\n");
+		if (role !== "lead" || !cli) return base;
+		// Claude's Bash tool is Git Bash on Windows: the sh shim. Codex uses cmd/PowerShell: the .cmd.
+		// Antigravity's sandboxed shell cannot read ~/.teezos at all, so it calls the server from PowerShell.
+		if (agent === "agy") return [base, leadContext({ powershell: true })].join("\n\n");
+		return [base, leadContext({ cli: agent === "claude" || process.platform !== "win32" ? cli.sh : cli.cmd })].join("\n\n");
+	};
 
 	const claudeFactory: SessionFactory = (options, callbacks) => {
 		const located = locateClaude();
@@ -139,7 +165,8 @@ export function registerChatIpc(
 			effort: options.effort,
 			permissionMode: options.permission,
 			...(options.resume ? { resume: options.resume } : {}),
-			context: contextFor("claude"),
+			context: contextFor("claude", options.role, Boolean(options.env)),
+			...(options.env ? { env: options.env } : {}),
 			onEvent: callbacks.onEvent,
 			onApproval: callbacks.onApproval,
 		});
@@ -155,7 +182,8 @@ export function registerChatIpc(
 			permission: options.permission,
 			effort: options.effort,
 			...(options.resume ? { resume: options.resume } : {}),
-			context: contextFor("agy"),
+			context: contextFor("agy", options.role, Boolean(options.env)),
+			...(options.env ? { env: options.env } : {}),
 			onEvent: callbacks.onEvent,
 		});
 	};
@@ -175,18 +203,29 @@ export function registerChatIpc(
 			onEvent: callbacks.onEvent,
 			onApproval: callbacks.onApproval,
 			clientVersion: app.getVersion(),
-			context: contextFor("codex"),
+			context: contextFor("codex", options.role, Boolean(options.env)),
+			...(options.env ? { env: options.env } : {}),
 		});
 	};
 
 	const factories: Partial<Record<AgentKind, SessionFactory>> = { claude: claudeFactory, agy: agyFactory, codex: codexFactory, ...extra };
+	const sessionRoles = new SessionRoles(join(app.getPath("userData"), "session-roles.json"));
 
 	const factory: SessionFactory = (options, callbacks) => {
 		const chosen = factories[options.agent];
 		if (!chosen) {
 			return { error: `The ${options.agent} agent is not available.`, reason: "agent-missing" };
 		}
-		return chosen(options, callbacks);
+		// A Helper, worker or Orchestrator chat notes its role once its session has an id (see sessions/roles.ts).
+		const role = options.role;
+		if (!role) return chosen(options, callbacks);
+		return chosen(options, {
+			...callbacks,
+			onEvent: (event) => {
+				if (event.kind === "session-ready" && event.sessionId) sessionRoles.record(event.sessionId, role);
+				callbacks.onEvent(event);
+			},
+		});
 	};
 
 	const shown = new Set<Notification>();
@@ -220,6 +259,8 @@ export function registerChatIpc(
 	const registry: ChatRegistry = new ChatRegistry(factory, {
 		event: (envelope) => {
 			send("chat:event", envelope);
+			mirror?.event(envelope.chatId, envelope.event);
+			orchestrator.event(envelope.chatId, envelope.event);
 			track(presence?.tracker.event(envelope.chatId, envelope.event));
 			const context = contextOf(envelope.chatId);
 			if (context) notify(envelope.chatId, attentionForEvent(envelope.event, context));
@@ -228,6 +269,9 @@ export function registerChatIpc(
 		},
 		approval: (envelope) => {
 			send("chat:approval", envelope);
+			const approval: MirrorEvent = { kind: "mirror-approval", request: envelope.request };
+			mirror?.event(envelope.chatId, approval);
+			orchestrator.event(envelope.chatId, approval);
 			track(presence?.tracker.waiting(envelope.chatId));
 			const context = contextOf(envelope.chatId);
 			if (context) notify(envelope.chatId, attentionForApproval(envelope.request, context));
@@ -247,7 +291,11 @@ export function registerChatIpc(
 		enabled: () => store.get().modules.chat.autoContinue,
 		onChange: (change) => send("chat:pause", change),
 	});
-	registry.onClose((chatId) => autoContinue.close(chatId));
+	registry.onClose((chatId) => {
+		autoContinue.close(chatId);
+		mirror?.closed(chatId);
+		orchestrator.closed(chatId);
+	});
 	app.on("will-quit", () => autoContinue.disposeAll());
 	store.onChange(() => autoContinue.settingsChanged());
 	ipcMain.on("chat:cancel-pause", (_event, chatId: unknown) => {
@@ -295,7 +343,8 @@ export function registerChatIpc(
 			listSessions(projectsRoot, workspace.path),
 			listAgySessions(agyRoot, workspace.path),
 		]);
-		return [...claude, ...agy].sort((a, b) => b.modified - a.modified);
+		// The Helper's and Orchestrator workers' sessions are left out; an Orchestrator's is tagged, to reopen as one.
+		return withRoles([...claude, ...agy], (id) => sessionRoles.get(id)).sort((a, b) => b.modified - a.modified);
 	});
 
 	ipcMain.handle("sessions:transcript", async (_event, workspaceId: unknown, sessionId: unknown, agent?: unknown) => {
@@ -331,27 +380,30 @@ export function registerChatIpc(
 		}
 	});
 
-	ipcMain.handle("chat:create", (_event, request: unknown) => {
-		if (typeof request !== "object" || request === null) return null;
-		const r = request as Record<string, unknown>;
+	const PERMISSIONS: Readonly<Record<AgentKind, readonly string[]>> = {
+		claude: CLAUDE_PERMISSION_MODES,
+		agy: ["ask", "plan", "accept-edits", "full-auto"],
+		codex: CODEX_PERMISSION_MODES,
+	};
+	const MODEL = /^[\w.:-]{0,80}$/;
+	const SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+	/** Opens a chat from checked input; anything missing or invalid takes the user's defaults. */
+	const openChat = (
+		r: Record<string, unknown>,
+		extra: { readonly role?: "lead" | "helper" | "worker"; readonly env?: Readonly<Record<string, string>>; readonly allowPermission?: boolean } = {},
+	): { readonly chatId: string; readonly agent: AgentKind; readonly model: string; readonly permission: string; readonly effort: string; readonly workspace: string } | null => {
 		const workspace = store.get().workspaces.find((w) => w.id === r["workspaceId"]);
 		if (!workspace) return null;
-
 		const defaults = store.get().agent;
-		const PERMISSIONS: Readonly<Record<AgentKind, readonly string[]>> = {
-			claude: CLAUDE_PERMISSION_MODES,
-			agy: ["ask", "plan", "accept-edits", "full-auto"],
-			codex: CODEX_PERMISSION_MODES,
-		};
-		const MODEL = /^[\w.:-]{0,80}$/;
-		const SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 		const agent: AgentKind = r["agent"] === "agy" || r["agent"] === "claude" || r["agent"] === "codex" ? r["agent"] : defaults.defaultAgent;
 		const fallback = agentDefaults(agent, defaults);
 		const model = isText(r["model"]) && MODEL.test(r["model"]) ? r["model"] : fallback.model;
-		const permission = isText(r["permission"]) && PERMISSIONS[agent].includes(r["permission"]) ? r["permission"] : fallback.permission;
+		const allowPermission = extra.allowPermission ?? true;
+		const permission = allowPermission && isText(r["permission"]) && PERMISSIONS[agent].includes(r["permission"]) ? r["permission"] : fallback.permission;
 		const effort = isEffort(agent, r["effort"]) ? r["effort"] : fallback.effort;
 
-		return registry.create({
+		const chatId = registry.create({
 			workspaceId: workspace.id,
 			cwd: workspace.path,
 			agent,
@@ -359,7 +411,131 @@ export function registerChatIpc(
 			permission,
 			effort,
 			...(isText(r["resume"]) && SESSION.test(r["resume"]) ? { resume: r["resume"] } : {}),
+			...(extra.role ? { role: extra.role } : {}),
+			...(extra.env ? { env: extra.env } : {}),
 		});
+		if (registry.has(chatId)) mirror?.opened(chatId, { agent, workspace: workspace.name, model: () => registry.options(chatId)?.model ?? model });
+		return { chatId, agent, model, permission, effort, workspace: workspace.name };
+	};
+
+	// The TeezAI Lead's helpers. Who is ready changes rarely and asking spawns three CLIs: kept a minute.
+	let providersCache: { readonly at: number; readonly value: Manifest["providers"] } | null = null;
+	const readProviders = async (): Promise<Manifest["providers"]> => {
+		if (providersCache && Date.now() - providersCache.at < 60_000) return providersCache.value;
+		const agyPath = locateAgy();
+		const [claude, codex, agyModels] = await Promise.all([
+			checkClaude(),
+			codexStatus({ locate: locateCodex, version: readCodexVersion, probe: (codexPath) => probeCodex(codexPath) }),
+			agyPath ? listModels(agyPath) : Promise.resolve([]),
+		]);
+		const value: Manifest["providers"] = [
+			{
+				id: "claude",
+				ready: claude.installed && claude.loggedIn,
+				note: !claude.installed ? "not installed" : claude.loggedIn ? (claude.detail ?? "") : "not signed in",
+				models: CLAUDE_CHOICES.map((c) => ({ id: c.id, label: c.label })),
+			},
+			{ id: "codex", ready: codex.available, note: codex.available ? "" : codex.reason, models: codex.models },
+			{ id: "agy", ready: agyModels.length > 0, note: agyPath ? (agyModels.length > 0 ? "" : "not signed in") : "not installed", models: agyModels },
+		];
+		providersCache = { at: Date.now(), value };
+		return value;
+	};
+
+	const orchestrator = new Orchestrator({
+		create: (options: WorkerCreate) => {
+			// A Lead cannot pick a worker's permission: workers get what the user set for new chats.
+			// A worker can use the connections too (the server is running: its Lead opened it).
+			const token = serverUrl && cli && (connections?.enabled().length ?? 0) > 0 ? orchestrator.newToken(false) : null;
+			const env = token && serverUrl && cli ? leadEnv(process.env, serverUrl, token, cli.dir, delimiter) : undefined;
+			const made = openChat({ ...options }, { role: "worker", allowPermission: false, ...(env ? { env } : {}) });
+			if (made && token) orchestrator.bindLead(token, made.chatId);
+			if (!made) return { error: "That workspace is gone." };
+			if (!registry.has(made.chatId)) return { error: `The ${options.agent} worker could not start. Is it installed and signed in? (teezos status)` };
+			return made;
+		},
+		send: (chatId, text) => {
+			const context = contextOf(chatId);
+			if (context) track(presence?.tracker.sent(chatId, context.agent, context.workspace));
+			mirror?.event(chatId, { kind: "mirror-user", text });
+			return registry.send(chatId, text);
+		},
+		stop: (chatId) => void registry.stop(chatId),
+		workspaces: () => store.get().workspaces.map((w) => ({ id: w.id, name: w.name })),
+		workspaceOf: (chatId) => registry.options(chatId)?.workspaceId,
+		providers: readProviders,
+		allowed: () => store.get().modules.chat.leadWorkers,
+		usage: async () => {
+			const agyPath = locateAgy();
+			const [claudeUsage, agyUsage] = await Promise.all([
+				registry.usage().then((u) => u ?? probeUsage()).catch(() => null),
+				agyPath ? fetchAgyUsage(agyPath).catch(() => null) : Promise.resolve(null),
+			]);
+			return { claudeUsage, agyUsage };
+		},
+		announce: (spawned) => send("chat:spawned", spawned),
+	});
+
+	/** The chat the user has in front (the window says so as it changes), for `teezos chat`. */
+	let focusedChatId: string | null = null;
+	ipcMain.on("chat:focus", (_event, chatId: unknown) => {
+		focusedChatId = isText(chatId) ? chatId : null;
+	});
+	const AGENT_NAME: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex", agy: "Antigravity" };
+	const peek = (asking: string): string => {
+		const snapshot = focusedChatId && focusedChatId !== asking ? mirror?.snapshots().find((s) => s.id === focusedChatId) : undefined;
+		return formatPeek(snapshot ? { ...snapshot, agent: AGENT_NAME[snapshot.agent] ?? snapshot.agent } : null);
+	};
+
+	/** The `teezos` command and its server, started with the first Lead. */
+	let cli: CliPaths | null = null;
+	let serverUrl: string | null = null;
+	let orchestratorUrl: Promise<string> | null = null;
+	const ensureOrchestrator = (): Promise<string> => {
+		orchestratorUrl ??= (async () => {
+			cli = await installCli(homedir(), process.execPath);
+			const server = await startOrchestratorServer(
+				orchestrator,
+				connections
+					? {
+							toolsList: () => connections.toolsList(),
+							has: (id) => connections.enabled().some((c) => c.id === id),
+							run: (id, rest) => connections.run(id, rest),
+						}
+					: undefined,
+				peek,
+			);
+			app.on("will-quit", () => server.close());
+			serverUrl = server.url;
+			return server.url;
+		})().catch((cause: unknown) => {
+			orchestratorUrl = null;
+			throw cause;
+		});
+		return orchestratorUrl;
+	};
+
+	ipcMain.handle("chat:create", async (_event, request: unknown) => {
+		if (typeof request !== "object" || request === null) return null;
+		const r = request as Record<string, unknown>;
+		const lead = r["role"] === "lead";
+		const helper = r["role"] === "helper";
+		// A token for the Lead (workers, connections, the chat in front), the Helper (the chat in front, connections) or any chat while a connection is on.
+		const wantsToken = lead || helper || (connections?.enabled().length ?? 0) > 0;
+		let env: Record<string, string> | undefined;
+		let token: string | null = null;
+		if (wantsToken) {
+			try {
+				const url = await ensureOrchestrator();
+				token = orchestrator.newToken(lead, helper);
+				env = leadEnv(process.env, url, token, cli?.dir ?? "", delimiter);
+			} catch {
+				// No `teezos` command this time (the folder could not be written): the chat still runs.
+			}
+		}
+		const made = openChat(r, { ...(lead ? { role: "lead" as const } : helper ? { role: "helper" as const } : {}), ...(env ? { env } : {}) });
+		if (made && token) orchestrator.bindLead(token, made.chatId);
+		return made?.chatId ?? null;
 	});
 
 	ipcMain.on("chat:send", (_event, chatId: unknown, text: unknown, images: unknown) => {
@@ -376,6 +552,9 @@ export function registerChatIpc(
 		const context = contextOf(chatId);
 		if (context) track(presence?.tracker.sent(chatId, context.agent, context.workspace));
 		autoContinue.userSent(chatId);
+		// Before the send: an agent that fails to start reports it inside send, after the message.
+		mirror?.event(chatId, { kind: "mirror-user", text: text.trim() || "Image" });
+		orchestrator.event(chatId, { kind: "mirror-user", text: text.trim() || "Image" });
 		if (registry.send(chatId, text.trim(), pictures)) return;
 		track(presence?.tracker.closed(chatId));
 		// The window thinks this chat is alive; say otherwise, or it waits forever.
@@ -393,7 +572,40 @@ export function registerChatIpc(
 				? (updatedInput as Record<string, unknown>)
 				: undefined;
 		registry.approve(chatId, id, decision, parsedInput);
+		mirror?.event(chatId, { kind: "mirror-decided", requestId: id, decision });
+		orchestrator.event(chatId, { kind: "mirror-decided", requestId: id, decision });
 		track(presence?.tracker.approved(chatId));
+	});
+
+	// The phone's commands, through the mirror: the same paths as the window's own,
+	// and the window is told, so it shows the message or settles the card.
+	mirror?.handleCommands((command) => {
+		const { chatId } = command;
+		if (!registry.has(chatId)) return;
+		switch (command.type) {
+			case "send": {
+				const context = contextOf(chatId);
+				if (context) track(presence?.tracker.sent(chatId, context.agent, context.workspace));
+				autoContinue.userSent(chatId);
+				mirror.event(chatId, { kind: "mirror-user", text: command.text });
+				orchestrator.event(chatId, { kind: "mirror-user", text: command.text });
+				send("chat:remote", { chatId, kind: "user", text: command.text });
+				registry.send(chatId, command.text);
+				break;
+			}
+			case "stop":
+				void registry.stop(chatId);
+				break;
+			case "approve":
+				// Already answered at the PC: the phone's tap came too late.
+				if (!mirror.pendingApproval(chatId, command.requestId)) break;
+				registry.approve(chatId, command.requestId, command.decision, command.updatedInput);
+				mirror.event(chatId, { kind: "mirror-decided", requestId: command.requestId, decision: command.decision });
+				orchestrator.event(chatId, { kind: "mirror-decided", requestId: command.requestId, decision: command.decision });
+				send("chat:remote", { chatId, kind: "decided", requestId: command.requestId, decision: command.decision });
+				track(presence?.tracker.approved(chatId));
+				break;
+		}
 	});
 
 	ipcMain.on("chat:stop", (_event, chatId: unknown) => {

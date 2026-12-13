@@ -68,6 +68,16 @@ export function isAgyCommand(command: string): boolean {
 	return AGY_COMMAND.test(command);
 }
 
+/**
+ * An `agy` command that runs a prompt (headless: `-p`, `--prompt` or `--print`).
+ * `agy --help`, `agy models` and the like start nothing, so they are not runs.
+ */
+export function isAgyRun(command: string): boolean {
+	const match = AGY_COMMAND.exec(command);
+	if (!match) return false;
+	return /(?:^|\s)(?:-p|--prompt|--print)(?=$|\s|=)/.test(command.slice(match.index + match[0].length));
+}
+
 /** The prompt given with `-p`/`--prompt` when it is written inline; null when it comes from a file or stdin. */
 function agyPrompt(args: string): string | null {
 	const flag = /(?:^|\s)(?:-p|--prompt)(?:\s+|=)/.exec(args);
@@ -241,7 +251,7 @@ function toolStart(tree: AgentTree, meta: ChatMeta, event: Extract<UiEvent, { ki
 		return put(next, { ...newNode(id, parentId, "subagent", oneLine(title), model, now), background: true });
 	}
 	const command = str(input["command"]) || str(input["CommandLine"]);
-	if ((event.name === "Bash" || event.name === "PowerShell" || event.name === "run_command") && isAgyCommand(command)) {
+	if ((event.name === "Bash" || event.name === "PowerShell" || event.name === "run_command") && isAgyRun(command)) {
 		const { title, model } = agyTitle(command);
 		next = put(next, withStep(parent, `Antigravity: ${title}`, now));
 		return put(next, newNode(id, parentId, "antigravity", title, model, now));

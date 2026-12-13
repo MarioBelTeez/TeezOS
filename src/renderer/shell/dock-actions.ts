@@ -48,6 +48,7 @@ export const PANEL_LABEL: Readonly<Record<PanelKind, string>> = {
 	canvas: "Canvas",
 	server: "Server",
 	automations: "Automations",
+	helper: "TeezAI Helper",
 };
 
 export const VIEW_PANEL: Readonly<Record<ViewId, PanelKind>> = { code: "editor", brain: "brain", feed: "feed", agents: "agents", browser: "browser", canvas: "canvas", server: "server", automations: "automations" };

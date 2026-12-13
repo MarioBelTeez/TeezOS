@@ -28,6 +28,8 @@ import { CanvasView } from "../views/CanvasView.tsx";
 import { ServerView } from "../views/ServerView.tsx";
 import { AutomationsView } from "../views/AutomationsView.tsx";
 import { PANEL_LABEL, attachDesk, revealPanel } from "./dock-actions.ts";
+import { HelperPanel } from "../helper/HelperDrawer.tsx";
+import { TeezIcon } from "../helper/TeezIcon.tsx";
 
 /**
  * The desk: one grid where every panel can go anywhere. Drag a tab onto
@@ -36,7 +38,8 @@ import { PANEL_LABEL, attachDesk, revealPanel } from "./dock-actions.ts";
  * are is saved per desk (see dock-actions.ts).
  */
 
-export const PANEL_ICON: Readonly<Record<PanelKind, typeof Files>> = {
+/** Lucide icons, and TeezAI's own mark for the Helper; all take a size, a stroke width and a class. */
+export const PANEL_ICON: Readonly<Record<PanelKind, React.ComponentType<{ readonly size?: number; readonly strokeWidth?: number; readonly className?: string }>>> = {
 	editor: FileCode2,
 	explorer: Files,
 	search: Search,
@@ -51,6 +54,7 @@ export const PANEL_ICON: Readonly<Record<PanelKind, typeof Files>> = {
 	canvas: PenTool,
 	server: Server,
 	automations: Timer,
+	helper: TeezIcon,
 };
 
 const THEME: DockviewTheme = { ...themeDark, name: "teez", gap: 0 };
@@ -98,6 +102,7 @@ const COMPONENTS: Readonly<Record<PanelKind, React.FunctionComponent<IDockviewPa
 	canvas: whole(CanvasView),
 	server: whole(ServerView),
 	automations: whole(AutomationsView),
+	helper: whole(HelperPanel),
 };
 
 export function Desk(): React.JSX.Element | null {
