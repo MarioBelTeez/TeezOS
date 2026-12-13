@@ -1,6 +1,6 @@
 {
   "name": "teezai",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Desktop app where Claude Code runs: folder workspaces, chat with approvals, built-in terminal.",
   "type": "module",
@@ -122,6 +122,8 @@
     "zustand": "5.0.15"
   },
   "overrides": {
-    "dompurify": "3.4.17"
+    "dompurify": "3.5.0",
+    "katex": "$katex",
+    "tar": "^8.0.2"
   }
 }
