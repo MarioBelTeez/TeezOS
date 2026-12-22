@@ -1,19 +1,22 @@
 import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, normalize, sep } from "node:path";
+import { dirname, join, normalize, relative, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { KOKORO_VOICES, type KokoroVariant } from "../../shared/voice.ts";
+import type { KokoroVariant } from "../../shared/voice.ts";
+import { KOKORO_VOICES } from "../../shared/kokoro-voices.ts";
 
 /**
  * Kokoro's model on disk. Nothing ships in the installer: the first time
- * Kokoro is picked, the model, its tokenizer and the English voices (about
- * 15 MB) are downloaded from Hugging Face into the app's data folder, with
+ * Kokoro is picked, the model, its tokenizer and the voices (English,
+ * Italian, French: about 16 MB) are downloaded from Hugging Face into the app's data folder, with
  * progress. Which model depends on the PC: the full-precision one (about
  * 325 MB) runs on the graphics card through WebGPU, faster than real time;
  * without a usable GPU the quantized one (about 90 MB) runs on the CPU,
  * which is slower than real time on most PCs. The window then reads them through the
  * `teez-voice://kokoro/…` scheme, which serves exactly these files and
- * nothing else.
+ * nothing else. A voice added in a later version (Italian and French came
+ * after 1.0.14) is fetched the first time it is asked for, so an older download
+ * is completed without fetching the model again.
  *
  * Only data comes from the download (weights, tokenizer, voice vectors). The
  * code that runs it (kokoro-js, ONNX Runtime's WebAssembly) ships with the app.
@@ -29,6 +32,8 @@ const MODEL_BYTES: Readonly<Record<KokoroVariant, number>> = { gpu: 325_500_000,
 
 const TOKENIZER: readonly string[] = ["config.json", "tokenizer.json", "tokenizer_config.json"];
 const VOICE_FILES: readonly string[] = KOKORO_VOICES.map((v) => `voices/${v}.bin`);
+/** A voice is a 510 × 256 float32 table: every one is this size. */
+const VOICE_BYTES = 522_240;
 
 /** What one variant needs on disk. */
 export function kokoroFiles(variant: KokoroVariant): readonly string[] {
@@ -65,6 +70,8 @@ export class KokoroModel {
 	readonly dir: string;
 	readonly #fetch: Fetch;
 	#downloading: Promise<KokoroProgress> | null = null;
+	/** Voice files being fetched on demand, so two requests share one download. */
+	readonly #fetching = new Map<string, Promise<string | null>>();
 
 	constructor(dataDir: string, fetchImpl: Fetch = fetch) {
 		this.dir = join(dataDir, "voices", KOKORO_DIR_NAME);
@@ -96,13 +103,57 @@ export class KokoroModel {
 		rmSync(this.dir, { recursive: true, force: true });
 	}
 
+	/**
+	 * The file on disk for a `teez-voice://kokoro/…` request, or null. A voice
+	 * missing from a finished download (one TeezOS added later) is fetched
+	 * first; anything else missing stays missing.
+	 */
+	file(url: string): Promise<string | null> {
+		if (this.state() !== "ready") return Promise.resolve(null);
+		const full = resolveKokoroFile(this.dir, url);
+		if (!full) return Promise.resolve(null);
+		if (existsSync(full) && statSync(full).size > 0) return Promise.resolve(full);
+		const path = relative(this.dir, full).split(sep).join("/");
+		if (!VOICE_FILES.includes(path)) return Promise.resolve(null);
+		let pending = this.#fetching.get(path);
+		if (!pending) {
+			pending = this.#fetchFile(path)
+				.then(() => full)
+				.catch(() => null)
+				.finally(() => this.#fetching.delete(path));
+			this.#fetching.set(path, pending);
+		}
+		return pending;
+	}
+
+	/** Fetches one file into place (through a `.part` file, so a cut download is never mistaken for a whole one); returns its size. */
+	async #fetchFile(file: string, { onLength, onChunk }: { onLength?: (bytes: number) => void; onChunk?: (bytes: number) => void } = {}): Promise<number> {
+		const target = join(this.dir, file);
+		mkdirSync(dirname(target), { recursive: true });
+		const response = await this.#fetch(`${KOKORO_BASE}${file}`, { signal: AbortSignal.timeout(10 * 60_000) });
+		if (!response.ok || !response.body) throw new Error(`Hugging Face answered ${response.status} for ${file}.`);
+		const length = Number(response.headers.get("content-length"));
+		if (Number.isFinite(length) && length > 0) onLength?.(length);
+		const temp = `${target}.part`;
+		let got = 0;
+		const counted = Readable.fromWeb(response.body as import("node:stream/web").ReadableStream<Uint8Array>);
+		counted.on("data", (chunk: Buffer) => {
+			got += chunk.byteLength;
+			onChunk?.(chunk.byteLength);
+		});
+		await pipeline(counted, createWriteStream(temp));
+		if (Number.isFinite(length) && length > 0 && got !== length) throw new Error(`${file} arrived incomplete.`);
+		renameSync(temp, target);
+		return got;
+	}
+
 	async #run(variant: KokoroVariant, onProgress: (progress: KokoroProgress) => void): Promise<KokoroProgress> {
 		mkdirSync(this.dir, { recursive: true });
 		let received = 0;
 		// Sizes are learned as each file starts; the model dominates, so the
 		// estimate is close from the first file on.
 		let total = 0;
-		const estimate = MODEL_BYTES[variant] + KOKORO_VOICES.length * 523_000 + 3_000_000;
+		const estimate = MODEL_BYTES[variant] + KOKORO_VOICES.length * VOICE_BYTES + 3_000_000;
 		let lastReport = 0;
 		const report = (file: string, force = false): void => {
 			const now = Date.now();
@@ -117,22 +168,15 @@ export class KokoroModel {
 					received += statSync(target).size;
 					continue;
 				}
-				mkdirSync(dirname(target), { recursive: true });
-				const response = await this.#fetch(`${KOKORO_BASE}${file}`, { signal: AbortSignal.timeout(10 * 60_000) });
-				if (!response.ok || !response.body) throw new Error(`Hugging Face answered ${response.status} for ${file}.`);
-				const length = Number(response.headers.get("content-length"));
-				if (Number.isFinite(length) && length > 0) total += length;
-				const temp = `${target}.part`;
-				let got = 0;
-				const counted = Readable.fromWeb(response.body as import("node:stream/web").ReadableStream<Uint8Array>);
-				counted.on("data", (chunk: Buffer) => {
-					got += chunk.byteLength;
-					received += chunk.byteLength;
-					report(file);
+				await this.#fetchFile(file, {
+					onLength: (bytes) => {
+						total += bytes;
+					},
+					onChunk: (bytes) => {
+						received += bytes;
+						report(file);
+					},
 				});
-				await pipeline(counted, createWriteStream(temp));
-				if (Number.isFinite(length) && length > 0 && got !== length) throw new Error(`${file} arrived incomplete.`);
-				renameSync(temp, target);
 				report(file, true);
 			}
 			writeFileSync(join(this.dir, complete(variant)), new Date().toISOString());

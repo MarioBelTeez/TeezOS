@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { claudeUsageOf } from "./state/usage-event.ts";
 import { MotionConfig } from "framer-motion";
 import type { TeezApi, ClaudeStatus } from "../preload/index.ts";
@@ -28,6 +28,7 @@ import { cycleDesk, newDesk, openWorkspace, revealPanel, showView, switchDesk, t
 import { Desk } from "./shell/Desk.tsx";
 import { SettingsView } from "./views/SettingsView.tsx";
 import { OnboardingModal } from "./onboarding/OnboardingModal.tsx";
+import { WhatsNew, checkWhatsNewOnStart } from "./shell/WhatsNew.tsx";
 import { VIEW_IDS, VIEW_MODULE } from "../shared/views.ts";
 import { isModuleEnabled } from "../shared/modules.ts";
 import { isSettingsPage } from "./views/settings/nav.ts";
@@ -123,6 +124,14 @@ function Shell(): React.JSX.Element {
 		if (onboardingCompleted === false && useUi.getState().dialog === null) {
 			useUi.getState().setDialog("onboarding");
 		}
+	}, [onboardingCompleted]);
+
+	// After an update: what changed, once. Not over the welcome tour of a fresh install.
+	const whatsNewChecked = useRef(false);
+	useEffect(() => {
+		if (onboardingCompleted === undefined || whatsNewChecked.current) return;
+		whatsNewChecked.current = true;
+		void checkWhatsNewOnStart(onboardingCompleted).catch(() => undefined);
 	}, [onboardingCompleted]);
 
 	useEffect(() => {
@@ -326,6 +335,7 @@ function Shell(): React.JSX.Element {
 			{dialog === "onboarding" ? (
 				<OnboardingModal onClose={() => useUi.getState().setDialog(null)} />
 			) : null}
+			{dialog === "whats-new" ? <WhatsNew onClose={() => useUi.getState().setDialog(null)} /> : null}
 		</div>
 	);
 }

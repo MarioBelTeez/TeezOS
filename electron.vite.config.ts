@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { defineConfig, externalizeDepsPlugin } from "electron-vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { espeakLanguages } from "./scripts/vite-espeak-languages.ts";
 
 const here = import.meta.dirname;
 
@@ -27,9 +28,14 @@ export default defineConfig({
 	},
 	renderer: {
 		root: resolve(here, "src/renderer"),
-		plugins: [react(), tailwindcss()],
+		// The dev server also serves the worker, so it patches phonemizer too.
+		plugins: [react(), tailwindcss(), espeakLanguages(here, { strict: false })],
 		build: {
 			rollupOptions: { input: resolve(here, "src/renderer/index.html") },
 		},
+		// The Kokoro worker's eSpeak NG learns Italian and French (scripts/vite-espeak-languages.ts).
+		worker: { plugins: () => [espeakLanguages(here, { strict: true })] },
+		// Served as it is in a dev run, so the patch above sees phonemizer's own code (pre-bundling reprints it).
+		optimizeDeps: { exclude: ["phonemizer"] },
 	},
 });

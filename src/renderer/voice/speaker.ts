@@ -1,4 +1,5 @@
 import type { TtsEngineId } from "../../shared/voice.ts";
+import { resolveKokoroVoice, type ReplyLanguage } from "../../shared/kokoro-voices.ts";
 
 /**
  * The one voice TeezOS speaks with: a queue of sentences, each turned into
@@ -9,6 +10,8 @@ import type { TtsEngineId } from "../../shared/voice.ts";
  * - ElevenLabs: MP3 from the main process (the key stays there), decoded and
  *   played through Web Audio.
  * - Kokoro: PCM made on this computer by a worker (see kokoro-engine.ts).
+ *   With its Auto voice, each sentence is read by the English, Italian or
+ *   French voice its words call for.
  *
  * Web Audio is used for the last two so no media URL is needed (the page's
  * CSP stays as it was) and so the level of what is played can be read.
@@ -45,6 +48,8 @@ class Speaker {
 	#listeners = new Set<(event: SpeakerEvent) => void>();
 	#local: LocalSynth | null = null;
 	#warned = new Set<string>();
+	/** Auto's language so far: a sentence too short to tell keeps the one before. */
+	#autoLanguage: ReplyLanguage | null = null;
 
 	configure(config: SpeakerConfig): void {
 		this.#config = config;
@@ -131,7 +136,10 @@ class Speaker {
 			}
 			if (engine === "kokoro") {
 				if (!this.#local) throw new Error("The Kokoro voice is not loaded.");
-				const { audio, sampleRate } = await this.#local(text, kokoroVoice, rate);
+				// Sentences are prepared in order, so Auto's language carries from one to the next.
+				const pick = resolveKokoroVoice(kokoroVoice, text, this.#autoLanguage);
+				this.#autoLanguage = pick.language;
+				const { audio, sampleRate } = await this.#local(text, pick.voice, rate);
 				const buffer = this.#audio().createBuffer(1, audio.length, sampleRate);
 				buffer.copyToChannel(audio as Float32Array<ArrayBuffer>, 0);
 				return { kind: "buffer", buffer };

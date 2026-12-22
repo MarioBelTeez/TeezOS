@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
-import { KOKORO_BASE, KokoroModel, kokoroFiles, resolveKokoroFile, type KokoroProgress } from "./kokoro-model.ts";
+import { KOKORO_BASE, KOKORO_FILES, KokoroModel, kokoroFiles, resolveKokoroFile, type KokoroProgress } from "./kokoro-model.ts";
 
 const dirs: string[] = [];
 const temp = (): string => {
@@ -25,6 +25,14 @@ describe("resolveKokoroFile", () => {
 		expect(resolveKokoroFile(dir, "file:///C:/Windows/win.ini")).toBeNull();
 		expect(resolveKokoroFile(dir, "not a url")).toBeNull();
 	});
+
+	test("the Italian and French voices are allowed; voices TeezOS does not use are not", () => {
+		for (const id of ["if_sara", "im_nicola", "ff_siwis"]) {
+			expect(KOKORO_FILES).toContain(`voices/${id}.bin`);
+			expect(resolveKokoroFile(dir, `teez-voice://kokoro/voices/${id}.bin`)).toBe(join(dir, "voices", `${id}.bin`));
+		}
+		expect(resolveKokoroFile(dir, "teez-voice://kokoro/voices/jf_alpha.bin")).toBeNull();
+	});
 });
 
 describe("kokoroFiles", () => {
@@ -33,6 +41,12 @@ describe("kokoroFiles", () => {
 		expect(kokoroFiles("gpu")).not.toContain("onnx/model_quantized.onnx");
 		expect(kokoroFiles("cpu")).toContain("onnx/model_quantized.onnx");
 		expect(kokoroFiles("cpu")).toContain("voices/bm_george.bin");
+	});
+
+	test("a new download brings the Italian and French voices with the model", () => {
+		for (const variant of ["gpu", "cpu"] as const) {
+			expect(kokoroFiles(variant)).toEqual(expect.arrayContaining(["voices/if_sara.bin", "voices/im_nicola.bin", "voices/ff_siwis.bin"]));
+		}
 	});
 });
 
@@ -63,5 +77,53 @@ describe("KokoroModel.download", () => {
 		const refused = new KokoroModel(temp(), async () => new Response("no", { status: 403 }));
 		expect((await refused.download("gpu", () => undefined)).error).toMatch(/403/);
 		expect(refused.variant()).toBeNull();
+	});
+});
+
+describe("KokoroModel.file", () => {
+	const ok = (asked: string[]) => async (url: string): Promise<Response> => {
+		asked.push(url);
+		return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { "content-length": "4" } });
+	};
+
+	/** A download finished by 1.0.14: the model and the English voices, no Italian or French. */
+	async function olderInstall(asked: string[], dataDir = temp()): Promise<KokoroModel> {
+		const model = new KokoroModel(dataDir, ok(asked));
+		await model.download("gpu", () => undefined);
+		for (const id of ["if_sara", "im_nicola", "ff_siwis"]) unlinkSync(join(model.dir, "voices", `${id}.bin`));
+		asked.length = 0;
+		return model;
+	}
+
+	test("an older download gets a new voice on first use, alone: the model is not fetched again", async () => {
+		const asked: string[] = [];
+		const model = await olderInstall(asked);
+		expect(await model.file("teez-voice://kokoro/onnx/model.onnx")).toBe(join(model.dir, "onnx", "model.onnx"));
+		expect(asked).toEqual([]);
+		const [a, b] = await Promise.all([model.file("teez-voice://kokoro/voices/if_sara.bin"), model.file("teez-voice://kokoro/voices/if_sara.bin")]);
+		expect(a).toBe(join(model.dir, "voices", "if_sara.bin"));
+		expect(b).toBe(a);
+		expect(asked).toEqual([`${KOKORO_BASE}voices/if_sara.bin`]);
+		expect(model.state()).toBe("ready");
+		expect(existsSync(join(model.dir, "voices", "ff_siwis.bin"))).toBe(false);
+	});
+
+	test("only voices are fetched on demand, only when the model is there, and a failure is a miss", async () => {
+		const asked: string[] = [];
+		const model = await olderInstall(asked);
+		unlinkSync(join(model.dir, "tokenizer.json"));
+		expect(await model.file("teez-voice://kokoro/tokenizer.json")).toBeNull();
+		expect(await model.file("teez-voice://kokoro/voices/jf_alpha.bin")).toBeNull();
+		expect(asked).toEqual([]);
+
+		const missing = new KokoroModel(temp(), ok(asked));
+		expect(await missing.file("teez-voice://kokoro/voices/if_sara.bin")).toBeNull();
+		expect(asked).toEqual([]);
+
+		const dataDir = temp();
+		await olderInstall(asked, dataDir);
+		const refused = new KokoroModel(dataDir, async () => new Response("no", { status: 404 }));
+		expect(await refused.file("teez-voice://kokoro/voices/ff_siwis.bin")).toBeNull();
+		expect(existsSync(join(refused.dir, "voices", "ff_siwis.bin"))).toBe(false);
 	});
 });

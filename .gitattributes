@@ -1,3 +1,6 @@
 # Deploy scripts and units run on Linux: keep LF even on a Windows checkout.
 *.sh text eol=lf
 *.service text eol=lf
+
+# eSpeak NG dictionaries for the Kokoro voice: compiled data, never line-converted.
+resources/espeak-ng/* binary

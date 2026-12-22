@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { UpdateStatus } from "../../../main/update/updater.ts";
 import { Row, Section } from "./controls.tsx";
+import { openWhatsNew } from "../../shell/WhatsNew.tsx";
 
 /**
  * TeezOS releases are published on the public MarioBelTeez/TeezOS GitHub
@@ -20,6 +21,9 @@ export function UpdatesPage(): React.JSX.Element {
 		<Section title="Updates">
 			<Row label="Installed version" hint="What this PC is running. Ask for it when someone reports a bug.">
 				<span className="select-text font-mono text-[11.5px]">{version ?? "…"}</span>
+				<button type="button" onClick={() => openWhatsNew()} className="ml-3 font-mono text-[11px] text-muted hover:text-text">
+					what's new
+				</button>
 			</Row>
 			<Row label="Automatic updates" hint="Checks public MarioBelTeez/TeezOS releases at launch, every 6 hours, and after wake; updates install on restart.">
 				<span className="font-mono text-[11.5px]" title={status?.state === "disabled" ? status.reason : undefined}>

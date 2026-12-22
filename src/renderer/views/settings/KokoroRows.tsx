@@ -1,22 +1,27 @@
 import { useEffect, useState } from "react";
 import { useVoice } from "../../state/voice.ts";
 import { useUi } from "../../state/ui.ts";
-import { KOKORO_VOICES } from "../../../shared/voice.ts";
+import { KOKORO_AUTO, kokoroLanguage, kokoroVoiceOptions } from "../../../shared/kokoro-voices.ts";
 import { reconfigureVoice } from "../../voice/controller.ts";
 import { unloadKokoro } from "../../voice/kokoro-engine.ts";
-import { Button, Row, Select, type Option } from "./controls.tsx";
+import { Button, Row, Select } from "./controls.tsx";
 
 /**
  * Kokoro on this PC: the one-time download of its model (into the app's
  * data folder, never the installer), with progress, and its voice.
  */
 
-const VOICE_OPTIONS: readonly Option[] = KOKORO_VOICES.map((id) => {
-	const accent = id.startsWith("b") ? "British" : "American";
-	const gender = id[1] === "f" ? "female" : "male";
-	const name = id.slice(3);
-	return { id, label: `${name.charAt(0).toUpperCase()}${name.slice(1)} · ${accent} ${gender}` };
-});
+/** Grouped by language (English US, English UK, Italiano, Français), Auto first. */
+const VOICE_OPTIONS = kokoroVoiceOptions();
+
+/** What the picked voice does with a reply in another language. */
+function voiceHint(voice: string): string {
+	const rougher = "Italian and French voices are fewer and rougher than the English ones.";
+	if (voice === KOKORO_AUTO) return `Auto reads each sentence with Heart (English), Sara (Italian) or Siwis (French), by its words. ${rougher}`;
+	const language = kokoroLanguage(voice);
+	if (language === "it" || language === "fr") return `${rougher} Text in another language is read with ${language === "it" ? "Italian" : "French"} pronunciation; Auto switches by language.`;
+	return "An Italian or French reply sounds wrong in an English voice; Auto switches voice by language.";
+}
 
 const mb = (bytes: number): string => `${Math.round(bytes / 1_000_000)} MB`;
 
@@ -86,7 +91,7 @@ export function KokoroRows({ voice, onVoice }: { readonly voice: string; readonl
 
 	return (
 		<>
-			<Row label="Kokoro voice" hint="Kokoro reads English only: a reply in Italian or French sounds wrong. ElevenLabs or a system voice for those.">
+			<Row label="Kokoro voice" hint={voiceHint(voice)}>
 				<Select label="Kokoro voice" value={voice} options={VOICE_OPTIONS} onChange={onVoice} />
 			</Row>
 			<Row label="Kokoro model" hint={variant === "gpu" ? "Downloaded; runs on your graphics card." : "Downloaded; runs on the CPU (slower than real time on most PCs)."}>

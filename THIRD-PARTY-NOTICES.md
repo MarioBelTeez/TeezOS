@@ -14,6 +14,11 @@ License, version 3 or later.
 - Source code: https://github.com/espeak-ng/espeak-ng
 - Licence text: https://www.gnu.org/licenses/gpl-3.0.html
 - The `phonemizer` package that wraps it: https://github.com/xenova/phonemizer.js
+- For the Italian and French Kokoro voices, TeezOS adds eSpeak NG's compiled
+  Italian and French dictionaries (`resources/espeak-ng/it_dict`, `fr_dict`,
+  same licence), taken from `@echogarden/espeak-ng-emscripten` 0.3.5
+  (https://github.com/echogarden-project/espeak-ng-emscripten); their
+  sources are `dictsource/it_*` and `dictsource/fr_*` in eSpeak NG.
 
 Because this component is included in the installer, the TeezOS installer as
 a whole is distributed under terms compatible with GPL-3.0. TeezOS's own

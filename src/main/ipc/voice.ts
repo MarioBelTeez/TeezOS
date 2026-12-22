@@ -5,7 +5,7 @@ import { MAX_AUDIO_BYTES, transcribeAudio, type TranscribeResult } from "../voic
 import { listElevenVoices, MAX_SPEAK_CHARS, speakEleven, type SpeakResult, type VoicesResult } from "../voice/elevenlabs.ts";
 import { createSummarizer, MAX_SUMMARY_INPUT, type SummaryResult } from "../voice/summarize.ts";
 import { isElevenKey, isElevenVoiceId, type VoiceStatus } from "../../shared/voice.ts";
-import { KOKORO_SCHEME, resolveKokoroFile, type KokoroModel, type KokoroProgress } from "../voice/kokoro-model.ts";
+import { KOKORO_SCHEME, type KokoroModel, type KokoroProgress } from "../voice/kokoro-model.ts";
 
 /**
  * Voice: the mic button and Talk mode's transcription, spoken replies through
@@ -30,9 +30,10 @@ export function registerVoiceScheme(): void {
 
 export function registerVoiceIpc({ secrets, kokoro, getWindow }: VoiceIpcDeps): void {
 	const kokoroState = (): VoiceStatus["kokoro"] => kokoro.state();
-	// Serves the downloaded model files and nothing else (see resolveKokoroFile).
+	// Serves the downloaded model files and nothing else (see resolveKokoroFile);
+	// a voice an older download lacks is fetched by the model first.
 	protocol.handle(KOKORO_SCHEME, async (request) => {
-		const file = kokoro.state() === "ready" ? resolveKokoroFile(kokoro.dir, request.url) : null;
+		const file = await kokoro.file(request.url);
 		if (!file) return new Response("Not found", { status: 404, headers: { "access-control-allow-origin": "*" } });
 		const response = await net.fetch(pathToFileURL(file).href);
 		const headers = new Headers(response.headers);

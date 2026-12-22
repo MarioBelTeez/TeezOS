@@ -1,4 +1,5 @@
 import { bool, clampFloat, isBag, pick, str } from "./normalize.ts";
+import { KOKORO_AUTO } from "./kokoro-voices.ts";
 
 /**
  * Voice settings (Settings → Chat → Voice) and the checks shared by the
@@ -26,16 +27,13 @@ export type VoiceSettings = {
 /** "George": a premade ElevenLabs voice every account has, good in English, Italian and French with Flash v2.5. */
 export const DEFAULT_ELEVEN_VOICE = "JBFqnCBsd6RMkjVDRZzb";
 export const ELEVEN_MODEL = "eleven_flash_v2_5";
-export const DEFAULT_KOKORO_VOICE = "af_heart";
+/** Auto: the voice follows the reply's language (English, Italian or French). */
+export const DEFAULT_KOKORO_VOICE = KOKORO_AUTO;
 /** Kokoro's two builds: full precision on the graphics card (WebGPU), or quantized on the CPU (WebAssembly). */
 export type KokoroVariant = "gpu" | "cpu";
 
-/** kokoro-js reads English voices only (its phonemizer speaks en-us and en-gb). */
-export const KOKORO_VOICES = [
-	"af_heart", "af_alloy", "af_aoede", "af_bella", "af_jessica", "af_kore", "af_nicole", "af_nova", "af_river", "af_sarah", "af_sky",
-	"am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_michael", "am_onyx", "am_puck", "am_santa",
-	"bf_emma", "bf_isabella", "bf_alice", "bf_lily", "bm_george", "bm_lewis", "bm_daniel", "bm_fable",
-] as const;
+/** Kokoro's voices (English, Italian, French) live in kokoro-voices.ts. */
+export { KOKORO_AUTO, KOKORO_VOICES } from "./kokoro-voices.ts";
 
 export const DEFAULT_VOICE: VoiceSettings = {
 	speakReplies: false,
@@ -52,9 +50,9 @@ export function isElevenVoiceId(value: unknown): value is string {
 	return typeof value === "string" && /^[A-Za-z0-9]{8,40}$/.test(value);
 }
 
-/** Kokoro voice names look like `af_heart`, `bm_george`, `if_sara`. */
+/** Kokoro voice names look like `af_heart`, `bm_george`, `if_sara`; `auto` picks one by the reply's language. */
 export function isKokoroVoice(value: unknown): value is string {
-	return typeof value === "string" && /^[a-z]{2}_[a-z]{2,20}$/.test(value);
+	return typeof value === "string" && (value === KOKORO_AUTO || /^[a-z]{2}_[a-z]{2,20}$/.test(value));
 }
 
 export const MAX_ELEVEN_KEY = 200;

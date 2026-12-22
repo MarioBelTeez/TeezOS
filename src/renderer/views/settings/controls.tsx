@@ -39,10 +39,22 @@ export function Select({
 	label,
 }: {
 	readonly value: string;
-	readonly options: readonly (Option & { readonly disabled?: boolean })[];
+	/** Options with a `group` are listed under that heading (consecutive ones share it). */
+	readonly options: readonly (Option & { readonly disabled?: boolean; readonly group?: string })[];
 	readonly onChange: (id: string) => void;
 	readonly label?: string | undefined;
 }): React.JSX.Element {
+	const item = (option: Option & { readonly disabled?: boolean }): React.JSX.Element => (
+		<option key={option.id} value={option.id} disabled={option.disabled}>
+			{option.label}
+		</option>
+	);
+	const runs: { group: string | undefined; items: (typeof options)[number][] }[] = [];
+	for (const option of options) {
+		const last = runs.at(-1);
+		if (last && last.group === option.group) last.items.push(option);
+		else runs.push({ group: option.group, items: [option] });
+	}
 	return (
 		<select
 			value={value}
@@ -50,11 +62,15 @@ export function Select({
 			onChange={(event) => onChange(event.target.value)}
 			className="min-w-56 bg-surface px-2 py-1 font-mono text-[12px] text-text outline-none ring-1 ring-border focus:glow"
 		>
-			{options.map((option) => (
-				<option key={option.id} value={option.id} disabled={option.disabled}>
-					{option.label}
-				</option>
-			))}
+			{runs.map((run, index) =>
+				run.group === undefined ? (
+					run.items.map(item)
+				) : (
+					<optgroup key={`${run.group}-${index}`} label={run.group}>
+						{run.items.map(item)}
+					</optgroup>
+				),
+			)}
 		</select>
 	);
 }

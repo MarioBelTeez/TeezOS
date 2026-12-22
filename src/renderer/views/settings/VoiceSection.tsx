@@ -8,6 +8,7 @@ import { reconfigureVoice } from "../../voice/controller.ts";
 import { Button, NumberField, Row, Section, Select, Segmented, Toggle, type Option } from "./controls.tsx";
 import { KeyRow } from "./FeedPage.tsx";
 import { KokoroRows } from "./KokoroRows.tsx";
+import { kokoroLanguage } from "../../../shared/kokoro-voices.ts";
 
 /**
  * Settings → Chat → Voice: whether new chats speak their replies, which
@@ -21,7 +22,17 @@ const ENGINES: readonly Option[] = [
 	{ id: "kokoro", label: "Kokoro (local, experimental)" },
 ];
 
-const TEST_SENTENCE = "Hi, this is TeezOS. This is how your replies will sound.";
+/** Said in the language of the Kokoro voice picked, so an Italian or French voice is heard as it will speak. */
+const TEST_SENTENCE: Readonly<Record<"en" | "it" | "fr", string>> = {
+	en: "Hi, this is TeezOS. This is how your replies will sound.",
+	it: "Ciao, sono TeezOS. Ecco come suoneranno le tue risposte.",
+	fr: "Bonjour, ici TeezOS. Voici comment vos réponses vont sonner.",
+};
+
+function testSentence(voice: VoiceSettings): string {
+	const language = voice.engine === "kokoro" ? kokoroLanguage(voice.kokoroVoice) : null;
+	return TEST_SENTENCE[language === "it" || language === "fr" ? language : "en"];
+}
 
 export function VoiceSection(): React.JSX.Element | null {
 	const voice = useSettings((s) => s.settings?.modules.chat.voice);
@@ -79,7 +90,7 @@ export function VoiceSection(): React.JSX.Element | null {
 						? "Windows' own voices: free and offline."
 						: voice.engine === "elevenlabs"
 							? "ElevenLabs Flash v2.5, billed to your ElevenLabs account per character spoken."
-							: "Kokoro 82M, on this PC: free and offline after a one-time download. English voices only."
+							: "Kokoro 82M, on this PC: free and offline after a one-time download. English, Italian and French voices (the Italian and French ones are fewer and rougher)."
 				}
 			>
 				<Segmented value={voice.engine} options={ENGINES} onChange={(id) => change({ engine: id as TtsEngineId })} />
@@ -122,7 +133,7 @@ export function VoiceSection(): React.JSX.Element | null {
 				<Button
 					onClick={() => {
 						speaker.stop();
-						speaker.enqueue([TEST_SENTENCE]);
+						speaker.enqueue([testSentence(voice)]);
 					}}
 				>
 					Say a test sentence

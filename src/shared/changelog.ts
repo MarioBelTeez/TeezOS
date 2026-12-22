@@ -1,0 +1,124 @@
+/**
+ * What's new in each version, in plain words, newest first. The What's new
+ * window shows these once after an update, and on demand (Settings → Updates,
+ * the command palette). A test fails when package.json's version has no
+ * entry here, so a release can't ship without saying what changed.
+ */
+
+export type ChangelogSection = { readonly title: string; readonly items: readonly string[] };
+export type ChangelogEntry = { readonly version: string; readonly date: string; readonly sections: readonly ChangelogSection[] };
+
+export const CHANGELOG: readonly ChangelogEntry[] = [
+	{
+		version: "1.0.15",
+		date: "2026-12-22",
+		sections: [
+			{
+				title: "New",
+				items: [
+					"What's new: this window. It opens once after each update, and any time from Settings → Updates or the command palette (Ctrl+K).",
+					"Kokoro speaks Italian and French: Sara and Nicola (Italian), Siwis (French). Auto picks the voice by the reply's language. These voices are fewer and rougher than the English ones. Settings → Chat → Voice.",
+				],
+			},
+			{
+				title: "Phone",
+				items: ["The phone app's tab bar is back where it was: the 1.0.14 layout change is undone."],
+			},
+			{
+				title: "Under the hood",
+				items: [
+					"Build tools updated (Vite 7.3.8, sharp, semver): clears the security advisories on the development tools. Nothing changes in the app.",
+					"Third-party notices: the Kokoro voice's pronunciation library (eSpeak NG, GPL-3.0) is credited in Settings → About and in THIRD-PARTY-NOTICES.md.",
+				],
+			},
+		],
+	},
+	{
+		version: "1.0.14",
+		date: "2026-12-22",
+		sections: [
+			{
+				title: "Voice",
+				items: [
+					"Spoken replies: the speaker button reads answers aloud, prose only (code and tool details are skipped).",
+					"Talk mode (headphones button): talk, it sends when you stop, speaks the reply and listens again. Talk over it to interrupt; answer approvals with allow / deny (also sì / no, oui / non). Long answers get a short spoken summary.",
+					"Voices: Windows voices, ElevenLabs (your key), or Kokoro, a free voice that runs on your PC (experimental). Settings → Chat → Voice.",
+				],
+			},
+			{
+				title: "Orchestrator",
+				items: ["Switch a chat to Teez Orchestrator and back without losing the conversation: /orchestrator, /plain, the role picker, or just send \"go orchestrator\"."],
+			},
+		],
+	},
+	{
+		version: "1.0.13",
+		date: "2026-12-22",
+		sections: [
+			{
+				title: "Models",
+				items: [
+					"The Claude model list comes from your installed Claude Code, so new models (Opus 5.6, Sonnet 5.6) appear by themselves, under their real names. Run claude update to get them.",
+				],
+			},
+			{ title: "Phone", items: ["Send pictures from the phone's PC tab into a PC chat (needs the phone server updated too)."] },
+		],
+	},
+	{
+		version: "1.0.12",
+		date: "2026-12-22",
+		sections: [
+			{
+				title: "New",
+				items: [
+					"Dictation (experimental): the mic button in the chat box, or Ctrl+Shift+Space. Needs a free Groq key in Settings → Feed.",
+					"Codex plan limits in the usage bars, next to Claude's and Antigravity's.",
+					"Switching a chat to another AI now says \"Picking up from …\" with the old chat's transcript, instead of pasting a summary.",
+				],
+			},
+			{
+				title: "Orchestrator",
+				items: [
+					"It is told when any plan passes 80%, 90% or 100%.",
+					"Keep part of each plan: Settings → Chat → Teez Orchestrator refuses new workers on a plan past your cap.",
+				],
+			},
+		],
+	},
+	{
+		version: "1.0.11",
+		date: "2026-12-22",
+		sections: [
+			{
+				title: "Fixes",
+				items: [
+					"No more console windows flashing from Antigravity and Codex helpers on Windows.",
+					"Settings → Updates shows the version installed on this PC.",
+				],
+			},
+		],
+	},
+];
+
+/** -1, 0 or 1, numerically per part: "1.0.10" is newer than "1.0.9". */
+export function compareVersions(a: string, b: string): number {
+	const pa = a.split(/[.+-]/).map((p) => Number.parseInt(p, 10) || 0);
+	const pb = b.split(/[.+-]/).map((p) => Number.parseInt(p, 10) || 0);
+	for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+		const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+		if (d !== 0) return d < 0 ? -1 : 1;
+	}
+	return 0;
+}
+
+/**
+ * The entries to show on start, or none. `lastSeen` is the version whose
+ * notes were last shown (null: never). A fresh install shows nothing (the
+ * welcome tour covers it); someone who used TeezOS before this window
+ * existed sees the current version's notes once.
+ */
+export function whatsNewFor(current: string, lastSeen: string | null, usedBefore: boolean, log: readonly ChangelogEntry[] = CHANGELOG): readonly ChangelogEntry[] {
+	if (lastSeen === null) return usedBefore ? log.filter((e) => compareVersions(e.version, current) === 0) : [];
+	if (compareVersions(current, lastSeen) <= 0) return [];
+	return log.filter((e) => compareVersions(e.version, lastSeen) > 0 && compareVersions(e.version, current) <= 0);
+}

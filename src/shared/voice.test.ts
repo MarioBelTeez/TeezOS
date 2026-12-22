@@ -16,6 +16,15 @@ describe("normalizeVoice", () => {
 		expect(v.kokoroVoice).toBe("bm_george");
 		expect(v.speakReplies).toBe(true);
 	});
+
+	test("Kokoro's voice: Auto by default, a saved pick (Italian or French too) kept", () => {
+		expect(DEFAULT_VOICE.kokoroVoice).toBe("auto");
+		expect(normalizeVoice({ kokoroVoice: "auto" }).kokoroVoice).toBe("auto");
+		expect(normalizeVoice({ kokoroVoice: "af_heart" }).kokoroVoice).toBe("af_heart");
+		expect(normalizeVoice({ kokoroVoice: "if_sara" }).kokoroVoice).toBe("if_sara");
+		expect(normalizeVoice({ kokoroVoice: "ff_siwis" }).kokoroVoice).toBe("ff_siwis");
+		expect(normalizeVoice({ kokoroVoice: "../voices" }).kokoroVoice).toBe("auto");
+	});
 });
 
 describe("chooseEngine", () => {
