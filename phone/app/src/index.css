@@ -68,14 +68,6 @@ body {
 .safe-bottom {
 	padding-bottom: env(safe-area-inset-bottom);
 }
-/*
- * The tab bar sits on the home-indicator strip the way iOS's own tab bars do:
- * the indicator needs the lower ~13px of the 34px inset, so the buttons may
- * come 14px into it. Where there is no inset (Home-button iPhones), none.
- */
-.tab-bar {
-	padding-bottom: max(calc(env(safe-area-inset-bottom) - 14px), 0px);
-}
 .safe-x {
 	padding-left: max(env(safe-area-inset-left), 14px);
 	padding-right: max(env(safe-area-inset-right), 14px);

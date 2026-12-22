@@ -6,7 +6,6 @@ import { Feed } from "./screens/Feed.tsx";
 import { Pc } from "./screens/Pc.tsx";
 import { Runs } from "./screens/Runs.tsx";
 import { Server } from "./screens/Server.tsx";
-import { isTyping, shellLayout } from "./viewport.ts";
 
 /**
  * The shell: five screens under a bottom tab bar (PC · Chat · Feed · Server ·
@@ -14,55 +13,24 @@ import { isTyping, shellLayout } from "./viewport.ts";
  * its stream and a half-typed draft while the user looks at the server.
  */
 
-/**
- * The shell fills the screen, and with the keyboard up follows the visual
- * viewport so the composer stays in view (viewport.ts says why it does not
- * simply trust the viewport's height).
- */
+/** iOS shrinks only the visual viewport for the keyboard; the shell follows it so the composer stays in view. */
 function useKeyboardAwareHeight(): void {
 	useEffect(() => {
 		const viewport = window.visualViewport;
 		if (!viewport) return;
 		const root = document.documentElement;
-		const standaloneQuery = window.matchMedia("(display-mode: standalone)");
-		const landscapeQuery = window.matchMedia("(orientation: landscape)");
 		const update = (): void => {
-			const layout = shellLayout({
-				visualHeight: viewport.height,
-				innerHeight: window.innerHeight,
-				innerWidth: window.innerWidth,
-				screenWidth: window.screen.width,
-				screenHeight: window.screen.height,
-				standalone: standaloneQuery.matches || (navigator as Navigator & { standalone?: boolean }).standalone === true,
-				landscape: landscapeQuery.matches,
-				typing: isTyping(document.activeElement),
-			});
 			// CSSOM, not a style attribute: allowed under the server's CSP.
-			if (layout.height === null) root.style.removeProperty("--app-height");
-			else root.style.setProperty("--app-height", `${layout.height}px`);
-			root.classList.toggle("keyboard-open", layout.keyboard);
+			root.style.setProperty("--app-height", `${Math.round(viewport.height)}px`);
+			root.classList.toggle("keyboard-open", viewport.height < window.innerHeight * 0.8);
 			if (viewport.offsetTop > 0) window.scrollTo(0, 0);
-		};
-		// Focus moves before the keyboard has finished opening or closing: look again once it has.
-		let settle: ReturnType<typeof setTimeout> | null = null;
-		const soon = (): void => {
-			update();
-			if (settle) clearTimeout(settle);
-			settle = setTimeout(update, 350);
 		};
 		update();
 		viewport.addEventListener("resize", update);
 		viewport.addEventListener("scroll", update);
-		window.addEventListener("orientationchange", soon);
-		document.addEventListener("focusin", soon);
-		document.addEventListener("focusout", soon);
 		return () => {
-			if (settle) clearTimeout(settle);
 			viewport.removeEventListener("resize", update);
 			viewport.removeEventListener("scroll", update);
-			window.removeEventListener("orientationchange", soon);
-			document.removeEventListener("focusin", soon);
-			document.removeEventListener("focusout", soon);
 		};
 	}, []);
 }
@@ -115,14 +83,14 @@ export function App(): ReactNode {
 			</main>
 			{/* Above the tab bar rather than the top: the status bar owns the top inset. */}
 			<PushBanner />
-			<nav aria-label="Tabs" className="tab-bar glass flex shrink-0 border-t border-border">
+			<nav aria-label="Tabs" className="tab-bar safe-bottom glass flex shrink-0 border-t border-border">
 				{TABS.map((tab) => (
 					<button
 						key={tab.id}
 						type="button"
 						aria-current={route.tab === tab.id ? "page" : undefined}
 						onClick={() => go({ tab: tab.id, id: null })}
-						className={`h-12 flex-1 font-display text-[20px] tracking-wider ${route.tab === tab.id ? "tab-active" : "text-muted"}`}
+						className={`h-14 flex-1 font-display text-[20px] tracking-wider ${route.tab === tab.id ? "tab-active" : "text-muted"}`}
 					>
 						{tab.label}
 					</button>
