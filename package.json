@@ -116,7 +116,7 @@
     "remark-gfm": "4.0.1",
     "tailwindcss": "4.3.3",
     "typescript": "7.0.2",
-    "vite": "7.3.7",
+    "vite": "7.3.8",
     "vitest": "5.0.5",
     "web-push": "^3.6.7",
     "yaml": "2.9.1",
@@ -125,6 +125,9 @@
   "overrides": {
     "dompurify": "3.5.0",
     "katex": "$katex",
-    "tar": "^8.0.2"
+    "tar": "^8.0.2",
+    "sharp": "^0.35.6",
+    "semver": "^7.8.6",
+    "http-cache-semantics": "^4.3.0"
   }
 }
