@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { MAX_BASE64, MAX_IMAGES, sniffImageType, splitDataUrl, validateImages } from "./images.ts";
+import { MAX_BASE64, MAX_IMAGES, MAX_THUMB_BASE64, sniffImageType, splitDataUrl, validateImages, validateThumbs } from "./images.ts";
 
 const b64 = (bytes: number[] | string): string =>
 	btoa(typeof bytes === "string" ? bytes : String.fromCharCode(...bytes));
@@ -52,5 +52,24 @@ describe("splitDataUrl", () => {
 
 	test("anything else comes back empty, so the bridge refuses it", () => {
 		expect(splitDataUrl("https://example.com/x.png")).toEqual({ mediaType: "", data: "" });
+	});
+});
+
+describe("validateThumbs", () => {
+	const thumb = `data:image/webp;base64,${WEBP}`;
+	test("keeps inline thumbnails, one per image", () => {
+		expect(validateThumbs([thumb, `data:image/jpeg;base64,${JPEG}`], 2)).toEqual([thumb, `data:image/jpeg;base64,${JPEG}`]);
+	});
+
+	test.each([
+		["none", undefined, 1],
+		["a count that does not match the images", [thumb], 2],
+		["a remote url", ["https://example.com/a.png"], 1],
+		["a label that lies about the bytes", [`data:image/png;base64,${JPEG}`], 1],
+		["svg", [`data:image/svg+xml;base64,${b64("<svg xmlns=")}`], 1],
+		["one too big", [`data:image/webp;base64,${WEBP}${"A".repeat(MAX_THUMB_BASE64)}`], 1],
+		["too many", Array.from({ length: MAX_IMAGES + 1 }, () => thumb), MAX_IMAGES + 1],
+	])("drops them all for %s", (_label, value, count) => {
+		expect(validateThumbs(value, count)).toEqual([]);
 	});
 });

@@ -35,7 +35,7 @@ export function encodeProjectDir(cwd: string): string {
 	return cwd.replace(/[^a-zA-Z0-9]/g, "-");
 }
 
-async function findProjectDir(projectsRoot: string, cwd: string): Promise<string | null> {
+export async function findProjectDir(projectsRoot: string, cwd: string): Promise<string | null> {
 	const wanted = encodeProjectDir(cwd).toLowerCase();
 	try {
 		const dirs = await readdir(projectsRoot, { withFileTypes: true });

@@ -84,7 +84,7 @@ export const MarkdownText = memo(function MarkdownText({ text }: { readonly text
 		<div className="prose-teez">
 			<Markdown
 				remarkPlugins={[remarkGfm, [remarkMath, REMARK_MATH_OPTIONS]]}
-				rehypePlugins={[rehypeKatex]}
+				rehypePlugins={[[rehypeKatex, { strict: false }]]}
 				urlTransform={safeMarkdownUrl}
 				components={{
 					pre: ({ children }) => <CodeBox>{children}</CodeBox>,

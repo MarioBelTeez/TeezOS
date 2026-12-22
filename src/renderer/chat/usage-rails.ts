@@ -1,5 +1,5 @@
 import type { AgentKind } from "../../main/agents/registry.ts";
-import type { AgyUsage, ClaudeUsage, UsageWindow } from "../../shared/usage.ts";
+import type { AgyUsage, ClaudeUsage, CodexUsage, UsageWindow } from "../../shared/usage.ts";
 
 /**
  * The usage panel right of the composer: two vertical bars per AI (5-hour,
@@ -129,7 +129,13 @@ const lines = (...entries: (string | null)[]): string[] => entries.filter((e): e
  * week, so those take the bars; the rest go in the tooltip. Codex reports no
  * usage, so its bars stay empty.
  */
-export function usageColumns(usage: ClaudeUsage | null, agyUsage: AgyUsage | null, agent: AgentKind, model: string): readonly UsageColumn[] {
+export function usageColumns(
+	usage: ClaudeUsage | null,
+	agyUsage: AgyUsage | null,
+	agent: AgentKind,
+	model: string,
+	codexUsage: CodexUsage | null = null,
+): readonly UsageColumn[] {
 	// The share follows a Claude chat's model; from any other chat, Claude Code's default (Opus).
 	const share = usage ? weeklyShare(usage, "claude", agent === "claude" ? model : "") : null;
 	const claude: UsageColumn = {
@@ -167,8 +173,8 @@ export function usageColumns(usage: ClaudeUsage | null, agyUsage: AgyUsage | nul
 		agent: "codex",
 		name: "Codex",
 		bars: [
-			{ label: "5-hour", window: null },
-			{ label: "Week", window: null },
+			{ label: "5-hour", window: codexUsage?.fiveHour ?? null },
+			{ label: "Week", window: codexUsage?.weekly ?? null },
 		],
 		extra: ["Codex does not report its usage"],
 		active: agent === "codex",

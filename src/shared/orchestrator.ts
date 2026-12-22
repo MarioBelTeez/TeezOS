@@ -1,5 +1,5 @@
 import type { AgentKind } from "../main/agents/registry.ts";
-import type { AgyUsage, ClaudeUsage, UsageWindow } from "./usage.ts";
+import type { AgyUsage, ClaudeUsage, CodexUsage, UsageWindow } from "./usage.ts";
 import type { Card } from "../renderer/chat/reduce.ts";
 
 /**
@@ -69,6 +69,8 @@ export type Manifest = {
 	readonly providers: readonly ProviderLine[];
 	readonly claudeUsage: ClaudeUsage | null;
 	readonly agyUsage: AgyUsage | null;
+	/** Missing in older callers and tests: reads as unknown. */
+	readonly codexUsage?: CodexUsage | null;
 	readonly workspaces: readonly string[];
 	readonly leadWorkspace: string;
 	readonly workers: readonly WorkerInfo[];
@@ -166,7 +168,9 @@ export function formatManifest(m: Manifest): string {
 							windowLine("Argon week", m.agyUsage.argonWeekly),
 							windowLine("Claude/GPT-OSS on Antigravity 5-hour", m.agyUsage.thirdPartyFiveHour),
 						]
-					: [];
+					: p.id === "codex" && m.codexUsage
+						? [windowLine("5-hour", m.codexUsage.fiveHour), windowLine("week", m.codexUsage.weekly)]
+						: [];
 		const shown = usage.filter((x): x is string => x !== null);
 		if (p.ready) lines.push(`  usage: ${shown.length > 0 ? shown.join("; ") : "unknown"}`);
 	}
@@ -212,6 +216,7 @@ export function leadContext(how: { readonly cli: string } | { readonly powershel
 		"How to delegate well:",
 		"- Workers do not see this chat: write each task so it stands alone (goal, files, constraints, what to report back).",
 		"- Match the work to the AI: plenty of plan left and a fast model for reading, searching and simple edits; the strongest model, or you, for hard reasoning. Check `teezos status` before a large hand-off.",
+		"- A message may start with `[TeezOS usage note, not from the user: …]`: TeezOS adds it when a plan passes 80%, 90%, 100% or the user's cap. Take it into account for new workers; don't answer it. A worker refused for the cap means: pick another AI.",
 		"- Workers run with the user's default permissions, so one may stop to ask the user to allow a tool in its tab; `wait` says so. Tell the user when that happens.",
 		`- At most ${MAX_WORKERS} workers open at once. Do small things yourself; delegate when it saves your context or runs in parallel.`,
 		"- Check what a worker reports before you rely on it, then tell the user what was done.",

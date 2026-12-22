@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { defaultKillTree, defaultSpawn, type SpawnFn } from "../agy/session.ts";
 import { isSupportedCodex, parseCodexVersion } from "./locate.ts";
 import { CodexRpc } from "./rpc.ts";
+import { normaliseCodexUsage, type CodexUsage } from "../../shared/usage.ts";
 
 /**
  * Whether Codex can run a chat: installed, a protocol version TeezOS speaks,
@@ -48,6 +49,26 @@ export function readCodexVersion(codexPath: string): Promise<string | null> {
 	return new Promise((resolve) => {
 		execFile(codexPath, ["--version"], { windowsHide: true, timeout: 10_000 }, (error, stdout) => resolve(error ? null : parseCodexVersion(String(stdout))));
 	});
+}
+
+/**
+ * Codex plan limits (5-hour and weekly), read the way the other answers are:
+ * app-server started just long enough to ask `account/rateLimits/read`.
+ * Null when Codex is signed out, too old, or says nothing readable.
+ */
+export async function readCodexUsage(codexPath: string, spawn: SpawnFn = defaultSpawn): Promise<CodexUsage | null> {
+	const child = spawn(codexPath, ["app-server"], { cwd: process.cwd() });
+	const rpc = new CodexRpc(child, { onNotification: () => undefined, onServerRequest: async () => ({ decision: "decline" }), onExit: () => undefined });
+	try {
+		await rpc.request("initialize", { clientInfo: { name: "teezos", title: "TeezOS", version: "usage" }, capabilities: null }, 20_000);
+		rpc.notify("initialized", {});
+		return normaliseCodexUsage(await rpc.request("account/rateLimits/read", {}, 20_000));
+	} catch {
+		return null;
+	} finally {
+		rpc.close();
+		defaultKillTree(child);
+	}
 }
 
 /** Starts app-server just long enough to ask whether it is logged in and which models it offers. */

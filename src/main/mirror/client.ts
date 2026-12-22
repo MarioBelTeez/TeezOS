@@ -1,4 +1,4 @@
-import { MIRROR_TOKEN_HEADER, parseMirrorCommand, type MirrorUpdate } from "../../shared/mirror.ts";
+import { MIRROR_FEATURE_IMAGES, MIRROR_FEATURES_HEADER, MIRROR_TOKEN_HEADER, parseMirrorCommand, type MirrorUpdate } from "../../shared/mirror.ts";
 import type { MirrorBridge } from "./bridge.ts";
 
 /**
@@ -153,7 +153,8 @@ export class MirrorClient {
 		this.#abort = abort;
 		const { signal } = abort;
 		const res = await this.#fetch(`${this.deps.url}/api/mirror/pc/commands`, {
-			headers: { accept: "text/event-stream", [MIRROR_TOKEN_HEADER]: this.deps.token },
+			// "images": this PC takes pictures sent from the phone (the server refuses them to a PC that does not say so).
+			headers: { accept: "text/event-stream", [MIRROR_TOKEN_HEADER]: this.deps.token, [MIRROR_FEATURES_HEADER]: MIRROR_FEATURE_IMAGES },
 			signal,
 		});
 		if (!res.ok || !res.body) throw new Error(res.ok ? "The phone server sent no stream." : await this.#refusal(res));
@@ -197,14 +198,17 @@ export class MirrorClient {
 			const reader = res.body.getReader();
 			const decoder = new TextDecoder();
 			let buffer = "";
+			// Where the next search for a frame's end starts: a message with pictures is one frame of many MB, arriving in small chunks.
+			let searched = 0;
 			for (;;) {
 				const { value, done } = await reader.read();
 				if (done) break;
 				lastHeard = Date.now();
 				buffer += decoder.decode(value, { stream: true });
-				for (let end = buffer.indexOf("\n\n"); end >= 0; end = buffer.indexOf("\n\n")) {
+				for (let end = buffer.indexOf("\n\n", searched); end >= 0; end = buffer.indexOf("\n\n")) {
 					const frame = buffer.slice(0, end);
 					buffer = buffer.slice(end + 2);
+					searched = 0;
 					for (const line of frame.split("\n")) {
 						if (!line.startsWith("data: ")) continue;
 						let parsed: unknown;
@@ -217,6 +221,7 @@ export class MirrorClient {
 						if (command) this.deps.bridge.command(command);
 					}
 				}
+				searched = Math.max(0, buffer.length - 1);
 			}
 		} finally {
 			off();

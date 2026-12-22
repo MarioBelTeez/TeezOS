@@ -1,4 +1,5 @@
 import { isBag, str, pick, clamp, clampFloat, bool } from "./normalize.ts";
+import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from "./voice.ts";
 
 export type ModuleId = "chat" | "editor" | "terminal" | "brain" | "feed" | "browser" | "agents" | "canvas" | "server" | "automations";
 export const MODULE_IDS: readonly ModuleId[] = ["chat", "editor", "terminal", "brain", "feed", "browser", "agents", "canvas", "server", "automations"];
@@ -7,7 +8,7 @@ export type LabelMode = "always" | "zoom" | "never";
 export type ShellChoice = "auto" | "powershell" | "gitbash" | "cmd";
 export type BrowserPin = { readonly title: string; readonly url: string };
 export type Modules = {
-	readonly chat: { readonly enabled: true; readonly textSize: TextSize; readonly handover: boolean; readonly autoContinue: boolean; readonly phoneMirror: boolean; readonly leadWorkers: LeadWorkers };
+	readonly chat: { readonly enabled: true; readonly textSize: TextSize; readonly handover: boolean; readonly autoContinue: boolean; readonly phoneMirror: boolean; readonly leadWorkers: LeadWorkers; /** % of each plan the Orchestrator's workers must leave; 0 is no cap. */ readonly planKeep: number; readonly voice: VoiceSettings };
 	readonly editor: { readonly enabled: true; readonly fontSize: number; readonly wordWrap: boolean; readonly minimap: boolean; readonly tabSize: 2 | 4 };
 	readonly terminal: { readonly enabled: boolean; readonly fontSize: number; readonly shell: ShellChoice; readonly cursorBlink: boolean };
 	readonly brain: { readonly enabled: boolean; readonly repel: number; readonly linkDistance: number; readonly gravity: number; readonly labels: LabelMode; readonly colorByFolder: boolean };
@@ -23,7 +24,7 @@ export type Modules = {
 export type LeadWorkers = { readonly claude: boolean; readonly codex: boolean; readonly agy: boolean };
 
 export const DEFAULT_MODULES: Modules = {
-	chat: { enabled: true, textSize: "m", handover: true, autoContinue: true, phoneMirror: false, leadWorkers: { claude: true, codex: true, agy: true } },
+	chat: { enabled: true, textSize: "m", handover: true, autoContinue: true, phoneMirror: false, leadWorkers: { claude: true, codex: true, agy: true }, planKeep: 0, voice: DEFAULT_VOICE },
 	editor: { enabled: true, fontSize: 13, wordWrap: false, minimap: true, tabSize: 2 },
 	terminal: { enabled: true, fontSize: 12.5, shell: "auto", cursorBlink: true },
 	brain: { enabled: true, repel: 190, linkDistance: 70, gravity: 0.05, labels: "zoom", colorByFolder: true },
@@ -93,6 +94,8 @@ export function normalizeModules(raw: unknown, legacyHiddenViews: readonly strin
 			autoContinue: bool(chat["autoContinue"], DEFAULT_MODULES.chat.autoContinue),
 			phoneMirror: bool(chat["phoneMirror"], DEFAULT_MODULES.chat.phoneMirror),
 			leadWorkers: readLeadWorkers(chat["leadWorkers"]),
+			planKeep: clamp(chat["planKeep"], 0, 50, DEFAULT_MODULES.chat.planKeep),
+			voice: normalizeVoice(chat["voice"]),
 		},
 		editor: {
 			enabled: true,

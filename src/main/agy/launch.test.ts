@@ -28,6 +28,24 @@ describe("agyLaunch", () => {
 		}
 	});
 
+	test("a chat turn's arguments go through too: paths in quotes, -p= as a word", () => {
+		const launch = agyLaunch(AGY, ["--add-dir", "C:\\Users\\Some One\\project", "--model", "gemini-3.8-flash-high", "--conversation", "0b6f9c3e-1d2a-4f5b-8c7d-9e0f1a2b3c4d", "-p="], "win32", "cmd.exe");
+		expect(launch.verbatim).toBe(true);
+		expect(launch.args[3]).toBe(`""${AGY}" --add-dir "C:\\Users\\Some One\\project" --model gemini-3.8-flash-high --conversation 0b6f9c3e-1d2a-4f5b-8c7d-9e0f1a2b3c4d -p="`);
+	});
+
+	test("a path ending in a backslash, or a drive root, is run directly (the backslash would escape the quote)", () => {
+		for (const dir of ["C:\\work\\", "C:\\"]) {
+			expect(agyLaunch(AGY, ["--add-dir", dir], "win32", undefined).verbatim, dir).toBe(false);
+		}
+	});
+
+	test("a path argument with something cmd.exe would act on is run directly", () => {
+		for (const dir of ["C:\\a&b", "C:\\x%TEMP%", "C:\\a|b", 'C:\\a"b']) {
+			expect(agyLaunch(AGY, ["--add-dir", dir], "win32", undefined).verbatim, dir).toBe(false);
+		}
+	});
+
 	test("other platforms run it directly", () => {
 		expect(agyLaunch("/home/u/.local/bin/agy", ["models"], "linux", undefined)).toEqual({ file: "/home/u/.local/bin/agy", args: ["models"], verbatim: false });
 	});

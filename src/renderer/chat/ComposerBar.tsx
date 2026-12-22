@@ -1,6 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { agentDefaults } from "../../shared/agent-defaults.ts";
-import { ChevronDown, SendHorizonal, Slash, Square } from "lucide-react";
+import { ChevronDown, Headphones, Loader2, Mic, SendHorizonal, Slash, Square, Volume2, VolumeX } from "lucide-react";
+import { speaksReplies, useVoice } from "../state/voice.ts";
+import { stopSpeaking } from "../voice/controller.ts";
+import type { DictationState } from "./use-dictation.ts";
 import type { Workspace } from "../../main/settings/store.ts";
 import { ROLE_OPTIONS, modelLabel, roleLabel } from "./composer-labels.ts";
 import { choiceOf, effortOfModelId, geminiAtEffort, modelForChoice, type Effort, type ModelChoice } from "../../shared/models.ts";
@@ -13,7 +16,7 @@ import { useUi, type ComposerMenu, type MenuItem } from "../state/ui.ts";
 import { useAgents, useModelChoices } from "../state/agents.ts";
 import { AGY_PERMISSIONS, CLAUDE_PERMISSIONS, CODEX_PERMISSIONS, emptyModelsItem } from "./agent-options.ts";
 import { planModelSwitch } from "./model-switch.ts";
-import { buildHandover } from "./handover.ts";
+import { handoverFor } from "./handover.ts";
 import { agentName } from "./agent-options.ts";
 
 /**
@@ -34,16 +37,21 @@ export function ComposerBar({
 	canSend,
 	onSend,
 	onCommands,
+	dictation,
+	onDictate,
 }: {
 	readonly workspace: Workspace;
 	readonly chat: Chat | null;
 	readonly canSend: boolean;
 	readonly onSend: () => void;
 	readonly onCommands: () => void;
+	readonly dictation?: DictationState;
+	readonly onDictate?: () => void;
 	/** Remote Control; null when this chat cannot be handed over (not Claude, or no turn yet). */
 }): React.JSX.Element {
 	const stop = useChats((s) => s.stop);
 	const menu = useUi((s) => s.composerMenu);
+	const talking = useVoice((s) => Boolean(chat && s.talk?.chatId === chat.chatId));
 	return (
 		<div className="flex items-center gap-3 pr-1.5 pb-1.5 pl-3 font-mono text-[length:var(--chat-meta)] text-muted">
 			<RolePicker workspace={workspace} chat={chat} />
@@ -51,13 +59,19 @@ export function ComposerBar({
 			{chat ? <ModePicker chat={chat} /> : null}
 			{chat ? <EffortPicker chat={chat} /> : null}
 			<div className="flex-1" />
+			{chat ? <SpeakButton chatId={chat.chatId} /> : null}
+			{chat ? <TalkButton chatId={chat.chatId} /> : null}
+			{onDictate ? <MicButton state={dictation ?? { kind: "idle" }} disabled={!chat || talking} onClick={onDictate} /> : null}
 			<BarButton title="Commands (/)" active={menu === "commands"} disabled={!chat} onClick={onCommands}>
 				<Slash size={13} />
 			</BarButton>
 			{chat?.running ? (
 				<button
 					type="button"
-					onClick={() => stop(chat.chatId)}
+					onClick={() => {
+						stopSpeaking();
+						stop(chat.chatId);
+					}}
 					title="Stop (Esc)"
 					className="btn-hot flex h-8 w-8 items-center justify-center text-white"
 				>
@@ -75,6 +89,64 @@ export function ComposerBar({
 				</button>
 			)}
 		</div>
+	);
+}
+
+/** This chat's replies read out loud as they arrive (the default for new chats is in Settings → Chat → Voice). */
+function SpeakButton({ chatId }: { readonly chatId: string }): React.JSX.Element {
+	const on = useVoice((s) => speaksReplies(chatId, s.speakByChat));
+	// The default lives in settings, so the button follows it too.
+	useSettings((s) => s.settings?.modules.chat.voice.speakReplies);
+	return (
+		<BarButton
+			title={on ? "Speaking replies — click to stop (Esc silences the current one)" : "Speak replies — experimental. Engine in Settings → Chat → Voice."}
+			active={on}
+			disabled={false}
+			onClick={() => {
+				if (on) stopSpeaking();
+				useVoice.getState().setSpeak(chatId, !on);
+			}}
+		>
+			{on ? <Volume2 size={13} /> : <VolumeX size={13} />}
+		</BarButton>
+	);
+}
+
+/** Talk mode: a spoken conversation with this chat (listen, send, speak the reply, listen again). Esc leaves it. */
+function TalkButton({ chatId }: { readonly chatId: string }): React.JSX.Element {
+	const on = useVoice((s) => s.talk?.chatId === chatId);
+	return (
+		<BarButton
+			title={on ? "Leave Talk mode (Esc)" : "Talk — experimental: speak, it answers out loud. Needs a Groq key (Settings → Feed); headphones work best."}
+			active={on}
+			disabled={false}
+			onClick={() => (on ? useVoice.getState().stopTalk() : useVoice.getState().startTalk(chatId))}
+		>
+			<Headphones size={13} className={on ? "animate-pulse" : ""} />
+		</BarButton>
+	);
+}
+
+/** Dictation: click to talk, click again to transcribe (Ctrl+Shift+Space; Esc throws it away). */
+function MicButton({ state, disabled, onClick }: { readonly state: DictationState; readonly disabled: boolean; readonly onClick: () => void }): React.JSX.Element {
+	const recording = state.kind === "recording";
+	const [, tick] = useState(0);
+	useEffect(() => {
+		if (!recording) return;
+		const timer = setInterval(() => tick((n) => n + 1), 500);
+		return () => clearInterval(timer);
+	}, [recording]);
+	const seconds = recording ? Math.floor((Date.now() - state.startedAt) / 1000) : 0;
+	const title = recording
+		? "Stop and transcribe (Ctrl+Shift+Space) · Esc to discard"
+		: state.kind === "transcribing"
+			? "Transcribing…"
+			: "Dictate — experimental (Ctrl+Shift+Space). Needs a Groq key in Settings → Feed.";
+	return (
+		<BarButton title={title} active={recording} disabled={disabled || state.kind === "transcribing"} onClick={onClick}>
+			{state.kind === "transcribing" ? <Loader2 size={13} className="animate-spin" /> : <Mic size={13} className={recording ? "animate-pulse" : ""} />}
+			{recording ? <span className="tabular-nums">{`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`}</span> : null}
+		</BarButton>
 	);
 }
 
@@ -157,11 +229,14 @@ function PickerButton({
 }
 
 /**
- * Teez Orchestrator on, or back off. The role is fixed when a chat starts
- * (it decides what the AI is told and whether it gets the `teezos` command),
- * so either way a new chat opens on the same model, with the hand-over.
+ * Teez Orchestrator on, or back off. The role is fixed when an AI process
+ * starts (it decides what the AI is told and whether it gets the `teezos`
+ * command), so the chat's process is restarted with the new role. When the
+ * chat has a conversation and isn't mid-turn, the new process resumes that
+ * same session with its history, so the switch happens in place; otherwise
+ * a new chat opens on the same model, with the hand-over.
  */
-function useOrchestrate(workspace: Workspace, chat: Chat | null): (on: boolean) => Promise<void> {
+export function useOrchestrate(workspace: Workspace, chat: Chat | null): (on: boolean) => Promise<void> {
 	const settings = useSettings((s) => s.settings);
 	return async (on: boolean): Promise<void> => {
 		let from = chat;
@@ -172,7 +247,24 @@ function useOrchestrate(workspace: Workspace, chat: Chat | null): (on: boolean) 
 		if (!from || Boolean(from.lead) === on) return;
 		const handover = settings?.modules.chat.handover ?? true;
 		const blank = from.cards.length === 0 && !from.running;
-		const prefill = handover && !blank ? buildHandover(from.cards, agentName(from.agent), from.title) : "";
+		// Same conversation, new role: resume the session under the new role and drop the old process.
+		if (!blank && !from.running && from.sessionId) {
+			const resumed = await useChats.getState().openChat(workspace.id, {
+				agent: from.agent,
+				model: from.model,
+				permission: from.permission,
+				effort: from.effort,
+				...(on ? { lead: true } : {}),
+				title: from.title,
+				resume: from.sessionId,
+				history: from.cards,
+			});
+			if (resumed) {
+				useChats.getState().close(from.chatId);
+				return;
+			}
+		}
+		const prefill = handover && !blank ? await handoverFor(from, agentName(from.agent)) : "";
 		const made = await useChats.getState().openChat(workspace.id, {
 			agent: from.agent,
 			model: from.model,
@@ -241,6 +333,8 @@ function ModelPicker({ workspace, chat }: { readonly workspace: Workspace; reado
 			return;
 		}
 		const permission = settings ? agentDefaults(plan.agent, settings.agent).permission : undefined;
+		// "Picking up from …" with the transcript's path when it is on disk; the digest otherwise.
+		const prefill = from && plan.prefill ? await handoverFor(from, agentName(from.agent)) : plan.prefill;
 		await useChats.getState().openChat(workspace.id, {
 			agent: plan.agent,
 			model: plan.model,
@@ -251,7 +345,7 @@ function ModelPicker({ workspace, chat }: { readonly workspace: Workspace; reado
 			...(from && plan.prefill ? { title: from.title } : {}),
 			// An Orchestrator chat moved to another AI stays an Orchestrator.
 			...(from?.lead ? { lead: true } : {}),
-			prefill: plan.prefill,
+			prefill,
 		});
 		// The switch changes this chat only: the defaults change in Settings → Chat or with a preset.
 	};

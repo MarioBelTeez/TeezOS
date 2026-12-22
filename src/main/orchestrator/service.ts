@@ -47,7 +47,7 @@ export type OrchestratorDeps = {
 	readonly providers: () => Promise<Manifest["providers"]>;
 	/** Which AIs the user lets the Lead start workers with; all when absent. */
 	readonly allowed?: () => Readonly<Record<AgentKind, boolean>>;
-	readonly usage: () => Promise<Pick<Manifest, "claudeUsage" | "agyUsage">>;
+	readonly usage: () => Promise<Pick<Manifest, "claudeUsage" | "agyUsage" | "codexUsage">>;
 	/** Tells the window a worker opened, so it gets a tab. */
 	readonly announce: (spawned: ChatSpawned) => void;
 	readonly newToken?: () => string;

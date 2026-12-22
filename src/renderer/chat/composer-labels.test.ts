@@ -14,11 +14,11 @@ describe("role picker", () => {
 
 describe("modelLabel", () => {
 	test("names the model only; the role has its own picker now", () => {
-		expect(modelLabel({ agent: "claude", model: "opus", lead: true })).toBe("Opus 5.5");
-		expect(modelLabel({ agent: "claude", model: "sonnet" })).toBe("Sonnet 5.5");
+		expect(modelLabel({ agent: "claude", model: "opus", lead: true })).toBe("Opus");
+		expect(modelLabel({ agent: "claude", model: "sonnet" })).toBe("Sonnet");
 	});
 	test("no chat yet shows the first Claude model; a model no longer offered shows its id", () => {
-		expect(modelLabel(null)).toBe("Opus 5.5");
+		expect(modelLabel(null)).toBe("Opus");
 		expect(modelLabel({ agent: "codex", model: "gpt-old" })).toBe("gpt-old");
 	});
 });

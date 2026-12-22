@@ -33,6 +33,50 @@ function entry(card: Card, fromAgentLabel: string): string | null {
 	}
 }
 
+const PICKUP_EXCERPT = 400;
+
+function lastOf(cards: readonly Card[], kind: "user" | "assistant"): string | null {
+	for (let i = cards.length - 1; i >= 0; i--) {
+		const card = cards[i];
+		if (card?.kind === kind && card.text.trim()) {
+			const text = card.text.trim().replace(/\s+/g, " ");
+			return text.length > PICKUP_EXCERPT ? `${text.slice(0, PICKUP_EXCERPT)}…` : text;
+		}
+	}
+	return null;
+}
+
+/**
+ * The short hand-over: where the old chat's transcript is, and where it
+ * stopped. The new AI reads the file only if it needs more, instead of being
+ * handed a pasted digest of the whole conversation.
+ */
+export function buildPickup(cards: readonly Card[], fromAgentLabel: string, title: string, sessionId: string, transcript: string): string {
+	if (!cards.some((c) => c.kind === "user" || c.kind === "assistant")) return "";
+	const asked = lastOf(cards, "user");
+	const said = lastOf(cards, "assistant");
+	return [
+		`Picking up from the ${fromAgentLabel} chat «${title}» (session ${sessionId.slice(0, 8)}).`,
+		`Its full transcript is ${transcript} (JSON lines). Read it only if you need more than this.`,
+		...(asked ? [`Last thing I asked there: ${asked}`] : []),
+		...(said ? [`${fromAgentLabel} last said: ${said}`] : []),
+	].join("\n");
+}
+
+/** The hand-over for a chat moving to another AI: the pickup when its transcript is found, else the digest. */
+export async function handoverFor(chat: {
+	readonly cards: readonly Card[];
+	readonly agent: string;
+	readonly title: string;
+	readonly sessionId?: string;
+	readonly workspaceId: string;
+}, fromAgentLabel: string): Promise<string> {
+	const transcript = chat.sessionId ? await window.teez.sessions.transcriptFile(chat.workspaceId, chat.sessionId, chat.agent).catch(() => null) : null;
+	return transcript && chat.sessionId
+		? buildPickup(chat.cards, fromAgentLabel, chat.title, chat.sessionId, transcript)
+		: buildHandover(chat.cards, fromAgentLabel, chat.title);
+}
+
 export function buildHandover(cards: readonly Card[], fromAgentLabel: string, title: string): string {
 	if (!cards.some((c) => c.kind === "user" || c.kind === "assistant")) return "";
 	const entries = cards

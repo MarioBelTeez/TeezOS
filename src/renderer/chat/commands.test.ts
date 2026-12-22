@@ -10,7 +10,7 @@ const cli = [
 describe("mergeCommands", () => {
 	test("TeezAI's own come first and override the CLI's", () => {
 		const items = mergeCommands(cli, "claude");
-		expect(items.slice(0, 8).map((i) => i.name)).toEqual(["btw", "clear", "context", "cost", "effort", "mode", "model", "resume"]);
+		expect(items.slice(0, 10).map((i) => i.name)).toEqual(["btw", "clear", "context", "cost", "effort", "mode", "model", "orchestrator", "plain", "resume"]);
 		expect(items.find((i) => i.name === "clear")?.action).toBe("clear");
 	});
 	test("/remote-control is not offered (TeezOS Phone mirrors the chats instead)", () => {
@@ -23,11 +23,11 @@ describe("mergeCommands", () => {
 		expect(items.find((i) => i.name === "compact")?.action).toBe("insert");
 	});
 	test("Antigravity gets only what applies", () => {
-		expect(mergeCommands(cli, "agy").map((i) => i.name)).toEqual(["btw", "clear", "effort", "mode", "model"]);
+		expect(mergeCommands(cli, "agy").map((i) => i.name)).toEqual(["btw", "clear", "effort", "mode", "model", "orchestrator", "plain"]);
 	});
 	test("CLI commands after TeezAI's are sorted by name and keep their argument hint", () => {
 		const items = mergeCommands([{ name: "review", description: "Review a PR", argumentHint: "<pr>" }, ...cli], "claude");
-		expect(items.slice(8).map((i) => i.name)).toEqual(["compact", "om-standup", "review"]);
+		expect(items.slice(10).map((i) => i.name)).toEqual(["compact", "om-standup", "review"]);
 		expect(items.find((i) => i.name === "review")?.argumentHint).toBe("<pr>");
 	});
 });

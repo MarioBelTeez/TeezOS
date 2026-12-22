@@ -8,14 +8,19 @@ import { Row, Section } from "./controls.tsx";
  */
 export function UpdatesPage(): React.JSX.Element {
 	const [status, setStatus] = useState<UpdateStatus | null>(null);
+	const [version, setVersion] = useState<string | null>(null);
 
 	useEffect(() => {
+		void window.teez.app.info().then((info) => setVersion(info.version));
 		void window.teez.updates.status().then(setStatus);
 		return window.teez.updates.onStatus(setStatus);
 	}, []);
 
 	return (
 		<Section title="Updates">
+			<Row label="Installed version" hint="What this PC is running. Ask for it when someone reports a bug.">
+				<span className="select-text font-mono text-[11.5px]">{version ?? "…"}</span>
+			</Row>
 			<Row label="Automatic updates" hint="Checks public MarioBelTeez/TeezOS releases at launch, every 6 hours, and after wake; updates install on restart.">
 				<span className="font-mono text-[11.5px]" title={status?.state === "disabled" ? status.reason : undefined}>
 					{describeUpdate(status)}

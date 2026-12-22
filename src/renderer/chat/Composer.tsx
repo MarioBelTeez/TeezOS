@@ -6,7 +6,7 @@ import { useUi } from "../state/ui.ts";
 import { MAX_IMAGES } from "../../shared/images.ts";
 import { IMAGE_TYPES, prepareImage, type PastedImage } from "./pasted-images.ts";
 import { agentName } from "./agent-options.ts";
-import { ComposerBar } from "./ComposerBar.tsx";
+import { ComposerBar, useOrchestrate } from "./ComposerBar.tsx";
 import { ResetTimes, UsageRails, UsageStrip, useRailLayout } from "./UsageRails.tsx";
 import { combineDraft } from "./draft.ts";
 import { revealPanel } from "../shell/dock-actions.ts";
@@ -14,6 +14,8 @@ import { CommandMenu, type CommandMenuHandle } from "./CommandMenu.tsx";
 import { BtwPopover } from "./BtwPopover.tsx";
 import { ContextPopover } from "./ContextPopover.tsx";
 import { teezCommand, type CommandAction, type CommandItem } from "./commands.ts";
+import { useDictation } from "./use-dictation.ts";
+import { TalkStrip } from "./TalkStrip.tsx";
 
 /**
  * Where a message is written: text, `@path` mentions handed over from the
@@ -63,6 +65,12 @@ export function Composer({
 		if (chat) send(chat.chatId, "/compact");
 	};
 	const stop = useChats((s) => s.stop);
+	const orchestrate = useOrchestrate(workspace, chat);
+	// Dictation lands at the end of the draft, for a look before it is sent.
+	const dictation = useDictation((text) => {
+		setDraft((previous) => combineDraft(previous, text, "append"));
+		area.current?.focus();
+	});
 
 	// Text handed over from the tree or the editor ("Ask the agent about this"),
 	// or the hand-over from a chat with the other agent.
@@ -143,6 +151,11 @@ export function Composer({
 			case "resume":
 				setMenu(null);
 				revealPanel("sessions");
+				return;
+			case "orchestrator":
+			case "plain":
+				setMenu(null);
+				void orchestrate(action === "orchestrator");
 				return;
 		}
 	};
@@ -270,6 +283,15 @@ export function Composer({
 					))}
 				</div>
 			) : null}
+			{dictation.state.kind === "error" ? (
+				<div className="mb-2 flex items-center gap-2 text-[length:var(--chat-meta)] text-red">
+					<span>{dictation.state.message}</span>
+					<button type="button" title="Dismiss" onClick={dictation.cancel} className="text-muted hover:text-text">
+						<X size={11} />
+					</button>
+				</div>
+			) : null}
+			{chat ? <TalkStrip chatId={chat.chatId} /> : null}
 			{images.length > 0 || imageHint ? (
 				<div className="mb-2 flex flex-wrap items-center gap-2">
 					{images.map((image, index) => (
@@ -311,6 +333,16 @@ export function Composer({
 					}}
 					onKeyDown={(event) => {
 						if (menu === "commands" && menuSource === "typed" && menuHandle.current?.key(event)) return;
+						if (event.key === " " && event.ctrlKey && event.shiftKey) {
+							event.preventDefault();
+							dictation.toggle();
+							return;
+						}
+						// Esc while recording throws the clip away; it does not stop the turn.
+						if (event.key === "Escape" && (dictation.state.kind === "recording" || dictation.state.kind === "error")) {
+							dictation.cancel();
+							return;
+						}
 						// Esc closes an open menu first; only then does it stop the turn.
 						if (event.key === "Escape" && menu !== null) {
 							setMenu(null);
@@ -332,6 +364,8 @@ export function Composer({
 					canSend={Boolean(chat) && (draft.trim() !== "" || images.length > 0)}
 					onSend={submit}
 					onCommands={openCommands}
+					dictation={dictation.state}
+					onDictate={dictation.toggle}
 				/>
 			</div>
 			{railLayout ? null : <UsageStrip chat={chat} onCompact={compact} />}

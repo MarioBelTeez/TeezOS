@@ -71,6 +71,42 @@ export function normaliseUsage(raw: unknown): ClaudeUsage | null {
 	return any ? usage : null;
 }
 
+export type CodexUsage = {
+	readonly fiveHour: UsageWindow | null;
+	readonly weekly: UsageWindow | null;
+};
+
+/** One Codex window (`usedPercent`, `resetsAt` in epoch seconds). */
+function readCodexWindow(value: unknown): { window: UsageWindow; minutes: number | null } | null {
+	if (!isBag(value)) return null;
+	const used = value["usedPercent"];
+	if (typeof used !== "number" || !Number.isFinite(used)) return null;
+	const reset = value["resetsAt"];
+	const resetsAt = typeof reset === "number" && Number.isFinite(reset) ? (reset < 1e12 ? reset * 1000 : reset) : null;
+	const minutes = typeof value["windowDurationMins"] === "number" ? value["windowDurationMins"] : null;
+	return { window: { pct: Math.min(100, Math.max(0, used)), resetsAt }, minutes };
+}
+
+/**
+ * Parses Codex app-server's `account/rateLimits/read` answer. Codex names its
+ * windows primary and secondary; their length says which is which (a day or
+ * less is the short one, otherwise the week).
+ */
+export function normaliseCodexUsage(raw: unknown): CodexUsage | null {
+	if (!isBag(raw) || !isBag(raw["rateLimits"])) return null;
+	const snapshot = raw["rateLimits"];
+	let fiveHour: UsageWindow | null = null;
+	let weekly: UsageWindow | null = null;
+	for (const [key, fallback] of [["primary", "short"], ["secondary", "long"]] as const) {
+		const read = readCodexWindow(snapshot[key]);
+		if (!read) continue;
+		const short = read.minutes !== null ? read.minutes <= 24 * 60 : fallback === "short";
+		if (short) fiveHour ??= read.window;
+		else weekly ??= read.window;
+	}
+	return fiveHour || weekly ? { fiveHour, weekly } : null;
+}
+
 export type AgyUsage = {
 	readonly geminiFiveHour: UsageWindow | null;
 	readonly geminiWeekly: UsageWindow | null;

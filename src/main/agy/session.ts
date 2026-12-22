@@ -8,6 +8,7 @@ import type { ChatImage } from "../../shared/images.ts";
 import { appendAttachedImages, writeTurnImages } from "../agents/turn-images.ts";
 import type { AgentSession, SlashCommandInfo } from "../agents/registry.ts";
 import { AgyEventConverter } from "./events.ts";
+import { agyLaunch } from "./launch.ts";
 import { AgySubagentWatcher, parseSubagentLaunch, type AgySubagentWatcherOptions, type SubagentWatcherLike } from "./subagents.ts";
 
 /**
@@ -60,15 +61,20 @@ export type AgySessionDeps = {
 	readonly createSubagentWatcher?: (options: AgySubagentWatcherOptions) => SubagentWatcherLike;
 };
 
-export const defaultSpawn: SpawnFn = (file, args, options) =>
-	nodeSpawn(file, [...args], {
+export const defaultSpawn: SpawnFn = (file, args, options) => {
+	// On Windows through a hidden cmd.exe console, so the helpers agy and Codex
+	// start themselves share it instead of each opening a visible window.
+	const launch = agyLaunch(file, args, process.platform, process.env["ComSpec"]);
+	return nodeSpawn(launch.file, [...launch.args], {
 		cwd: options.cwd,
 		...(options.env ? { env: { ...process.env, ...options.env } } : {}),
 		windowsHide: true,
+		windowsVerbatimArguments: launch.verbatim,
 		stdio: ["pipe", "pipe", "pipe"],
 		// Its own process group on Linux, so Stop can take its helpers down too.
 		detached: process.platform !== "win32",
 	});
+};
 
 export function defaultKillTree(child: ChildLike): void {
 	if (!child.pid) {

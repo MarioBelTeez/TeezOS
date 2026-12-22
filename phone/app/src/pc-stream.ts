@@ -1,4 +1,4 @@
-import { foldMirror, type MirrorListItem, type MirrorSnapshot } from "../../../src/shared/mirror.ts";
+import { foldMirror, MIRROR_CODEX_NO_IMAGES, MIRROR_PC_NO_IMAGES, type MirrorListItem, type MirrorSnapshot } from "../../../src/shared/mirror.ts";
 import { parseQuestionInput, type NormalizedQuestion } from "../../../src/shared/questions.ts";
 import type { ChatView } from "../../../src/renderer/chat/reduce.ts";
 import type { PhoneMirrorEvent } from "../../server/src/mirror/hub.ts";
@@ -11,8 +11,9 @@ import type { PhoneMirrorEvent } from "../../server/src/mirror/hub.ts";
  * what follows; the end of a turn and every signal ask for a fresh copy.
  */
 
-export type PcList = { readonly connected: boolean; readonly chats: readonly MirrorListItem[] };
-export type PcChat = MirrorSnapshot & { readonly connected: boolean };
+/** `images`: the PC takes pictures from the phone (absent from a phone server older than pictures). */
+export type PcList = { readonly connected: boolean; readonly images?: boolean; readonly chats: readonly MirrorListItem[] };
+export type PcChat = MirrorSnapshot & { readonly connected: boolean; readonly images?: boolean };
 
 export function parsePcEvent(raw: string): PhoneMirrorEvent | null {
 	try {
@@ -59,6 +60,14 @@ export function answersMessage(answers: Readonly<Record<string, string>>): strin
 	return Object.entries(answers)
 		.map(([question, answer]) => `${question}\n→ ${answer}`)
 		.join("\n\n");
+}
+
+/** Why the PC tab's + cannot attach a picture to this chat right now, or null when it can. */
+export function pcImageRefusal(chat: Pick<PcChat, "agent" | "images">): string | null {
+	if (chat.agent === "codex") return MIRROR_CODEX_NO_IMAGES;
+	if (chat.images === undefined) return "The phone server is too old to pass pictures to the PC. Update it, then try again.";
+	if (!chat.images) return MIRROR_PC_NO_IMAGES;
+	return null;
 }
 
 /** "TeezMind · Claude · opus", for a chat's row and header. */

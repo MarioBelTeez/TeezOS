@@ -1,6 +1,7 @@
 import type { UiEvent } from "../main/claude/events.ts";
+import { MAX_IMAGES, validateImages, validateThumbs, type ChatImage } from "./images.ts";
 import type { ApprovalRequest } from "../main/claude/service.ts";
-import { addApproval, addUserMessage, decideApproval, EMPTY_CHAT, reduceChat, type Card, type ChatView } from "../renderer/chat/reduce.ts";
+import { addApproval, addNotice, addUserMessage, decideApproval, EMPTY_CHAT, reduceChat, type Card, type ChatView } from "../renderer/chat/reduce.ts";
 
 /**
  * Phone mirror: the PC's live chats, watched and continued from TeezOS Phone.
@@ -24,14 +25,29 @@ export const MIRROR_MAX_CARDS = 600;
 /** Longest message the phone may send to a PC chat. */
 export const MIRROR_MAX_TEXT = 20_000;
 
+/**
+ * What the PC can do beyond the first version, said when it opens its command
+ * stream. A PC that does not say "images" (TeezOS before pictures from the
+ * phone) is never sent one: it would drop the picture without a word.
+ */
+export const MIRROR_FEATURES_HEADER = "x-teez-mirror-features";
+export const MIRROR_FEATURE_IMAGES = "images";
+
+/** The phone's own refusal, before anything reaches the PC: Codex chats take text only. */
+export const MIRROR_CODEX_NO_IMAGES = "Codex chats take text only. Send the picture to a Claude or Antigravity chat.";
+export const MIRROR_PC_NO_IMAGES = "TeezOS on the PC is too old to receive pictures from the phone. Update it, then try again.";
+
 export type MirrorAgent = "claude" | "agy" | "codex";
 
 /** What happens in a PC chat: the agent's own events, plus what the PC itself adds. */
 export type MirrorEvent =
 	| UiEvent
-	| { readonly kind: "mirror-user"; readonly text: string }
+	/** `images`: small copies (data: URLs) of pictures sent with the message, when there are any. */
+	| { readonly kind: "mirror-user"; readonly text: string; readonly images?: readonly string[] }
 	| { readonly kind: "mirror-approval"; readonly request: ApprovalRequest }
-	| { readonly kind: "mirror-decided"; readonly requestId: string; readonly decision: "allow" | "deny" };
+	| { readonly kind: "mirror-decided"; readonly requestId: string; readonly decision: "allow" | "deny" }
+	/** A line from the PC about the chat, not from the agent: why a message from the phone was refused. */
+	| { readonly kind: "mirror-notice"; readonly text: string };
 
 export type MirrorChatInfo = {
 	readonly id: string;
@@ -60,7 +76,8 @@ export type MirrorUpdate =
 
 /** Server → PC: what the phone asked for. */
 export type MirrorCommand =
-	| { readonly type: "send"; readonly chatId: string; readonly text: string }
+	/** `images` (checked like the PC composer's) and their `thumbs` only when pictures were sent; `text` may then be empty. */
+	| { readonly type: "send"; readonly chatId: string; readonly text: string; readonly images?: readonly ChatImage[]; readonly thumbs?: readonly string[] }
 	| { readonly type: "stop"; readonly chatId: string }
 	| {
 			readonly type: "approve";
@@ -76,15 +93,23 @@ function capCards(view: ChatView): ChatView {
 	return { ...view, cards: view.cards.slice(view.cards.length - MIRROR_MAX_CARDS) };
 }
 
+/** Only inline pictures are drawn: a card never makes the phone or the PC fetch anything. */
+function shownImages(images: unknown): string[] {
+	if (!Array.isArray(images)) return [];
+	return images.filter((src): src is string => typeof src === "string" && src.startsWith("data:image/")).slice(0, MAX_IMAGES);
+}
+
 /** Folds one mirror event into a chat, the way the window would. */
 export function foldMirror(view: ChatView, event: MirrorEvent): ChatView {
 	switch (event.kind) {
 		case "mirror-user":
-			return capCards(addUserMessage(view, event.text));
+			return capCards(addUserMessage(view, event.text, shownImages(event.images)));
 		case "mirror-approval":
 			return capCards(addApproval(view, event.request));
 		case "mirror-decided":
 			return decideApproval(view, event.requestId, event.decision);
+		case "mirror-notice":
+			return capCards(addNotice(view, typeof event.text === "string" ? event.text.slice(0, 500) : ""));
 		default:
 			return capCards(reduceChat(view, event));
 	}
@@ -132,8 +157,11 @@ export function parseMirrorCommand(raw: unknown): MirrorCommand | null {
 	switch (raw["type"]) {
 		case "send": {
 			const text = typeof raw["text"] === "string" ? raw["text"].trim() : "";
-			if (!text || text.length > MIRROR_MAX_TEXT) return null;
-			return { type: "send", chatId, text };
+			const images = validateImages(raw["images"]);
+			if (images === null || text.length > MIRROR_MAX_TEXT) return null;
+			if (images.length === 0) return text ? { type: "send", chatId, text } : null;
+			const thumbs = validateThumbs(raw["thumbs"], images.length);
+			return { type: "send", chatId, text, images, ...(thumbs.length > 0 ? { thumbs } : {}) };
 		}
 		case "stop":
 			return { type: "stop", chatId };

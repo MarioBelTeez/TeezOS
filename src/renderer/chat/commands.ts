@@ -7,7 +7,7 @@ import { fuzzyScore } from "../../shared/fuzzy.ts";
  * ones. Pure, so the merge and the filter are tested without a window.
  */
 
-export type CommandAction = "insert" | "clear" | "model" | "mode" | "effort" | "context" | "cost" | "resume" | "btw";
+export type CommandAction = "insert" | "clear" | "model" | "mode" | "effort" | "context" | "cost" | "resume" | "btw" | "orchestrator" | "plain";
 
 export type CommandItem = {
 	readonly name: string;
@@ -28,8 +28,27 @@ const TEEZ_COMMANDS: readonly TeezCommand[] = [
 	{ name: "effort", description: "Pick how hard the agent thinks", action: "effort", claudeOnly: false },
 	{ name: "mode", description: "Pick what the agent may do on its own", action: "mode", claudeOnly: false },
 	{ name: "model", description: "Pick the model", action: "model", claudeOnly: false },
+	{ name: "orchestrator", description: "Make this chat a Teez Orchestrator (keeps the conversation; can start workers on any AI)", action: "orchestrator", claudeOnly: false },
+	{ name: "plain", description: "Back to a plain chat (keeps the conversation)", action: "plain", claudeOnly: false },
 	{ name: "resume", description: "Open Past sessions", action: "resume", claudeOnly: true },
 ];
+
+/**
+ * A message that is nothing but "go orchestrator", "switch to orchestrator
+ * mode", "orchestrator mode on" (or the same for plain chat) switches the role
+ * instead of being sent. Whole message only, so a sentence that merely
+ * mentions the Orchestrator still goes to the AI.
+ */
+const SAY_ORCHESTRATOR = /^(?:please\s+)?(?:(?:go|switch|turn|get|put\s+(?:it|this))\s+)?(?:(?:in|into|to|on)\s+)?(?:the\s+)?orch(?:estrator)?(?:\s+mode)?(?:\s+on)?[\s.!]*$/i;
+const SAY_PLAIN = /^(?:please\s+)?(?:(?:go|switch|turn|get)\s+)?(?:back\s+)?(?:(?:in|into|to)\s+)?(?:a\s+)?(?:plain|normal)(?:\s+chat)?(?:\s+mode)?[\s.!]*$|^(?:orchestrator|orch)(?:\s+mode)?\s+off[\s.!]*$/i;
+
+export function spokenRole(text: string): "orchestrator" | "plain" | null {
+	const t = text.trim();
+	if (t.length > 60) return null;
+	if (SAY_ORCHESTRATOR.test(t)) return "orchestrator";
+	if (SAY_PLAIN.test(t)) return "plain";
+	return null;
+}
 
 function ownCommands(agent: AgentKind): CommandItem[] {
 	return TEEZ_COMMANDS.filter((c) => agent === "claude" || !c.claudeOnly).map(({ claudeOnly: _, ...item }) => item);
@@ -70,6 +89,8 @@ export function filterCommands(items: readonly CommandItem[], query: string): re
  * CLI commands, plain text — returns null and is sent as written.
  */
 export function teezCommand(text: string, agent: AgentKind): { readonly action: Exclude<CommandAction, "insert">; readonly argument: string } | null {
+	const role = spokenRole(text);
+	if (role) return { action: role, argument: "" };
 	const match = /^\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
 	if (!match) return null;
 	const command = ownCommands(agent).find((c) => c.name === match[1]);

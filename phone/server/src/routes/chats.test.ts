@@ -103,6 +103,9 @@ describe("chats routes", () => {
 		expect((await getJson("/api/chats/11111111-1111-4111-8111-111111111111")).status).toBe(404);
 		expect((await post(`/api/chats/${id}/messages`, { text: "" })).status).toBe(400);
 		expect((await post(`/api/chats/${id}/messages`, { text: "x".repeat(20_001) })).status).toBe(400);
+		expect((await post(`/api/chats/${id}/messages`, { text: "bad", images: [{ data: "not-base64!" }] })).status).toBe(400);
+		const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+		expect((await post(`/api/chats/${id}/messages`, { text: "", images: [{ data: png }] })).status).toBe(202);
 	});
 
 	it("saves a 'save this' capture into the chat", async () => {

@@ -1,6 +1,6 @@
 {
   "name": "teezai",
-  "version": "1.0.1",
+  "version": "1.0.14",
   "private": true,
   "description": "Desktop app where Claude Code runs: folder workspaces, chat with approvals, built-in terminal.",
   "type": "module",
@@ -107,6 +107,7 @@
     "electron-vite": "5.0.0",
     "esbuild": "0.25.12",
     "framer-motion": "13.3.0",
+    "kokoro-js": "^1.2.1",
     "lucide-react": "1.54.0",
     "monaco-editor": "0.57.0",
     "react": "19.3.0",

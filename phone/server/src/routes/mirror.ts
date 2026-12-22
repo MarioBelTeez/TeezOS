@@ -4,6 +4,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import {
 	isMirrorChatId,
+	MIRROR_CODEX_NO_IMAGES,
+	MIRROR_FEATURE_IMAGES,
+	MIRROR_FEATURES_HEADER,
+	MIRROR_PC_NO_IMAGES,
 	MIRROR_TOKEN_HEADER,
 	parseMirrorCommand,
 	parseMirrorUpdate,
@@ -24,7 +28,9 @@ import type { MirrorHub } from "../mirror/hub.ts";
  *
  * The phone side (`/api/mirror`, `/api/mirror/chats/:id/...`) reads the PC's
  * chats and passes on three commands: send, stop, approve. Nothing here can
- * change a chat's permissions, model, workspace or settings.
+ * change a chat's permissions, model, workspace or settings. A message may
+ * carry pictures (checked here with the PC composer's own rules, then again on
+ * the PC), but only to a PC that said it takes them, and never to Codex.
  */
 
 type Deps = {
@@ -38,6 +44,8 @@ const HEARTBEAT_MS = 25_000;
 /** A full sync carries every chat's cards, tool output included. */
 const MAX_SYNC_BYTES = 30_000_000;
 const MAX_UPDATES_BYTES = 8_000_000;
+/** A message with pictures: five at the API's 5 MB each, plus their thumbnails (same cap as the phone's own chats). */
+const MAX_MESSAGE_BYTES = 28_000_000;
 const OFFLINE = "The PC is not connected. Open TeezOS on the PC with Phone mirror on.";
 
 const NOT_FOUND: RouteResult = { status: 404, body: { error: "not found" } };
@@ -67,6 +75,13 @@ function pcRefusal(req: IncomingMessage, secretsDir: string): RouteResult | null
 	return null;
 }
 
+/** "images" in the PC's features header: it can take pictures from the phone. */
+function pcTakesImages(req: IncomingMessage): boolean {
+	const header = req.headers[MIRROR_FEATURES_HEADER];
+	const value = Array.isArray(header) ? header.join(",") : (header ?? "");
+	return value.split(",").some((feature) => feature.trim() === MIRROR_FEATURE_IMAGES);
+}
+
 function away(body: Record<string, unknown>): boolean | null {
 	return typeof body["away"] === "boolean" ? body["away"] : null;
 }
@@ -84,6 +99,7 @@ function pcRoute(deps: Deps, action: string, req: IncomingMessage): Promise<Rout
 					const disconnect = hub.connectPc({
 						send: (command) => res.write(`data: ${JSON.stringify(command)}\n\n`),
 						close: () => res.end(),
+						images: pcTakesImages(req),
 					});
 					const beat = setInterval(() => res.write(": ping\n\n"), deps.heartbeatMs ?? HEARTBEAT_MS);
 					res.on("close", () => {
@@ -168,15 +184,26 @@ export function createMirrorRoute(deps: Deps): Route {
 		}
 		if (req.method !== "POST") return METHOD_NOT_ALLOWED;
 
-		const body = record(await readJsonBody(req));
+		const body = record(await readJsonBody(req, action === "messages" ? MAX_MESSAGE_BYTES : undefined));
+		const pictures = action === "messages" && Array.isArray(body["images"]) && body["images"].length > 0;
+		if (pictures) {
+			if (hub.agentOf(chatId) === "codex") return { status: 400, body: { error: MIRROR_CODEX_NO_IMAGES } };
+			if (!hub.connected) return { status: 409, body: { error: OFFLINE } };
+			if (!hub.acceptsImages) return { status: 409, body: { error: MIRROR_PC_NO_IMAGES } };
+		}
 		const raw =
 			action === "messages"
-				? { type: "send", chatId, text: body["text"] }
+				? { type: "send", chatId, text: body["text"], ...(pictures ? { images: body["images"], thumbs: body["thumbs"] } : {}) }
 				: action === "stop"
 					? { type: "stop", chatId }
 					: { type: "approve", chatId, requestId: body["requestId"], decision: body["decision"], updatedInput: body["updatedInput"] };
 		const command = parseMirrorCommand(raw);
-		if (!command) throw new HttpError(400, action === "messages" ? "text is required (at most 20000 characters)" : "not a valid request");
+		if (!command) {
+			const why = pictures
+				? "Images must be PNG, JPEG, GIF or WebP, at most 5 of them and under 5 MB each once encoded (text at most 20000 characters)."
+				: "text is required (at most 20000 characters)";
+			throw new HttpError(400, action === "messages" ? why : "not a valid request");
+		}
 		if (!hub.command(command)) return { status: 409, body: { error: OFFLINE } };
 		return { status: 202, body: {} };
 	};

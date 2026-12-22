@@ -14,12 +14,47 @@ export type ModelChoice = { readonly id: string; readonly label: string; readonl
 /** A model as `agy models` lists it. */
 export type ListedModel = { readonly id: string; readonly label: string };
 
+/**
+ * Used only until Claude Code has said what it offers (see `claudeChoicesFrom`),
+ * or when it can't be asked. No version numbers: an alias means whatever the
+ * installed Claude Code maps it to, so a number here would go stale.
+ */
 export const CLAUDE_CHOICES: readonly ModelChoice[] = [
-	{ id: "opus", label: "Opus 5.5", agent: "claude" },
-	{ id: "sonnet", label: "Sonnet 5.5", agent: "claude" },
-	{ id: "haiku", label: "Haiku 5.5", agent: "claude" },
-	{ id: "fable", label: "Fable 5.2", agent: "claude" },
+	{ id: "opus", label: "Opus", agent: "claude" },
+	{ id: "sonnet", label: "Sonnet", agent: "claude" },
+	{ id: "haiku", label: "Haiku", agent: "claude" },
+	{ id: "fable", label: "Fable", agent: "claude" },
 ];
+
+/** A row of Claude Code's own model list (the SDK's `supportedModels()`). */
+export type ClaudeModelRow = { readonly value: string; readonly displayName: string; readonly resolvedModel?: string };
+
+const isAlias = (id: string): boolean => !id.startsWith("claude-");
+
+/**
+ * The Claude models to offer, from Claude Code's list. It puts the current
+ * models first (the family aliases, plus any newer explicit model it lists
+ * among them) and older ones after the last alias; those are left out. Labels
+ * are Claude Code's own ("Opus 5.6"), so they follow its updates. An empty or
+ * unreadable list gives the fallback.
+ */
+export function claudeChoicesFrom(rows: readonly ClaudeModelRow[] | null | undefined): readonly ModelChoice[] {
+	if (!rows || rows.length === 0) return CLAUDE_CHOICES;
+	const usable = rows.filter((r) => typeof r.value === "string" && r.value && r.value !== "default" && typeof r.displayName === "string");
+	let lastAlias = -1;
+	usable.forEach((r, i) => {
+		if (isAlias(r.value)) lastAlias = i;
+	});
+	const current = lastAlias >= 0 ? usable.slice(0, lastAlias + 1) : usable.slice(0, 4);
+	const seen = new Set<string>();
+	const choices: ModelChoice[] = [];
+	for (const r of current) {
+		if (seen.has(r.value)) continue;
+		seen.add(r.value);
+		choices.push({ id: r.value, label: r.displayName.trim() || r.value, agent: "claude" });
+	}
+	return choices.length > 0 ? choices : CLAUDE_CHOICES;
+}
 
 const LEVEL_SUFFIX = /-(?:low|medium|high|xhigh|thinking)$/;
 const LEVEL_LABEL = /\s*\((?:low|medium|high|xhigh|extra\s+high|thinking)\)$/i;
@@ -54,8 +89,8 @@ export function geminiChoices(available: readonly ListedModel[]): ModelChoice[] 
 }
 
 /** Everything the model picker offers: Claude first, then Gemini. */
-export function modelChoices(available: readonly ListedModel[], codex: readonly ListedModel[] = []): ModelChoice[] {
-	return [...CLAUDE_CHOICES, ...geminiChoices(available), ...codex.map((m) => ({ id: m.id, label: m.label, agent: "codex" as const }))];
+export function modelChoices(available: readonly ListedModel[], codex: readonly ListedModel[] = [], claude: readonly ModelChoice[] = CLAUDE_CHOICES): ModelChoice[] {
+	return [...claude, ...geminiChoices(available), ...codex.map((m) => ({ id: m.id, label: m.label, agent: "codex" as const }))];
 }
 
 const FALLBACK: Readonly<Record<Effort, readonly Effort[]>> = {

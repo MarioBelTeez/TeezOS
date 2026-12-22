@@ -315,7 +315,7 @@ function Reader(): React.JSX.Element {
 				<div className="prose-teez prose-note mt-6">
 					<Markdown
 						remarkPlugins={[remarkGfm, [remarkMath, REMARK_MATH_OPTIONS], remarkObsidian]}
-						rehypePlugins={[rehypeKatex]}
+						rehypePlugins={[[rehypeKatex, { strict: false }]]}
 						urlTransform={urlTransform}
 						components={{
 							a: ({ href, children, className }) => {

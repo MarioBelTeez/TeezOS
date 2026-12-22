@@ -16,6 +16,9 @@ import type { GitResult } from "../main/workspace/git-write.ts";
 import type { FeedItem, FeedKind } from "../shared/feed.ts";
 import type { EngineId, EngineStatus, FeedPrefs } from "../shared/feed-engine.ts";
 import type { VaultSource } from "../shared/feed-history.ts";
+import type { VoiceStatus } from "../shared/voice.ts";
+import type { SpeakResult, VoicesResult } from "../main/voice/elevenlabs.ts";
+import type { KokoroProgress } from "../main/voice/kokoro-model.ts";
 import type { ModelChoices } from "../main/ipc/feed.ts";
 import type { AgyUsage, ClaudeUsage } from "../shared/usage.ts";
 import type { ChatSpawned } from "../shared/orchestrator.ts";
@@ -58,7 +61,8 @@ export type ChatPause = PauseChange;
 export type ChatApproval = { readonly chatId: string; readonly request: ApprovalRequest };
 /** Something done to a chat from the phone (Phone mirror), for the window to show. */
 export type ChatRemote =
-	| { readonly chatId: string; readonly kind: "user"; readonly text: string }
+	/** `images`: pictures sent with it (data: URLs, small copies when the phone made them). */
+	| { readonly chatId: string; readonly kind: "user"; readonly text: string; readonly images?: readonly string[] }
 	| { readonly chatId: string; readonly kind: "decided"; readonly requestId: string; readonly decision: "allow" | "deny" };
 export type MirrorState = { readonly status: "off" | "connecting" | "connected" | "error"; readonly detail: string };
 export type MirrorStatus = { readonly enabled: boolean; readonly hasToken: boolean; readonly state: MirrorState };
@@ -90,6 +94,25 @@ const teez = {
 			ipcRenderer.invoke("app:info"),
 		/** Start with Windows. Pass nothing to read; null in a dev run. */
 		loginItem: (enable?: boolean): Promise<boolean | null> => ipcRenderer.invoke("app:login-item", enable),
+	},
+	/**
+	 * Voice: recordings transcribed in the main process (Groq Whisper), spoken
+	 * replies through ElevenLabs, a long reply's spoken summary (Groq). Keys go
+	 * in and never come back; the window learns only whether one is saved.
+	 */
+	voice: {
+		available: (): Promise<boolean> => ipcRenderer.invoke("voice:available"),
+		status: (): Promise<VoiceStatus> => ipcRenderer.invoke("voice:status"),
+		transcribe: (audio: Uint8Array, mime: string): Promise<{ ok: true; text: string } | { ok: false; message: string }> =>
+			ipcRenderer.invoke("voice:transcribe", audio, mime),
+		setElevenKey: (key: string): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke("voice:set-elevenlabs-key", key),
+		elevenSpeak: (text: string, voiceId: string, rate: number): Promise<SpeakResult> => ipcRenderer.invoke("voice:eleven-speak", text, voiceId, rate),
+		elevenVoices: (): Promise<VoicesResult> => ipcRenderer.invoke("voice:eleven-voices"),
+		summarize: (text: string): Promise<{ ok: true; text: string } | { ok: false; message: string }> => ipcRenderer.invoke("voice:summarize", text),
+		/** Kokoro's model: downloaded on demand into the data folder, read back through teez-voice://. */
+		kokoroDownload: (variant: "gpu" | "cpu"): Promise<KokoroProgress> => ipcRenderer.invoke("voice:kokoro-download", variant),
+		kokoroRemove: (): Promise<void> => ipcRenderer.invoke("voice:kokoro-remove"),
+		onKokoroProgress: (handler: (progress: KokoroProgress) => void) => on("voice:kokoro-progress", handler),
 	},
 	window: {
 		/** Tells the main process how many files are unsaved, so closing can ask first. */
@@ -361,12 +384,15 @@ const teez = {
 		agyStatus: (): Promise<{ available: boolean; models: { id: string; label: string }[] }> =>
 			ipcRenderer.invoke("agents:agy-status"),
 		/** Whether Codex can run: installed, a supported version, logged in; and the account's models. */
+		/** The Claude models the installed Claude Code offers, labelled by it ("Opus 5.6"). */
+		claudeModels: (): Promise<readonly { id: string; label: string; agent: "claude" }[]> => ipcRenderer.invoke("agents:claude-models"),
 		codexStatus: (): Promise<{ available: boolean; reason?: "codex-not-found" | "codex-logged-out" | "codex-unsupported"; version?: string; models: { id: string; label: string }[] }> =>
 			ipcRenderer.invoke("agents:codex-status"),
 		/** Claude's plan limits from an open Claude chat; null when none can say. */
 		usage: (): Promise<ClaudeUsage | null> => ipcRenderer.invoke("usage:get"),
 		/** Antigravity's plan limits from `agy -p "/usage" --output-format json`; null when unavailable. */
 		agyUsage: (): Promise<AgyUsage | null> => ipcRenderer.invoke("usage:agy-get"),
+		codexUsage: (): Promise<import("../shared/usage.ts").CodexUsage | null> => ipcRenderer.invoke("usage:codex-get"),
 		setupStatus: (): Promise<ProviderState[]> => ipcRenderer.invoke("agents:setup-status"),
 		/** Settings → Connections. Keys are sent to be saved, never read back: only which are set. */
 		connections: (): Promise<ConnectionsState> => ipcRenderer.invoke("connections:list"),
@@ -385,6 +411,9 @@ const teez = {
 		list: (workspaceId: string): Promise<SessionSummary[]> => ipcRenderer.invoke("sessions:list", workspaceId),
 		transcript: (workspaceId: string, sessionId: string, agent?: SessionSummary["agent"]): Promise<HistoryItem[]> =>
 			ipcRenderer.invoke("sessions:transcript", workspaceId, sessionId, agent),
+		/** The transcript file itself, for a chat with another AI to pick up from; null when not found. */
+		transcriptFile: (workspaceId: string, sessionId: string, agent: string): Promise<string | null> =>
+			ipcRenderer.invoke("sessions:transcript-file", workspaceId, sessionId, agent),
 		/** Moves the session to the Recycle Bin. */
 		remove: (workspaceId: string, sessionId: string, agent?: SessionSummary["agent"]): Promise<SessionDeleteResult> =>
 			ipcRenderer.invoke("sessions:delete", workspaceId, sessionId, agent),

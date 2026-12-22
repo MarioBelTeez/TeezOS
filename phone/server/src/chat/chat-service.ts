@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { agyRules } from "../../../../runner/src/agy.ts";
 import type { UiEvent } from "../../../../src/main/claude/events.ts";
 import { addNotice, addUserMessage, EMPTY_CHAT, reduceChat, type ChatView } from "../../../../src/renderer/chat/reduce.ts";
+import type { ChatImage } from "../../../../src/shared/images.ts";
 import type { Capture } from "./capture-block.ts";
 import type { ChatStore, Engine, StoredChat } from "./chat-store.ts";
 import { runAgyTurn, runClaudeTurn, type Turn, type TurnRequest } from "./engines.ts";
@@ -53,10 +54,12 @@ export type ChatServiceDeps = {
 	readonly now?: () => number;
 };
 
+type QueuedMessage = { readonly text: string; readonly images: readonly ChatImage[] };
+
 type Live = {
 	chat: StoredChat;
 	view: ChatView;
-	queue: string[];
+	queue: QueuedMessage[];
 	busy: boolean;
 	cancel: boolean;
 	turn: Turn | null;
@@ -94,9 +97,9 @@ export class ChatService {
 		return (this.deps.now ?? Date.now)();
 	}
 
-	create(options: { engine: Engine; effort: string }): StoredChat {
+	create(options: { engine: Engine; model?: string; effort: string }): StoredChat {
 		const now = this.#now();
-		const chat: StoredChat = { id: randomUUID(), title: NEW_TITLE, engine: options.engine, effort: options.effort, conversationId: "", cards: [], createdAt: now, updatedAt: now };
+		const chat: StoredChat = { id: randomUUID(), title: NEW_TITLE, engine: options.engine, ...(options.model ? { model: options.model } : {}), effort: options.effort, conversationId: "", cards: [], createdAt: now, updatedAt: now };
 		this.deps.store.save(chat);
 		return chat;
 	}
@@ -152,12 +155,14 @@ export class ChatService {
 	}
 
 	/** Queues a message; turns run in order. Throws for an unknown chat. */
-	send(chatId: string, text: string): void {
+	send(chatId: string, text: string, images: readonly ChatImage[] = []): void {
 		const live = this.#load(chatId);
 		if (!live) throw new Error(`no chat ${chatId}`);
-		if (live.chat.title === NEW_TITLE) live.chat = { ...live.chat, title: firstLine(text, TITLE_CHARS) || NEW_TITLE };
-		live.view = addUserMessage(live.view, text);
-		live.queue.push(text);
+		const title = firstLine(text, TITLE_CHARS) || (images.length > 0 ? "Image" : NEW_TITLE);
+		if (live.chat.title === NEW_TITLE) live.chat = { ...live.chat, title };
+		const imageUrls = images.map((image) => `data:${image.mediaType};base64,${image.data}`);
+		live.view = addUserMessage(live.view, text, imageUrls);
+		live.queue.push({ text, images });
 		this.#persist(live);
 		if (!live.busy) void this.#drain(live);
 	}
@@ -191,9 +196,9 @@ export class ChatService {
 	async #drain(live: Live): Promise<void> {
 		live.busy = true;
 		try {
-			for (let text = live.queue.shift(); text !== undefined; text = live.queue.shift()) {
+			for (let next = live.queue.shift(); next !== undefined; next = live.queue.shift()) {
 				live.cancel = false;
-				const message = text;
+				const message = next;
 				const run = this.#lock.then(() => this.#turn(live, message));
 				this.#lock = run.catch(() => undefined);
 				try {
@@ -244,7 +249,7 @@ export class ChatService {
 		return (request) => runAgyTurn({ ...request, agyPath });
 	}
 
-	async #turn(live: Live, text: string): Promise<void> {
+	async #turn(live: Live, message: QueuedMessage): Promise<void> {
 		const started = this.#now();
 		if (this.#cancelled(live, started)) return;
 		const start = await this.#prepare(live);
@@ -256,8 +261,17 @@ export class ChatService {
 		const shaper = new ReplyShaper((event) => this.#apply(live, event));
 		const onEvent = shaper.onEvent;
 
-		const prompt = live.chat.conversationId ? text : `${PREAMBLE}\n\n${text}`;
-		const turn = start({ jobUser: this.#jobUser, cwd: this.deps.agentVaultDir, effort: live.chat.effort, conversationId: live.chat.conversationId, prompt, onEvent });
+		const prompt = live.chat.conversationId ? message.text : message.text ? `${PREAMBLE}\n\n${message.text}` : PREAMBLE;
+		const turn = start({
+			jobUser: this.#jobUser,
+			cwd: this.deps.agentVaultDir,
+			model: live.chat.model,
+			effort: live.chat.effort,
+			conversationId: live.chat.conversationId,
+			prompt,
+			images: message.images,
+			onEvent,
+		});
 		live.turn = turn;
 		if (live.cancel) turn.stop();
 		const TIMED_OUT = Symbol("timed out");

@@ -121,3 +121,30 @@ describe("MirrorHub", () => {
 		});
 	});
 });
+
+describe("MirrorHub pictures", () => {
+	it("knows whether the connected PC takes pictures, and which agent runs a chat", () => {
+		const hub = new MirrorHub();
+		hub.sync([snapshot("a"), snapshot("c", { agent: "codex" })]);
+		expect(hub.acceptsImages).toBe(false);
+		expect(hub.list().images).toBe(false);
+		const old = connected(hub);
+		expect(hub.acceptsImages).toBe(false);
+		old.disconnect();
+		const disconnect = hub.connectPc({ send: () => undefined, close: () => undefined, images: true });
+		expect(hub.acceptsImages).toBe(true);
+		expect(hub.list().images).toBe(true);
+		expect(hub.get("a")?.images).toBe(true);
+		expect(hub.agentOf("c")).toBe("codex");
+		expect(hub.agentOf("nope")).toBeNull();
+		disconnect();
+		expect(hub.acceptsImages).toBe(false);
+	});
+
+	it("draws the pictures the PC echoes with a message from the phone", () => {
+		const hub = new MirrorHub();
+		hub.sync([snapshot("a")]);
+		hub.apply([{ type: "event", chatId: "a", event: { kind: "mirror-user", text: "", images: ["data:image/webp;base64,UklGRg=="] }, title: "New chat", updatedAt: 2 }]);
+		expect(hub.get("a")?.cards.at(-1)).toMatchObject({ kind: "user", text: "", images: ["data:image/webp;base64,UklGRg=="] });
+	});
+});

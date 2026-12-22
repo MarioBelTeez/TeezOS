@@ -101,3 +101,46 @@ describe("parseMirrorUpdate", () => {
 		expect(parseMirrorUpdate({ type: "closed" })).toBeNull();
 	});
 });
+
+describe("pictures from the phone", () => {
+	const PNG = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13));
+	const THUMB = `data:image/webp;base64,${btoa("RIFF\x24\x00\x00\x00WEBPVP8 ")}`;
+
+	it("parses a send with pictures, checked like the PC composer's (type from the bytes)", () => {
+		expect(parseMirrorCommand({ type: "send", chatId: "c1", text: " look ", images: [{ mediaType: "image/jpeg", data: PNG }], thumbs: [THUMB] })).toEqual({
+			type: "send",
+			chatId: "c1",
+			text: "look",
+			images: [{ mediaType: "image/png", data: PNG }],
+			thumbs: [THUMB],
+		});
+	});
+
+	it("takes pictures without text, and drops thumbnails that do not fit", () => {
+		expect(parseMirrorCommand({ type: "send", chatId: "c1", text: "", images: [{ data: PNG }], thumbs: ["https://x/y.png"] })).toEqual({
+			type: "send",
+			chatId: "c1",
+			text: "",
+			images: [{ mediaType: "image/png", data: PNG }],
+		});
+	});
+
+	it("refuses a send with a bad picture rather than sending half of it", () => {
+		expect(parseMirrorCommand({ type: "send", chatId: "c1", text: "hi", images: [{ data: btoa("<svg xmlns=") }] })).toBeNull();
+		expect(parseMirrorCommand({ type: "send", chatId: "c1", text: "hi", images: Array.from({ length: 6 }, () => ({ data: PNG })) })).toBeNull();
+		expect(parseMirrorCommand({ type: "send", chatId: "c1", text: "hi", images: "nope" })).toBeNull();
+	});
+
+	it("keeps a text-only send in the shape an old PC knows", () => {
+		expect(parseMirrorCommand({ type: "send", chatId: "c1", text: "hi", images: [] })).toEqual({ type: "send", chatId: "c1", text: "hi" });
+	});
+
+	it("draws a message's pictures, inline ones only, and a notice from the PC", () => {
+		const view = fold([
+			{ kind: "mirror-user", text: "", images: [THUMB, "https://evil.example/track.png"] },
+			{ kind: "mirror-notice", text: "Codex chats take text only." },
+		]);
+		expect(view.cards[0]).toMatchObject({ kind: "user", text: "", images: [THUMB] });
+		expect(view.cards[1]).toMatchObject({ kind: "notice", text: "Codex chats take text only." });
+	});
+});

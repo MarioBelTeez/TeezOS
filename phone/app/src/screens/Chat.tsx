@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { addUserMessage } from "../../../../src/renderer/chat/reduce.ts";
 import { postJson, type ApiResult } from "../api.ts";
 import type { ChatSummary, Engine } from "../chat-stream.ts";
-import { Composer, DEFAULT_EFFORT } from "../chat/Composer.tsx";
+import { imagePayload, useImageAttachments } from "../chat/attachments.ts";
+import { Composer, DEFAULT_EFFORT, DEFAULT_MODEL } from "../chat/Composer.tsx";
 import { Messages } from "../chat/Messages.tsx";
 import { useChat } from "../chat/useChat.ts";
 import { useResource } from "../components/hooks.ts";
@@ -27,11 +28,14 @@ export function Chat({ active, routeId, onRoute }: Props): ReactNode {
 	const [picked, setPicked] = useState(routeId !== null);
 	const { view, meta, error, update } = useChat(chatId);
 	const [text, setText] = useState(draft.text());
+	const attachments = useImageAttachments();
+	const { images } = attachments;
 	const [sending, setSending] = useState(false);
 	const [failure, setFailure] = useState<Failure | null>(null);
 	const [actionsFor, setActionsFor] = useState<string | null>(null);
 	const [toast, setToast] = useState<string | null>(null);
 	const [engine, setEngine] = useState<Engine>("agy");
+	const [model, setModel] = useState(DEFAULT_MODEL.agy);
 	const [effort, setEffort] = useState(DEFAULT_EFFORT.agy);
 	const [claudeBlocked, setClaudeBlocked] = useState<string | null>(null);
 	const input = useRef<HTMLTextAreaElement>(null);
@@ -57,10 +61,11 @@ export function Chat({ active, routeId, onRoute }: Props): ReactNode {
 		}
 	}, [chats.data, picked]);
 
-	// A chat with messages shows its own engine and effort.
+	// A chat with messages shows its own engine, model and effort.
 	useEffect(() => {
 		if (meta && locked) {
 			setEngine(meta.engine);
+			setModel(meta.model || DEFAULT_MODEL[meta.engine]);
 			setEffort(meta.effort);
 		}
 	}, [meta, locked]);
@@ -82,13 +87,18 @@ export function Chat({ active, routeId, onRoute }: Props): ReactNode {
 
 	const deliver = async (message: string): Promise<ApiResult<unknown>> => {
 		let id = chatId;
-		const fresh = id === null || (!locked && meta !== null && (meta.engine !== engine || meta.effort !== effort));
+		const fresh =
+			id === null ||
+			(!locked &&
+				meta !== null &&
+				(meta.engine !== engine || (meta.model || DEFAULT_MODEL[meta.engine]) !== model || meta.effort !== effort));
 		if (fresh) {
-			const created = await postJson<{ id: string }>("/api/chats", { engine, effort });
+			const created = await postJson<{ id: string }>("/api/chats", { engine, model, effort });
 			if (!created.ok) {
 				if (engine === "claude" && created.status === 409) {
 					setClaudeBlocked(created.error);
 					setEngine("agy");
+					setModel(DEFAULT_MODEL.agy);
 					setEffort(DEFAULT_EFFORT.agy);
 				}
 				return created;
@@ -96,17 +106,31 @@ export function Chat({ active, routeId, onRoute }: Props): ReactNode {
 			id = created.data.id;
 		}
 		const target = id as string;
-		const sent = await postJson(`/api/chats/${target}/messages`, { text: message });
+		const pendingImages = images;
+		const payloadImages = imagePayload(pendingImages);
+		const sent = await postJson(`/api/chats/${target}/messages`, {
+			text: message,
+			...(payloadImages.length > 0 ? { images: payloadImages } : {}),
+		});
+		if (sent.ok) attachments.clear();
 		// A new chat opens once it holds the message, so its first read already shows it.
 		if (fresh) select(target);
-		else if (sent.ok) update(target, (current) => addUserMessage(current, message));
+		else if (sent.ok) {
+			update(target, (current) =>
+				addUserMessage(
+					current,
+					message,
+					pendingImages.map((image) => image.thumb),
+				),
+			);
+		}
 		return sent;
 	};
 
 	const send = async (): Promise<void> => {
 		setSending(true);
 		setFailure(null);
-		const result = await draft.send(deliver);
+		const result = await draft.send(deliver, images.length > 0);
 		setText(draft.text());
 		setSending(false);
 		setFailure(failureOf(result));
@@ -168,16 +192,22 @@ export function Chat({ active, routeId, onRoute }: Props): ReactNode {
 			<Composer
 				inputRef={input}
 				text={text}
+				images={images}
+				imageError={attachments.error}
 				onText={onText}
+				onAddImages={(files) => void attachments.add(files)}
+				onRemoveImage={attachments.remove}
 				onSend={() => void send()}
 				onStop={stop}
 				sending={sending}
 				running={view.running}
 				engine={engine}
+				model={model}
 				effort={effort}
-				onEngine={(next) => {
-					setEngine(next);
-					setEffort(DEFAULT_EFFORT[next]);
+				onModel={(nextEngine, nextModel) => {
+					if (nextEngine !== engine) setEffort(DEFAULT_EFFORT[nextEngine]);
+					setEngine(nextEngine);
+					setModel(nextModel);
 				}}
 				onEffort={setEffort}
 				locked={locked}

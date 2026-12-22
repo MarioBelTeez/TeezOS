@@ -58,7 +58,7 @@ function formatTitle(raw: string): string {
 	return single.length > 90 ? `${single.slice(0, 90)}…` : single;
 }
 
-function transcriptPath(agyRoot: string, sessionId: string): string {
+export function transcriptPath(agyRoot: string, sessionId: string): string {
 	return join(agyRoot, "brain", sessionId, ".system_generated", "logs", "transcript.jsonl");
 }
 

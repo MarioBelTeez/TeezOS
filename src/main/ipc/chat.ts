@@ -15,9 +15,11 @@ import { AgySession } from "../agy/session.ts";
 import { fetchAgyUsage, listModels, resolveAgy } from "../agy/locate.ts";
 import { CodexSession } from "../codex/session.ts";
 import { isSupportedCodex, parseCodexVersion, resolveCodex } from "../codex/locate.ts";
-import { codexStatus, probeCodex, readCodexVersion } from "../codex/status.ts";
+import { codexStatus, probeCodex, readCodexUsage, readCodexVersion } from "../codex/status.ts";
 import { execFileSync } from "node:child_process";
-import type { ClaudeUsage } from "../../shared/usage.ts";
+import type { ClaudeUsage, CodexUsage } from "../../shared/usage.ts";
+import { overCap, planWindows, usageNotice, type PlanAgent, type PlanUsage } from "../../shared/plan-headroom.ts";
+import { findTranscriptFile } from "../sessions/transcript-file.ts";
 import { validateImages } from "../../shared/images.ts";
 import { isEffort } from "../../shared/effort.ts";
 import { agentDefaults } from "../../shared/agent-defaults.ts";
@@ -27,12 +29,14 @@ import { AutoContinue } from "../agents/auto-continue.ts";
 import { join } from "node:path";
 import type { PresenceTracker } from "../discord/presence.ts";
 import type { MirrorBridge } from "../mirror/bridge.ts";
+import { planRemoteSend } from "../mirror/remote-send.ts";
 import type { MirrorEvent } from "../../shared/mirror.ts";
 import { Orchestrator, type WorkerCreate } from "../orchestrator/service.ts";
 import { startOrchestratorServer } from "../orchestrator/server.ts";
 import { formatPeek } from "../../shared/peek.ts";
 import { installCli, leadEnv, type CliPaths } from "../orchestrator/cli.ts";
-import { CLAUDE_CHOICES } from "../../shared/models.ts";
+import { CLAUDE_CHOICES, claudeChoicesFrom, type ModelChoice } from "../../shared/models.ts";
+import { listClaudeModels, type ModelsQueryFn } from "../claude/models.ts";
 import { AGY_CALL, helperContext, leadContext, type Manifest } from "../../shared/orchestrator.ts";
 import { connectionsContext } from "../../shared/connections.ts";
 import type { ConnectionManager } from "../connections/manager.ts";
@@ -302,6 +306,20 @@ export function registerChatIpc(
 		if (isText(chatId)) autoContinue.cancel(chatId);
 	});
 
+	// Claude Code's own model list, asked once per run (a failed ask is retried next time).
+	let claudeModelsAsk: Promise<readonly ModelChoice[]> | null = null;
+	const claudeModelChoices = (): Promise<readonly ModelChoice[]> => {
+		if (claudeModelsAsk) return claudeModelsAsk;
+		const located = locateClaude();
+		if (!located.ok) return Promise.resolve(CLAUDE_CHOICES);
+		const ask = listClaudeModels(query as unknown as ModelsQueryFn, located.path, homedir()).then((rows) => {
+			if (!rows) claudeModelsAsk = null;
+			return claudeChoicesFrom(rows);
+		});
+		claudeModelsAsk = ask;
+		return ask;
+	};
+	ipcMain.handle("agents:claude-models", () => claudeModelChoices());
 	ipcMain.handle("agents:codex-status", () => codexStatus({ locate: locateCodex, version: readCodexVersion, probe: (codexPath) => probeCodex(codexPath) }));
 
 	ipcMain.handle("agents:agy-status", async () => {
@@ -325,6 +343,16 @@ export function registerChatIpc(
 		const agyPath = locateAgy();
 		return agyPath ? fetchAgyUsage(agyPath) : null;
 	});
+	// Each read starts a Codex app-server, so answers are kept for two minutes.
+	let codexUsageCache: { readonly at: number; readonly value: Promise<CodexUsage | null> } | null = null;
+	const codexUsage = (): Promise<CodexUsage | null> => {
+		if (codexUsageCache && Date.now() - codexUsageCache.at < 120_000) return codexUsageCache.value;
+		const codexPath = locateCodex();
+		const value = codexPath ? readCodexUsage(codexPath).catch(() => null) : Promise.resolve(null);
+		codexUsageCache = { at: Date.now(), value };
+		return value;
+	};
+	ipcMain.handle("usage:codex-get", () => codexUsage());
 
 	ipcMain.handle("claude:status", () => {
 		const located = locateClaude();
@@ -345,6 +373,13 @@ export function registerChatIpc(
 		]);
 		// The Helper's and Orchestrator workers' sessions are left out; an Orchestrator's is tagged, to reopen as one.
 		return withRoles([...claude, ...agy], (id) => sessionRoles.get(id)).sort((a, b) => b.modified - a.modified);
+	});
+
+	// Where a chat's transcript is, for "picking up from" in a chat with another AI.
+	ipcMain.handle("sessions:transcript-file", async (_event, workspaceId: unknown, sessionId: unknown, agent: unknown): Promise<string | null> => {
+		const workspace = store.get().workspaces.find((w) => w.id === workspaceId);
+		if (!workspace || !isText(sessionId) || !isText(agent)) return null;
+		return findTranscriptFile(agent, sessionId, workspace.path, { claude: projectsRoot, agy: agyRoot, codex: join(homedir(), ".codex", "sessions") });
 	});
 
 	ipcMain.handle("sessions:transcript", async (_event, workspaceId: unknown, sessionId: unknown, agent?: unknown) => {
@@ -433,7 +468,7 @@ export function registerChatIpc(
 				id: "claude",
 				ready: claude.installed && claude.loggedIn,
 				note: !claude.installed ? "not installed" : claude.loggedIn ? (claude.detail ?? "") : "not signed in",
-				models: CLAUDE_CHOICES.map((c) => ({ id: c.id, label: c.label })),
+				models: (await claudeModelChoices()).map((c) => ({ id: c.id, label: c.label })),
 			},
 			{ id: "codex", ready: codex.available, note: codex.available ? "" : codex.reason, models: codex.models },
 			{ id: "agy", ready: agyModels.length > 0, note: agyPath ? (agyModels.length > 0 ? "" : "not signed in") : "not installed", models: agyModels },
@@ -442,8 +477,39 @@ export function registerChatIpc(
 		return value;
 	};
 
+	const leadUsage = async (): Promise<PlanUsage & { readonly codexUsage: CodexUsage | null }> => {
+		const agyPath = locateAgy();
+		const [claudeUsage, agyUsage, codex] = await Promise.all([
+			registry.usage().then((u) => u ?? probeUsage()).catch(() => null),
+			agyPath ? fetchAgyUsage(agyPath).catch(() => null) : Promise.resolve(null),
+			codexUsage(),
+		]);
+		return { claudeUsage, agyUsage, codexUsage: codex };
+	};
+	// The plans' latest figures, for the Lead's usage notes and the user's cap.
+	// Refreshed in the background at most once a minute, so a send never waits on agy or Codex.
+	let planSnapshot: PlanUsage | null = null;
+	let planAt = 0;
+	const refreshPlan = (): void => {
+		if (Date.now() - planAt < 60_000) return;
+		planAt = Date.now();
+		void leadUsage().then(
+			(u) => {
+				planSnapshot = u;
+			},
+			() => undefined,
+		);
+	};
+	/** Per Lead chat: the band each plan window was last announced at. */
+	const announcedBands = new Map<string, Map<string, number>>();
+
 	const orchestrator = new Orchestrator({
 		create: (options: WorkerCreate) => {
+			refreshPlan();
+			const keep = store.get().modules.chat.planKeep;
+			if (planSnapshot && overCap(planWindows(planSnapshot), keep).includes(options.agent as PlanAgent)) {
+				return { error: `The user keeps ${keep}% of each plan and ${options.agent} is past it. Pick another AI (teezos status) or wait for its reset.` };
+			}
 			// A Lead cannot pick a worker's permission: workers get what the user set for new chats.
 			// A worker can use the connections too (the server is running: its Lead opened it).
 			const token = serverUrl && cli && (connections?.enabled().length ?? 0) > 0 ? orchestrator.newToken(false) : null;
@@ -466,12 +532,10 @@ export function registerChatIpc(
 		providers: readProviders,
 		allowed: () => store.get().modules.chat.leadWorkers,
 		usage: async () => {
-			const agyPath = locateAgy();
-			const [claudeUsage, agyUsage] = await Promise.all([
-				registry.usage().then((u) => u ?? probeUsage()).catch(() => null),
-				agyPath ? fetchAgyUsage(agyPath).catch(() => null) : Promise.resolve(null),
-			]);
-			return { claudeUsage, agyUsage };
+			const u = await leadUsage();
+			planSnapshot = u;
+			planAt = Date.now();
+			return u;
 		},
 		announce: (spawned) => send("chat:spawned", spawned),
 	});
@@ -555,7 +619,18 @@ export function registerChatIpc(
 		// Before the send: an agent that fails to start reports it inside send, after the message.
 		mirror?.event(chatId, { kind: "mirror-user", text: text.trim() || "Image" });
 		orchestrator.event(chatId, { kind: "mirror-user", text: text.trim() || "Image" });
-		if (registry.send(chatId, text.trim(), pictures)) return;
+		// A Lead hears about a plan running low with its next message, so it doesn't have to ask.
+		let outgoing = text.trim();
+		if (registry.options(chatId)?.role === "lead") {
+			refreshPlan();
+			if (planSnapshot) {
+				const announced = announcedBands.get(chatId) ?? new Map<string, number>();
+				announcedBands.set(chatId, announced);
+				const note = usageNotice(planWindows(planSnapshot), announced, store.get().modules.chat.planKeep || null);
+				if (note) outgoing = outgoing ? `${note}\n\n${outgoing}` : note;
+			}
+		}
+		if (registry.send(chatId, outgoing, pictures)) return;
 		track(presence?.tracker.closed(chatId));
 		// The window thinks this chat is alive; say otherwise, or it waits forever.
 		send("chat:event", {
@@ -584,13 +659,20 @@ export function registerChatIpc(
 		if (!registry.has(chatId)) return;
 		switch (command.type) {
 			case "send": {
+				// Pictures checked again with the composer's rules; Codex refuses them with a notice the phone sees.
+				const plan = planRemoteSend(command, registry.options(chatId)?.agent);
+				if (!plan.ok) {
+					mirror.event(chatId, { kind: "mirror-notice", text: plan.notice });
+					break;
+				}
 				const context = contextOf(chatId);
 				if (context) track(presence?.tracker.sent(chatId, context.agent, context.workspace));
 				autoContinue.userSent(chatId);
-				mirror.event(chatId, { kind: "mirror-user", text: command.text });
-				orchestrator.event(chatId, { kind: "mirror-user", text: command.text });
-				send("chat:remote", { chatId, kind: "user", text: command.text });
-				registry.send(chatId, command.text);
+				const shown = plan.shown.length > 0 ? { images: plan.shown } : {};
+				mirror.event(chatId, { kind: "mirror-user", text: plan.text, ...shown });
+				orchestrator.event(chatId, { kind: "mirror-user", text: plan.text || "Image" });
+				send("chat:remote", { chatId, kind: "user", text: plan.text, ...shown });
+				registry.send(chatId, plan.text, plan.images);
 				break;
 			}
 			case "stop":

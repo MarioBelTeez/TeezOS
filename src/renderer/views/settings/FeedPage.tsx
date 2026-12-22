@@ -19,7 +19,7 @@ const ENGINE_OPTIONS: readonly Option[] = [
 ];
 
 /** A secret field: "saved" with a replace link, or a password input with Save. Never shows the value. */
-function KeyRow({
+export function KeyRow({
 	label,
 	hint,
 	placeholder,

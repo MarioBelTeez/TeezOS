@@ -333,8 +333,8 @@ export const useChats = create<ChatsState>((set, get) => {
 			if (remote.kind === "user") {
 				update(remote.chatId, (chat) => ({
 					...chat,
-					...addUserMessage(chat, remote.text),
-					title: chat.title === "New chat" ? remote.text.replace(/\s+/g, " ").slice(0, 60) : chat.title,
+					...addUserMessage(chat, remote.text, (remote.images ?? []).filter((src) => src.startsWith("data:image/"))),
+					title: chat.title === "New chat" && remote.text.trim() ? remote.text.replace(/\s+/g, " ").slice(0, 60) : chat.title,
 				}));
 			} else update(remote.chatId, (chat) => ({ ...chat, ...decideApproval(chat, remote.requestId, remote.decision) }));
 		},

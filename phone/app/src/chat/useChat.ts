@@ -3,7 +3,7 @@ import { EMPTY_CHAT, type ChatView } from "../../../../src/renderer/chat/reduce.
 import { request } from "../api.ts";
 import { foldEvent, parseChatEvent, reconnectDelay, settles, viewFromSnapshot, type ChatSnapshot } from "../chat-stream.ts";
 
-export type ChatMeta = Pick<ChatSnapshot, "id" | "title" | "engine" | "effort">;
+export type ChatMeta = Pick<ChatSnapshot, "id" | "title" | "engine" | "model" | "effort">;
 
 /**
  * One chat, live: opens the event stream, then reads the chat (there is no

@@ -1,6 +1,7 @@
 /**
- * How to start a short Antigravity CLI call (`agy models`, `agy -p /usage`)
- * without a console window flashing on screen.
+ * How to start a CLI agent on Windows without a console window flashing on
+ * screen: the short `agy` calls (`agy models`, `agy -p /usage`), every
+ * Antigravity chat turn, and Codex's `app-server` (see `defaultSpawn`).
  *
  * `windowsHide` hides the window of the process we start, but `agy.exe` starts
  * `agy.exe --version` itself now and then, and run directly it owns no console
@@ -17,16 +18,28 @@ export type AgyLaunch = {
 	readonly verbatim: boolean;
 };
 
-/** A plain Windows drive path with nothing cmd.exe would act on. */
-const SAFE_WINDOWS_PATH = /^[A-Za-z]:\\[^"&|<>^%\r\n]+$/;
-/** Words only: a flag, a subcommand or a slash command. */
-const SAFE_WORD = /^[A-Za-z0-9/._-]+$/;
+/**
+ * A plain Windows drive path with nothing cmd.exe would act on. No trailing
+ * backslash: inside quotes, `\"` would escape the closing quote.
+ */
+const SAFE_WINDOWS_PATH = /^[A-Za-z]:\\[^"&|<>^%\r\n]*[^"&|<>^%\r\n\\]$/;
+/** Words only: a flag (`-p=` included), a subcommand, a model id or a slash command. */
+const SAFE_WORD = /^[A-Za-z0-9/._=-]+$/;
+
+/** A word as it is, a path in quotes; null when the argument cannot go through cmd.exe safely. */
+function quoteArg(arg: string): string | null {
+	if (SAFE_WORD.test(arg)) return arg;
+	if (SAFE_WINDOWS_PATH.test(arg)) return `"${arg}"`;
+	return null;
+}
 
 export function agyLaunch(agyPath: string, args: readonly string[], platform: NodeJS.Platform, comspec: string | undefined): AgyLaunch {
 	const direct: AgyLaunch = { file: agyPath, args, verbatim: false };
 	if (platform !== "win32") return direct;
-	if (!SAFE_WINDOWS_PATH.test(agyPath) || !args.every((arg) => SAFE_WORD.test(arg))) return direct;
-	// `/s` strips the outer pair of quotes, leaving the quoted path and the words.
-	const inner = [`"${agyPath}"`, ...args].join(" ");
+	if (!SAFE_WINDOWS_PATH.test(agyPath)) return direct;
+	const quoted = args.map(quoteArg);
+	if (quoted.some((arg) => arg === null)) return direct;
+	// `/s` strips the outer pair of quotes, leaving the quoted paths and the words.
+	const inner = [`"${agyPath}"`, ...quoted].join(" ");
 	return { file: comspec && comspec.length > 0 ? comspec : "cmd.exe", args: ["/d", "/s", "/c", `"${inner}"`], verbatim: true };
 }

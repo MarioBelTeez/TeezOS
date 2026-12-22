@@ -50,6 +50,28 @@ export function validateImages(value: unknown): ChatImage[] | null {
 	return images;
 }
 
+/** Longest thumbnail (base64 text) a message may carry: the phone's are 320 px WebP, a few dozen KB. */
+export const MAX_THUMB_BASE64 = 262_144;
+const THUMB_URL = /^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/]+={0,2})$/;
+
+/**
+ * The small copies shown in a chat instead of the full images (the phone sends
+ * them with a PC-tab message). Cosmetic, so never a refusal: anything wrong,
+ * or a count that does not match the images, and there are no thumbnails.
+ */
+export function validateThumbs(value: unknown, count: number): string[] {
+	if (!Array.isArray(value) || value.length === 0 || value.length !== count || value.length > MAX_IMAGES) return [];
+	const thumbs: string[] = [];
+	for (const item of value) {
+		if (typeof item !== "string" || item.length > MAX_THUMB_BASE64 + 32) return [];
+		const match = THUMB_URL.exec(item);
+		const data = match?.[2] ?? "";
+		if (!match || data.length > MAX_THUMB_BASE64 || sniffImageType(data) !== match[1]) return [];
+		thumbs.push(item);
+	}
+	return thumbs;
+}
+
 /** "data:image/png;base64,AAAA" → { mediaType: "image/png", data: "AAAA" }. */
 export function splitDataUrl(url: string): { mediaType: string; data: string } {
 	const match = /^data:([^;,]+);base64,/.exec(url);

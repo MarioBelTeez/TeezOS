@@ -39,12 +39,20 @@ function useLongPress(onLongPress: () => void) {
 function Message({ card, streaming, onActions }: { card: Card & { kind: "user" | "assistant" }; streaming: boolean; onActions?: (text: string) => void }): ReactNode {
 	const press = useLongPress(() => onActions?.(card.text));
 	const mine = card.kind === "user";
+	const images = card.kind === "user" ? (card.images ?? []) : [];
 	return (
 		<div className={`group flex items-start gap-1 ${mine ? "flex-row-reverse" : ""}`}>
 			<div
 				{...(onActions ? press : {})}
 				className={`min-w-0 select-text ${mine ? "max-w-[85%] rounded-2xl bg-surface-2 px-3.5 py-2.5 font-sans text-[16px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] shadow-[inset_0_0_0_1px_var(--color-border)]" : "flex-1 px-0.5 py-1.5"} ${streaming ? "stream-caret" : ""}`}
 			>
+				{images.length > 0 ? (
+					<div className={`flex flex-wrap gap-2 ${card.text ? "mb-2" : ""}`}>
+						{images.map((src, index) => (
+							<img key={index} src={src} alt={`Attachment ${index + 1}`} className="max-h-48 max-w-full rounded-lg border border-border object-contain" />
+						))}
+					</div>
+				) : null}
 				{mine ? card.text : <Markdown text={card.text} />}
 			</div>
 			{onActions && !streaming ? (

@@ -30,10 +30,11 @@ export type PhoneMirrorEvent =
 	| { readonly kind: "mirror-closed" }
 	| { readonly kind: "mirror-offline" };
 
-export type MirrorList = { readonly connected: boolean; readonly chats: readonly MirrorListItem[] };
+/** `images`: the connected PC takes pictures from the phone (TeezOS that says so when it connects). */
+export type MirrorList = { readonly connected: boolean; readonly images: boolean; readonly chats: readonly MirrorListItem[] };
 
 type Chat = { info: MirrorChatInfo; view: ChatView };
-type Pc = { readonly send: (command: MirrorCommand) => void; readonly close: () => void };
+type Pc = { readonly send: (command: MirrorCommand) => void; readonly close: () => void; readonly images?: boolean };
 
 export type MirrorHubDeps = {
 	/** A push to the phone; only sent while nobody watches that chat on the phone and the PC is not in use. */
@@ -63,6 +64,11 @@ export class MirrorHub {
 			this.#pc = null;
 			for (const chatId of this.#chats.keys()) this.#emit(chatId, { kind: "mirror-offline" });
 		};
+	}
+
+	/** True when a PC is connected and said it takes pictures. */
+	get acceptsImages(): boolean {
+		return this.#pc?.images === true;
 	}
 
 	setAway(away: boolean): void {
@@ -103,13 +109,18 @@ export class MirrorHub {
 		const chats = [...this.#chats.values()]
 			.map(({ info, view }): MirrorListItem => ({ ...info, running: view.running, waiting: isWaiting(view.cards) }))
 			.sort((a, b) => b.updatedAt - a.updatedAt);
-		return { connected: this.connected, chats };
+		return { connected: this.connected, images: this.acceptsImages, chats };
 	}
 
-	get(chatId: string): (MirrorSnapshot & { readonly connected: boolean }) | null {
+	get(chatId: string): (MirrorSnapshot & { readonly connected: boolean; readonly images: boolean }) | null {
 		const chat = this.#chats.get(chatId);
 		if (!chat) return null;
-		return { ...chat.info, cards: chat.view.cards, running: chat.view.running, sessionId: chat.view.sessionId, connected: this.connected };
+		return { ...chat.info, cards: chat.view.cards, running: chat.view.running, sessionId: chat.view.sessionId, connected: this.connected, images: this.acceptsImages };
+	}
+
+	/** Which agent runs that chat on the PC, or null when the hub does not know it. */
+	agentOf(chatId: string): MirrorChatInfo["agent"] | null {
+		return this.#chats.get(chatId)?.info.agent ?? null;
 	}
 
 	has(chatId: string): boolean {

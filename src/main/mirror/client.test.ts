@@ -81,6 +81,26 @@ describe("MirrorClient", () => {
 		expect(got[0]).toEqual({ type: "send", chatId: "chat-1", text: "from the phone" });
 	});
 
+	it("says it takes pictures, and gets a phone's message with a large picture in one piece", async () => {
+		const bridge = new MirrorBridge();
+		const got: MirrorCommand[] = [];
+		bridge.handleCommands((c) => got.push(c));
+		bridge.opened("chat-1", meta);
+		connect(bridge);
+		await until(() => hub.connected && hub.has("chat-1"));
+		expect(hub.acceptsImages).toBe(true);
+		// A few MB in one SSE frame, arriving in many chunks.
+		const data = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13)) + "A".repeat(3_000_000);
+		const res = await tailnetFetch(`${url}/api/mirror/chats/chat-1/messages`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ text: "what is this", images: [{ mediaType: "image/png", data }] }),
+		});
+		expect(res.status).toBe(202);
+		await until(() => got.length === 1);
+		expect(got[0]).toEqual({ type: "send", chatId: "chat-1", text: "what is this", images: [{ mediaType: "image/png", data }] });
+	});
+
 	it("reconnects after the server drops it, with a fresh full sync", async () => {
 		const bridge = new MirrorBridge();
 		bridge.opened("chat-1", meta);

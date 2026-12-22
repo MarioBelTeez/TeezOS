@@ -8,6 +8,7 @@ export type StoredChat = {
 	id: string;
 	title: string;
 	engine: Engine;
+	model?: string;
 	effort: string;
 	/** The agent's own conversation id (agy) or session id (claude); "" until the first reply. */
 	conversationId: string;

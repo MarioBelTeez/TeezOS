@@ -35,10 +35,10 @@ const ids = (list: readonly { id: string }[]): string[] => list.map((m) => m.id)
 describe("CLAUDE_CHOICES", () => {
 	test("Opus, Sonnet, Haiku then Fable, fixed aliases", () => {
 		expect(CLAUDE_CHOICES.map((c) => [c.id, c.label, c.agent])).toEqual([
-			["opus", "Opus 5.5", "claude"],
-			["sonnet", "Sonnet 5.5", "claude"],
-			["haiku", "Haiku 5.5", "claude"],
-			["fable", "Fable 5.2", "claude"],
+			["opus", "Opus", "claude"],
+			["sonnet", "Sonnet", "claude"],
+			["haiku", "Haiku", "claude"],
+			["fable", "Fable", "claude"],
 		]);
 	});
 });
@@ -181,12 +181,12 @@ describe("agyModelId", () => {
 describe("choiceOf", () => {
 	const choices = modelChoices(WITH_ARGON);
 	test("claude aliases and the account default map to their choice", () => {
-		expect(choiceOf("claude", "opus", choices)?.label).toBe("Opus 5.5");
-		expect(choiceOf("claude", "sonnet", choices)?.label).toBe("Sonnet 5.5");
-		expect(choiceOf("claude", "", choices)?.label).toBe("Opus 5.5");
+		expect(choiceOf("claude", "opus", choices)?.label).toBe("Opus");
+		expect(choiceOf("claude", "sonnet", choices)?.label).toBe("Sonnet");
+		expect(choiceOf("claude", "", choices)?.label).toBe("Opus");
 	});
 	test("claude works without any Antigravity list", () => {
-		expect(choiceOf("claude", "sonnet")?.label).toBe("Sonnet 5.5");
+		expect(choiceOf("claude", "sonnet")?.label).toBe("Sonnet");
 	});
 	test("agy ids map to their family in the live list", () => {
 		expect(choiceOf("agy", "gemini-argon-4-high", choices)?.label).toBe("Gemini Argon 4");
@@ -217,7 +217,7 @@ describe("modelForChoice", () => {
 describe("modelLabelOf", () => {
 	const choices = modelChoices(LISTED);
 	test("known models by their choice's label", () => {
-		expect(modelLabelOf("opus", choices)).toBe("Opus 5.5");
+		expect(modelLabelOf("opus", choices)).toBe("Opus");
 		expect(modelLabelOf("gemini-3.8-flash-medium", choices)).toBe("Gemini 3.8 Flash");
 	});
 	test("anything else as it came", () => {

@@ -3,7 +3,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
-import { normalizeMathDelimiters } from "../../../../src/shared/math.ts";
+import { normalizeMathDelimiters, REMARK_MATH_OPTIONS } from "../../../../src/shared/math.ts";
 import { safeHref } from "../links.ts";
 
 /**
@@ -28,7 +28,12 @@ const components: Components = {
 export function Markdown({ text }: { text: string }): ReactNode {
 	return (
 		<div className="prose-teez">
-			<ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={components} skipHtml>
+			<ReactMarkdown
+				remarkPlugins={[remarkGfm, [remarkMath, REMARK_MATH_OPTIONS]]}
+				rehypePlugins={[[rehypeKatex, { strict: false }]]}
+				components={components}
+				skipHtml
+			>
 				{normalizeMathDelimiters(text)}
 			</ReactMarkdown>
 		</div>

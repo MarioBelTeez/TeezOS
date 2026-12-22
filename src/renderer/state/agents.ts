@@ -1,11 +1,11 @@
 import { useMemo } from "react";
 import { create } from "zustand";
-import { modelChoices, modelLabelOf, type ModelChoice } from "../../shared/models.ts";
+import { CLAUDE_CHOICES, modelChoices, modelLabelOf, type ModelChoice } from "../../shared/models.ts";
 
 /**
  * What the agents on this machine can do: whether Antigravity is installed
- * and which models it offers. Claude's models are the fixed aliases its CLI
- * accepts, so they need no lookup.
+ * and which models each AI offers. Claude's come from the installed Claude
+ * Code (its own list and names), with built-in aliases until it answers.
  */
 
 export type AgyModel = { readonly id: string; readonly label: string };
@@ -26,6 +26,8 @@ type AgentsState = {
 	/** Why Codex can't run, when it can't (shown in Settings and on a Codex chat's card). */
 	readonly codexReason: "codex-not-found" | "codex-logged-out" | "codex-unsupported" | null;
 	readonly codexModels: readonly AgyModel[];
+	/** From Claude Code itself once it has answered; the built-in fallback until then. */
+	readonly claudeModels: readonly ModelChoice[];
 	readonly load: () => Promise<void>;
 };
 
@@ -37,7 +39,15 @@ export const useAgents = create<AgentsState>((set) => ({
 	codexAvailable: false,
 	codexReason: null,
 	codexModels: [],
+	claudeModels: CLAUDE_CHOICES,
 	load: async () => {
+		// Claude's list comes on its own: it can take a few seconds and must not hold up the others.
+		void window.teez.agents
+			.claudeModels?.()
+			.then((claudeModels) => {
+				if (claudeModels.length > 0) set({ claudeModels });
+			})
+			.catch(() => undefined);
 		const [agy, codex] = await Promise.all([
 			window.teez.agents.agyStatus(),
 			window.teez.agents.codexStatus().catch(() => ({ available: false, reason: "codex-not-found" as const, models: [] })),
@@ -60,7 +70,8 @@ export const useAgents = create<AgentsState>((set) => ({
 export function useModelChoices(): readonly ModelChoice[] {
 	const agyModels = useAgents((s) => s.agyModels);
 	const codexModels = useAgents((s) => s.codexModels);
-	return useMemo(() => modelChoices(agyModels, codexModels), [agyModels, codexModels]);
+	const claudeModels = useAgents((s) => s.claudeModels);
+	return useMemo(() => modelChoices(agyModels, codexModels, claudeModels), [agyModels, codexModels, claudeModels]);
 }
 
 /** A model id as people read it: "Opus 5.5", "Gemini 3.8 Flash", or the id itself when unknown. */

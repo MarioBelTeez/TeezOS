@@ -22,6 +22,7 @@ import { ContextMenu, Toasts } from "./shell/Overlays.tsx";
 import { Palette } from "./shell/Palette.tsx";
 import { closeActiveTab, saveActive, togglePreviewActive } from "./shell/commands.ts";
 import { installSideNav } from "./shell/side-nav.ts";
+import { installVoice } from "./voice/controller.ts";
 import { installUniversalMenu } from "./shell/install-universal-menu.ts";
 import { cycleDesk, newDesk, openWorkspace, revealPanel, showView, switchDesk, togglePanel } from "./shell/dock-actions.ts";
 import { Desk } from "./shell/Desk.tsx";
@@ -222,6 +223,7 @@ function Shell(): React.JSX.Element {
 
 	useEffect(() => installSideNav(), []);
 	useEffect(() => installUniversalMenu(), []);
+	useEffect(() => installVoice(), []);
 
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent): void => {

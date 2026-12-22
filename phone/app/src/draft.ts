@@ -16,7 +16,7 @@ export type DraftStorage = {
 export type Draft = {
 	text(): string;
 	set(text: string): void;
-	send(post: (text: string) => Promise<ApiResult<unknown>>): Promise<ApiResult<unknown>>;
+	send(post: (text: string) => Promise<ApiResult<unknown>>, allowEmpty?: boolean): Promise<ApiResult<unknown>>;
 };
 
 const PREFIX = "teez-draft:";
@@ -63,9 +63,9 @@ export function createDraft(storage: DraftStorage, name: string): Draft {
 	return {
 		text: read,
 		set: write,
-		async send(post) {
+		async send(post, allowEmpty = false) {
 			const sent = read();
-			if (sent.trim() === "") return { ok: false, error: "Nothing to send.", offline: false };
+			if (!allowEmpty && sent.trim() === "") return { ok: false, error: "Nothing to send.", offline: false };
 			let result: ApiResult<unknown>;
 			try {
 				result = await post(sent.trim());

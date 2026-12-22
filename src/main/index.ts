@@ -31,6 +31,8 @@ import { LEGACY_LOGIN_ITEM, dataDirFor } from "./data-dir.ts";
 import { BrowserManager } from "./browser/manager.ts";
 import { registerBrowserIpc } from "./ipc/browser.ts";
 import { registerFeedIpc } from "./ipc/feed.ts";
+import { registerVoiceIpc, registerVoiceScheme } from "./ipc/voice.ts";
+import { KokoroModel } from "./voice/kokoro-model.ts";
 
 /** BelTeez `--bg`. Set on the window so startup never flashes white. */
 const BACKGROUND = "#08060A";
@@ -210,6 +212,9 @@ if (debugPort && /^\d+$/.test(debugPort) && !app.isPackaged) {
 // Before the capture profile (which copies from it) and before ready.
 app.setPath("userData", dataDirFor(app.getPath("appData"), (path) => existsSync(path)));
 
+// The Kokoro voice reads its downloaded model through teez-voice://; schemes are declared before ready.
+registerVoiceScheme();
+
 // Capture mode works on a temp copy of the settings; this has to happen before ready.
 prepareCaptureProfile();
 
@@ -289,6 +294,7 @@ void app.whenReady().then(() => {
 		terminals.killWorkspace(workspaceId);
 	});
 	const stopUpdates = registerUpdateIpc(currentWindow, secrets);
+	registerVoiceIpc({ secrets, kokoro: new KokoroModel(app.getPath("userData")), getWindow: currentWindow });
 	registerAgentsIpc();
 	const stopMirror = registerMirrorIpc(store, secrets, mirror, currentWindow);
 	registerIconIpc(store, currentWindow);

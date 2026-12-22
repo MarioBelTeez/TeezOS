@@ -1,6 +1,8 @@
 import { createInterface } from "node:readline";
+import { appendAttachedImages, writeTurnImages } from "../../../../src/main/agents/turn-images.ts";
 import { EventConverter, type UiEvent } from "../../../../src/main/claude/events.ts";
 import { AgySession, type ChildLike } from "../../../../src/main/agy/session.ts";
+import type { ChatImage } from "../../../../src/shared/images.ts";
 import { stopChild, type JobUser } from "./job-user.ts";
 
 /**
@@ -14,15 +16,25 @@ export type Turn = { readonly done: Promise<string>; stop(): void };
 export type TurnRequest = {
 	readonly jobUser: JobUser;
 	readonly cwd: string;
+	readonly model?: string | undefined;
 	readonly effort: string;
 	readonly conversationId: string;
 	readonly prompt: string;
+	readonly images?: readonly ChatImage[];
 	readonly onEvent: (event: UiEvent) => void;
 };
 
 /** Claude, read-only: the runner's read tools, nothing that writes, fetches or runs commands. */
 const CLAUDE_READ_TOOLS = "Read,Glob,Grep,LS";
 const STDERR_LINES = 20;
+const DEFAULT_AGY_MODEL = "gemini-4-hydrogen";
+const AGY_LEVEL_SUFFIX = /-(?:low|medium|high|xhigh|thinking)$/i;
+
+export function resolveAgyModel(model: string | undefined, effort: string): string {
+	const base = model?.trim() || DEFAULT_AGY_MODEL;
+	if (AGY_LEVEL_SUFFIX.test(base)) return base;
+	return `${base}-${effort || "medium"}`;
+}
 
 /** Settles once the child has closed and its owner has handled the close. */
 function closed(child: ChildLike): Promise<void> {
@@ -39,7 +51,7 @@ export function runAgyTurn(request: TurnRequest & { readonly agyPath: string }):
 	const session = new AgySession({
 		agyPath: request.agyPath,
 		cwd: request.cwd,
-		model: "",
+		model: resolveAgyModel(request.model, request.effort),
 		// No mode flag: the read-only allow/deny rules written before the turn decide.
 		permission: "",
 		effort: request.effort,
@@ -53,13 +65,13 @@ export function runAgyTurn(request: TurnRequest & { readonly agyPath: string }):
 		// sudo passes SIGTERM on to agy, as the runner relies on; a survivor is killed 10 s later.
 		killTree: (child) => stopChild(child, spawned.ended ?? Promise.resolve(), () => void request.jobUser.killSurvivors()),
 	});
-	session.send(request.prompt);
+	session.send(request.prompt, request.images ?? []);
 	// A spawn that threw has already reported itself as a run error.
 	const done = (spawned.ended ?? Promise.resolve()).then(() => session.conversationId);
 	return { done, stop: () => void session.stop() };
 }
 
-export function claudeArgs(effort: string, conversationId: string, prompt: string): string[] {
+export function claudeArgs(effort: string, conversationId: string, prompt: string, model?: string, extraDirs: readonly string[] = []): string[] {
 	return [
 		"-p",
 		"--output-format",
@@ -69,10 +81,12 @@ export function claudeArgs(effort: string, conversationId: string, prompt: strin
 		"default",
 		"--allowedTools",
 		CLAUDE_READ_TOOLS,
+		...extraDirs.flatMap((dir) => ["--add-dir", dir]),
 		// The vault's project settings define hooks (node .claude/scripts/...): user settings only, no MCP servers.
 		"--setting-sources",
 		"user",
 		"--strict-mcp-config",
+		...(model ? ["--model", model] : []),
 		...(effort ? ["--effort", effort] : []),
 		...(conversationId ? ["--resume", conversationId] : []),
 		// "--" ends the options: a message starting with "-" stays text.
@@ -94,14 +108,23 @@ export function runClaudeTurn(request: TurnRequest & { readonly claudePath: stri
 		request.onEvent(event);
 	};
 
+	const written = writeTurnImages(request.images ?? []);
+	const prompt = written ? appendAttachedImages(request.prompt, written.paths, "Read") : request.prompt;
 	let child: ChildLike;
 	try {
-		child = request.jobUser.spawn(request.cwd, request.claudePath, claudeArgs(request.effort, request.conversationId, request.prompt), ["CLAUDE_CODE_OAUTH_TOKEN", "CI"], {
-			...process.env,
-			CLAUDE_CODE_OAUTH_TOKEN: request.token,
-			CI: "1",
-		});
+		child = request.jobUser.spawn(
+			request.cwd,
+			request.claudePath,
+			claudeArgs(request.effort, request.conversationId, prompt, request.model, written ? [written.dir] : []),
+			["CLAUDE_CODE_OAUTH_TOKEN", "CI"],
+			{
+				...process.env,
+				CLAUDE_CODE_OAUTH_TOKEN: request.token,
+				CI: "1",
+			},
+		);
 	} catch (error) {
+		written?.cleanup();
 		emit({ kind: "run-error", sessionId, reason: "claude-not-found", message: String(error) });
 		return { done: Promise.resolve(sessionId), stop: () => undefined };
 	}
@@ -129,6 +152,7 @@ export function runClaudeTurn(request: TurnRequest & { readonly claudePath: stri
 			if (finished) return;
 			finished = true;
 			lines.close();
+			written?.cleanup();
 			if (stopped && !sawEnd) emit({ kind: "turn-cancelled", sessionId, durationMs: Date.now() - started });
 			else if (!sawEnd) {
 				const message = [error?.message ?? `Claude exited with code ${code ?? "?"}.`, ...stderr].join("\n");

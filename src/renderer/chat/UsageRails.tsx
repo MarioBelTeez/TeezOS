@@ -161,9 +161,10 @@ function ContextColumn({ summary, running, onCompact }: { readonly summary: Cont
 function useUsageFigures(chat: Chat | null): { readonly columns: readonly UsageColumn[]; readonly summary: ContextSummary | null } {
 	const usage = useUsage((s) => s.usage);
 	const agyUsage = useUsage((s) => s.agyUsage);
+	const codexUsage = useUsage((s) => s.codexUsage);
 	const agent = chat?.agent ?? "claude";
 	const model = chat?.model ?? "";
-	const columns = useMemo(() => usageColumns(usage, agyUsage, agent, model), [usage, agyUsage, agent, model]);
+	const columns = useMemo(() => usageColumns(usage, agyUsage, agent, model, codexUsage), [usage, agyUsage, agent, model, codexUsage]);
 	const context = chat?.context ?? null;
 	const cost = chat?.totalCostUsd ?? 0;
 	const turns = chat?.turns ?? 0;

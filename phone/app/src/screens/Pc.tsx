@@ -1,17 +1,20 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { postJson, type ApiResult } from "../api.ts";
 import type { Approve } from "../chat/Approval.tsx";
+import { AttachButton, PendingImages, pastedImageFiles } from "../chat/Attachments.tsx";
+import { pcMessageBody, useImageAttachments } from "../chat/attachments.ts";
 import { Messages } from "../chat/Messages.tsx";
 import { usePcChat } from "../chat/usePcChat.ts";
 import { useResource } from "../components/hooks.ts";
 import { Dot, Empty, ErrorLine, IconButton, ScreenHeader } from "../components/ui.tsx";
-import { pcSubtitle, type PcList } from "../pc-stream.ts";
+import { pcImageRefusal, pcSubtitle, type PcList } from "../pc-stream.ts";
 
 /**
  * PC: the chats open in TeezOS on the PC (Phone mirror). The list shows which
  * are working and which wait for an answer; a chat opens live, and can be
- * replied to, stopped, and have its approvals and questions answered. The
- * chat keeps running on the PC: nothing here can change its permissions.
+ * replied to (with pictures, through the same + as the phone's own chats),
+ * stopped, and have its approvals and questions answered. The chat keeps
+ * running on the PC: nothing here can change its permissions.
  */
 
 type Props = { active: boolean; routeId: string | null; onRoute: (id: string | null) => void };
@@ -66,25 +69,39 @@ function ChatView({ chatId, onBack }: { chatId: string; onBack: () => void }): R
 	const [text, setText] = useState("");
 	const [sending, setSending] = useState(false);
 	const [failure, setFailure] = useState<Failure | null>(null);
+	const attachments = useImageAttachments();
+	const { images } = attachments;
 	const offline = meta !== null && !meta.connected;
+	const imageBlocked = meta ? pcImageRefusal(meta) : null;
 
 	useEffect(() => {
 		setText("");
 		setFailure(null);
+		attachments.clear();
 	}, [chatId]);
 
-	const deliver = async (message: string): Promise<boolean> => {
+	/** An answer to a question card goes as text only; the composer's pictures stay for the next message. */
+	const deliver = async (message: string, withImages = false): Promise<boolean> => {
 		setSending(true);
-		const result = await postJson(`/api/mirror/chats/${chatId}/messages`, { text: message });
+		const result = await postJson(`/api/mirror/chats/${chatId}/messages`, withImages ? pcMessageBody(message, images) : { text: message });
 		setSending(false);
 		setFailure(failureOf(result));
-		// The PC echoes the message into the chat once it has sent it, so it is not added here.
+		// The PC echoes the message (and its pictures) into the chat once it has sent it, so it is not added here.
 		return result.ok;
 	};
 	const send = async (): Promise<void> => {
 		const message = text.trim();
-		if (message && (await deliver(message))) setText("");
+		if (!message && images.length === 0) return;
+		if (await deliver(message, images.length > 0)) {
+			setText("");
+			attachments.clear();
+		}
 	};
+	const addImages = (files: FileList | File[]): void => {
+		if (imageBlocked) attachments.setError(imageBlocked);
+		else void attachments.add(files);
+	};
+	const canSend = !offline && !sending && (text.trim() !== "" || images.length > 0);
 	const stop = (): void => void postJson(`/api/mirror/chats/${chatId}/stop`, {}).then((result) => setFailure(failureOf(result)));
 	const approve: Approve = (requestId, decision, updatedInput) =>
 		void postJson(`/api/mirror/chats/${chatId}/approve`, { requestId, decision, ...(updatedInput ? { updatedInput } : {}) }).then((result) => setFailure(failureOf(result)));
@@ -112,6 +129,7 @@ function ChatView({ chatId, onBack }: { chatId: string; onBack: () => void }): R
 				</div>
 			) : null}
 			<div className="composer-dock safe-x glass shrink-0 border-t border-border pt-2 pb-2">
+				<PendingImages images={images} error={attachments.error} onRemove={attachments.remove} />
 				<form
 					className="flex items-end gap-2"
 					onSubmit={(event) => {
@@ -119,6 +137,7 @@ function ChatView({ chatId, onBack }: { chatId: string; onBack: () => void }): R
 						void send();
 					}}
 				>
+					<AttachButton disabled={offline || sending} blocked={imageBlocked} onBlocked={attachments.setError} onFiles={addImages} />
 					<textarea
 						className="input max-h-48 min-h-11 flex-1 resize-none"
 						rows={rows}
@@ -128,13 +147,19 @@ function ChatView({ chatId, onBack }: { chatId: string; onBack: () => void }): R
 						aria-label="Message to the PC chat"
 						disabled={offline}
 						onChange={(event) => setText(event.target.value)}
+						onPaste={(event) => {
+							const files = pastedImageFiles(event.clipboardData);
+							if (files.length === 0) return;
+							event.preventDefault();
+							addImages(files);
+						}}
 					/>
 					{view.running && !offline ? (
 						<button type="button" onClick={stop} className="h-11 min-w-16 border border-red px-3 font-display text-[20px] tracking-wider text-red-hot active:bg-red/20">
 							Stop
 						</button>
 					) : null}
-					<button type="submit" disabled={offline || sending || text.trim() === ""} className="btn-hot h-11 min-w-16 px-3 font-display text-[20px] tracking-wider">
+					<button type="submit" disabled={!canSend} className="btn-hot h-11 min-w-16 px-3 font-display text-[20px] tracking-wider">
 						{sending ? "…" : "Send"}
 					</button>
 				</form>

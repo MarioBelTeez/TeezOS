@@ -15,7 +15,7 @@ export type Engine = "agy" | "claude";
 export type ChatEvent = UiEvent | { readonly kind: "notice"; readonly sessionId: string; readonly text: string };
 
 export type ChatSummary = { id: string; title: string; engine: Engine; createdAt: number; updatedAt: number };
-export type ChatSnapshot = ChatSummary & { effort: string; conversationId: string; cards: Card[]; running: boolean };
+export type ChatSnapshot = ChatSummary & { model?: string; effort: string; conversationId: string; cards: Card[]; running: boolean };
 
 export function viewFromSnapshot(chat: ChatSnapshot): ChatView {
 	const highest = chat.cards.reduce((max, card) => Math.max(max, Number(card.id.slice(1)) || 0), 0);
