@@ -352,12 +352,20 @@ export class EventConverter {
 				];
 			}
 
+			const resultText = str(message["result"]).trim();
+			const errors = Array.isArray(message["errors"])
+				? message["errors"]
+						.filter((e): e is string => typeof e === "string" && e.trim().length > 0)
+						.map((e) => e.trim())
+				: [];
+			const parts = resultText ? [resultText, ...errors.filter((e) => e !== resultText)] : errors;
+
 			return [
 				{
 					kind: "run-error",
 					sessionId,
 					reason: subtype || "unknown",
-					message: str(message["result"], subtype || "The run did not finish."),
+					message: parts.length > 0 ? parts.join("\n") : subtype || "The run did not finish.",
 				},
 			];
 		}

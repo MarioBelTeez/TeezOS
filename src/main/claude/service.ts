@@ -127,8 +127,8 @@ class PushStream implements AsyncIterable<SdkUserMessage> {
 
 export class ClaudeSession {
 	readonly #deps: SessionDeps;
-	readonly #input = new PushStream();
-	readonly #converter = new EventConverter();
+	#input = new PushStream();
+	#converter = new EventConverter();
 	readonly #pending = new Map<string, (result: PermissionResult) => void>();
 	/**
 	 * The CLI's own stderr, kept only until a turn ends.
@@ -144,6 +144,8 @@ export class ClaudeSession {
 	#model: string;
 	#effort: string;
 	#permissionMode: string;
+	#inTurn = false;
+	#disposed = false;
 
 	constructor(deps: SessionDeps) {
 		this.#deps = deps;
@@ -158,7 +160,9 @@ export class ClaudeSession {
 	}
 
 	send(text: string, images: readonly ChatImage[] = []): void {
+		if (this.#disposed) return;
 		if (!this.#handle) this.#start();
+		this.#inTurn = true;
 		const content: string | ContentBlock[] =
 			images.length === 0
 				? text
@@ -253,16 +257,46 @@ export class ClaudeSession {
 	/**
 	 * Close the session. Anything still waiting on a click is denied — a
 	 * promise nobody can answer would hang the CLI until it timed out.
+	 * Interrupts an in-flight turn before closing the SDK handle so the
+	 * underlying CLI process actually stops.
 	 */
 	dispose(): void {
+		this.#disposed = true;
+		this.#inTurn = false;
 		for (const [id, resolve] of this.#pending) {
 			this.#pending.delete(id);
 			resolve({ behavior: "deny", message: "The session closed before you answered." });
 		}
 		this.#input.close();
+		const handle = this.#handle;
+		this.#handle = null;
+		if (!handle) return;
+		const closeHandle = (): void => {
+			try {
+				handle.close?.();
+			} catch {
+				// Already gone.
+			}
+		};
+		if (handle.interrupt) {
+			let closed = false;
+			const finish = (): void => {
+				if (closed) return;
+				closed = true;
+				clearTimeout(fallback);
+				closeHandle();
+			};
+			// If interrupt hangs on a stuck CLI, still close the handle shortly after.
+			const fallback = setTimeout(finish, 2_000);
+			fallback.unref?.();
+			void Promise.resolve(handle.interrupt()).catch(() => undefined).finally(finish);
+		} else {
+			closeHandle();
+		}
 	}
 
 	#start(): void {
+		this.#converter = new EventConverter();
 		const options: Record<string, unknown> = {
 			cwd: this.#deps.cwd,
 			pathToClaudeCodeExecutable: this.#deps.claudePath,
@@ -274,10 +308,14 @@ export class ClaudeSession {
 			// when messages sent mid-turn were folded into it.
 			env: { ...process.env, ...this.#deps.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" },
 			permissionMode: this.#permissionMode,
+			// TeezOS offers Bypass in the mode picker (both at start and mid-session),
+			// which the SDK refuses unless this flag is enabled.
+			allowDangerouslySkipPermissions: true,
 			canUseTool: this.#canUseTool,
 			stderr: (data: string) => this.#recordStderr(data),
 		};
-		if (this.#deps.resume !== undefined) options["resume"] = this.#deps.resume;
+		const resume = this.#sessionId || this.#deps.resume;
+		if (resume !== undefined) options["resume"] = resume;
 		// Claude Code's own prompt, as in their terminal, plus where it is running.
 		if (this.#deps.context) options["systemPrompt"] = { type: "preset", preset: "claude_code", append: this.#deps.context };
 		if (this.#model) options["model"] = this.#model;
@@ -303,10 +341,20 @@ export class ClaudeSession {
 	}
 
 	async #drain(handle: QueryHandle): Promise<void> {
+		const input = this.#input;
+		let errored = false;
 		try {
 			for await (const message of handle) {
 				for (const event of this.#converter.push(message)) {
 					if (event.kind === "session-ready") this.#sessionId = event.sessionId;
+					if (
+						event.kind === "turn-end" ||
+						event.kind === "turn-cancelled" ||
+						event.kind === "run-error" ||
+						(event.kind === "session-state" && event.state === "idle")
+					) {
+						this.#inTurn = false;
+					}
 					// A turn that finished has nothing to explain; drop the noise
 					// so it cannot surface against some later failure.
 					if (event.kind === "turn-end") this.#stderr = [];
@@ -318,14 +366,37 @@ export class ClaudeSession {
 				}
 			}
 		} catch (error) {
-			this.#deps.onEvent({
-				kind: "run-error",
-				sessionId: this.#sessionId,
-				reason: "sdk-error",
-				message: this.#explain(
-					error instanceof Error ? error.message : String(error),
-				),
-			});
+			errored = true;
+			this.#inTurn = false;
+			if (!this.#disposed) {
+				this.#deps.onEvent({
+					kind: "run-error",
+					sessionId: this.#sessionId,
+					reason: "sdk-error",
+					message: this.#explain(
+						error instanceof Error ? error.message : String(error),
+					),
+				});
+			}
+			this.#stderr = [];
+		} finally {
+			// Reset the handle and input stream so the next send (including AutoContinue)
+			// starts a fresh CLI process resuming from `#sessionId`.
+			if (this.#handle === handle) {
+				this.#handle = null;
+				input.close();
+				this.#input = new PushStream();
+			}
+			if (!errored && !this.#disposed && this.#inTurn) {
+				this.#inTurn = false;
+				this.#deps.onEvent({
+					kind: "run-error",
+					sessionId: this.#sessionId,
+					reason: "claude-exit",
+					message: this.#explain("Claude Code exited unexpectedly."),
+				});
+				this.#stderr = [];
+			}
 		}
 	}
 

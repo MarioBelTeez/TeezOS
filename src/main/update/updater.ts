@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { app, powerMonitor } from "electron";
 import electronUpdater from "electron-updater";
 import {
+	checkReleaseAccess,
 	resolveUpdateConfig,
 	TOKEN_FILE_NAME,
 	type UpdateConfig,
@@ -67,11 +68,28 @@ export function startUpdates(report: (status: UpdateStatus) => void, readStoredT
 		return () => undefined;
 	}
 
+	if (config.fromGeneralEnv) {
+		let cancelled = false;
+		let stopInner: (() => void) | null = null;
+		void checkReleaseAccess(config.token).then((access) => {
+			if (cancelled) return;
+			stopInner = startWithToken(access.ok ? config.token : "", report);
+		});
+		return () => {
+			cancelled = true;
+			stopInner?.();
+		};
+	}
+
+	return startWithToken(config.token, report);
+}
+
+function startWithToken(token: string, report: (status: UpdateStatus) => void): () => void {
 	const { autoUpdater } = electronUpdater;
 	// The token goes straight to the library. It used to be set as GH_TOKEN in
 	// process.env, which every terminal, git call and agent then inherited —
 	// one `printenv` away from anyone at the keyboard or any agent.
-	autoUpdater.setFeedURL({ provider: "github", owner: "MarioBelTeez", repo: "TeezOS", private: false, ...(config.token ? { token: config.token } : {}) });
+	autoUpdater.setFeedURL({ provider: "github", owner: "MarioBelTeez", repo: "TeezOS", private: false, ...(token ? { token } : {}) });
 
 	// Download when one is found, but never restart under the user: a session
 	// mid-turn should not vanish because a release landed.

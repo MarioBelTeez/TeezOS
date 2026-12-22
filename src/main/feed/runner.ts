@@ -184,7 +184,7 @@ export class FeedRunner {
 			}
 			const { vault, secret } = setup;
 			if (!vault) {
-				this.#dispatch({ type: "fail", id: next.id, error: "No vault is set: pin your TeezMind folder first.", now: this.#deps.now() });
+				this.#dispatch({ type: "fail", id: next.id, error: "No vault is set: pin your Brain folder first.", now: this.#deps.now() });
 				continue;
 			}
 			this.#dispatch({ type: "start", id: next.id, now: this.#deps.now() });

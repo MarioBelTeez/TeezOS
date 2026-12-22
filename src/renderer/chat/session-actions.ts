@@ -4,7 +4,7 @@ import { useSettings } from "../state/settings.ts";
 import { useUi } from "../state/ui.ts";
 import { revealPanel } from "../shell/dock-actions.ts";
 import { foldHistory } from "./reduce.ts";
-import { sessionOwners } from "./session-owners.ts";
+import { sessionOwner, sessionOwners } from "./session-owners.ts";
 
 /** Past-session actions shared by the Past sessions panel and the chat tabs. */
 
@@ -23,6 +23,13 @@ export async function openPastSession(
 	session: Pick<SessionSummary, "id" | "title"> & { readonly agent?: SessionAgent; readonly role?: SessionSummary["role"] },
 ): Promise<void> {
 	const agent: SessionAgent = session.agent ?? "claude";
+	const chats = useChats.getState();
+	const existing = sessionOwner(Object.values(chats.chats), workspaceId, session.id, agent);
+	if (existing) {
+		chats.activate(workspaceId, existing);
+		revealPanel("chat");
+		return;
+	}
 	const items = await window.teez.sessions.transcript(workspaceId, session.id, agent);
 	const settings = useSettings.getState().settings;
 	const model = settings ? (agent === "agy" ? settings.agent.agyModel : settings.agent.claudeModel) : undefined;

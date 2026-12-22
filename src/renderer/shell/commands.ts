@@ -1,6 +1,5 @@
 import { activeWorkspaceIdOf, useSettings } from "../state/settings.ts";
 import { useUi } from "../state/ui.ts";
-import { openWhatsNew } from "./WhatsNew.tsx";
 import { useEditor } from "../state/editor.ts";
 import { useChats } from "../state/chats.ts";
 import { toggleHelper } from "../helper/actions.ts";
@@ -68,7 +67,7 @@ export function buildCommands(): Command[] {
 			return { id: `view.${v}`, label: `Show ${meta.label.split(" — ")[0] ?? meta.label}`, keys: meta.key, run: () => showView(v) };
 		}),
 		{ id: "view.settings", label: "Open Settings", keys: "Ctrl+,", run: () => useUi.getState().setView("settings") },
-		{ id: "help.whats-new", label: "What's new in TeezOS", run: () => openWhatsNew() },
+		{ id: "help.whats-new", label: "What's new in TeezOS", run: () => void import("./WhatsNew.tsx").then((m) => m.openWhatsNew()) },
 		{ id: "layout.terminal", label: "Toggle terminal", keys: "Ctrl+`", run: () => togglePanel("terminal") },
 		{ id: "layout.chat", label: "Toggle chat", keys: "Ctrl+J", run: () => togglePanel("chat") },
 		{ id: "layout.explorer", label: "Toggle explorer", keys: "Ctrl+B", run: () => togglePanel("explorer") },

@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { locateGit } from "../system/which.ts";
 
 /**
  * Git, read-only: what the file tree and the title bar need to show.
@@ -86,9 +87,11 @@ export function parseStatus(raw: string): GitStatus {
 export const SAFE_GIT: readonly string[] = ["-c", "core.quotepath=false", "-c", "core.fsmonitor=false"];
 
 function run(cwd: string, args: readonly string[], maxBuffer = 20 * 1024 * 1024): Promise<string | null> {
+	const gitBin = locateGit();
+	if (!gitBin) return Promise.resolve(null);
 	return new Promise((resolve) => {
 		execFile(
-			"git",
+			gitBin,
 			// quotepath=false keeps non-ASCII names readable instead of \ooo escapes.
 			// fsmonitor=false: a repository's own .git/config could otherwise name a
 			// program for git to run on every status — in this process, unasked.

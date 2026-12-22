@@ -26,22 +26,28 @@ export type UpdateEnvironment = {
 };
 
 export type UpdateConfig =
-	| { readonly enabled: true; readonly token: string }
+	| { readonly enabled: true; readonly token: string; readonly fromGeneralEnv?: boolean }
 	| { readonly enabled: false; readonly reason: string };
 
-function firstToken(environment: UpdateEnvironment): string | null {
-	// The app's own variable, then what was saved in Settings, before a general
-	// GH_TOKEN — often a developer's broad token that should not be used here.
-	const candidates = [
-		environment.env["TEEZAI_UPDATE_TOKEN"],
-		environment.readStoredToken?.() ?? null,
-		environment.env["GH_TOKEN"],
-		environment.readTokenFile(),
+const NO_TOKEN_REASON =
+	"Automatic updates are off. To turn them on, save a GitHub token with " +
+	"read-only access to the TeezAI repository in Settings → Updates, put it " +
+	`in a file named "${TOKEN_FILE_NAME}" in this app's data folder, or set ` +
+	"TEEZAI_UPDATE_TOKEN in the environment.";
+
+function firstToken(environment: UpdateEnvironment): { readonly token: string; readonly fromGeneralEnv: boolean } | null {
+	// The app's own sources first, before a general GH_TOKEN — often a
+	// developer's broad token that must pass checkReleaseAccess before use.
+	const candidates: readonly { readonly value: string | null | undefined; readonly fromGeneralEnv: boolean }[] = [
+		{ value: environment.env["TEEZAI_UPDATE_TOKEN"], fromGeneralEnv: false },
+		{ value: environment.readStoredToken?.() ?? null, fromGeneralEnv: false },
+		{ value: environment.readTokenFile(), fromGeneralEnv: false },
+		{ value: environment.env["GH_TOKEN"], fromGeneralEnv: true },
 	];
 
 	for (const candidate of candidates) {
-		const trimmed = candidate?.trim();
-		if (trimmed) return trimmed;
+		const trimmed = candidate.value?.trim();
+		if (trimmed) return { token: trimmed, fromGeneralEnv: candidate.fromGeneralEnv };
 	}
 	return null;
 }
@@ -54,8 +60,30 @@ export function resolveUpdateConfig(environment: UpdateEnvironment): UpdateConfi
 		};
 	}
 
-	const token = firstToken(environment) ?? "";
-	return { enabled: true, token };
+	const found = firstToken(environment);
+	if (!found) {
+		return { enabled: true, token: "" };
+	}
+
+	return found.fromGeneralEnv
+		? { enabled: true, token: found.token, fromGeneralEnv: true }
+		: { enabled: true, token: found.token };
+}
+
+/**
+ * Like `resolveUpdateConfig`, but verifies a general `GH_TOKEN` against
+ * `checkReleaseAccess` so a broad classic `repo` token or unrelated developer
+ * token is ignored rather than handed to the updater.
+ */
+export async function resolveVerifiedUpdateConfig(
+	environment: UpdateEnvironment,
+	verify: (token: string) => Promise<AccessCheck> = checkReleaseAccess,
+): Promise<UpdateConfig> {
+	const config = resolveUpdateConfig(environment);
+	if (!config.enabled || !config.fromGeneralEnv) return config;
+	const access = await verify(config.token);
+	if (!access.ok) return { enabled: true, token: "" };
+	return { enabled: true, token: config.token };
 }
 
 /** Classic (ghp_…), fine-grained (github_pat_…) and OAuth (gho_…) tokens: one line of [A-Za-z0-9_]. */

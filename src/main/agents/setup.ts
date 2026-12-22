@@ -268,7 +268,7 @@ export async function installEcc(): Promise<InstallResult> {
 	return new Promise((resolve) => {
 		execFile(
 			npxCmd,
-			["-y", "ecc-universal@latest", "install", "--target", "claude"],
+			["-y", "ecc-universal@2.2.3", "install", "--target", "claude"],
 			{ windowsHide: true, timeout: INSTALL_TIMEOUT_MS, shell: process.platform === "win32" },
 			(error, _stdout, stderr) => {
 				if (!error) {

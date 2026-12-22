@@ -254,7 +254,7 @@ export function useOrchestrate(workspace: Workspace, chat: Chat | null): (on: bo
 				model: from.model,
 				permission: from.permission,
 				effort: from.effort,
-				...(on ? { lead: true } : {}),
+				...(on ? { lead: true, ...(from.lead ? { inheritLead: from.chatId } : {}) } : {}),
 				title: from.title,
 				resume: from.sessionId,
 				history: from.cards,
@@ -270,7 +270,7 @@ export function useOrchestrate(workspace: Workspace, chat: Chat | null): (on: bo
 			model: from.model,
 			permission: from.permission,
 			effort: from.effort,
-			...(on ? { lead: true } : {}),
+			...(on ? { lead: true, ...(from.lead ? { inheritLead: from.chatId } : {}) } : {}),
 			...(blank ? {} : { title: from.title }),
 			prefill,
 		});
@@ -343,8 +343,8 @@ function ModelPicker({ workspace, chat }: { readonly workspace: Workspace; reado
 			// A hand-over continues the same work: the tab keeps its name rather
 			// than taking the first words of "Context from the … chat".
 			...(from && plan.prefill ? { title: from.title } : {}),
-			// An Orchestrator chat moved to another AI stays an Orchestrator.
-			...(from?.lead ? { lead: true } : {}),
+			// An Orchestrator chat moved to another AI stays an Orchestrator and adopts its workers.
+			...(from?.lead ? { lead: true, inheritLead: from.chatId } : {}),
 			prefill,
 		});
 		// The switch changes this chat only: the defaults change in Settings → Chat or with a preset.

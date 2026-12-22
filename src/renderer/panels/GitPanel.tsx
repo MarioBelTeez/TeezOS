@@ -3,6 +3,7 @@ import { ArrowDownToLine, ArrowUpFromLine, Check, RefreshCw } from "lucide-react
 import type { Workspace } from "../../main/settings/store.ts";
 import { useTree } from "../state/tree.ts";
 import { useEditor } from "../state/editor.ts";
+import { useSettings } from "../state/settings.ts";
 import { useUi } from "../state/ui.ts";
 import { FileIcon, GIT_COLORS } from "../explorer/FileIcon.tsx";
 import { IconButton } from "../shell/IconButton.tsx";
@@ -19,7 +20,10 @@ export function GitPanel({ workspace }: { readonly workspace: Workspace }): Reac
 	const [message, setMessage] = useState("");
 	const [busy, setBusy] = useState<string | null>(null);
 	const files = useMemo(() => Object.entries(git?.files ?? {}).sort(([a], [b]) => a.localeCompare(b)), [git]);
-	const isVault = workspace.name.toLowerCase() === "teezmind";
+	const vaultPath = useSettings((s) => s.settings?.vaultPath);
+	const isVault = vaultPath
+		? workspace.path.toLowerCase().replace(/[\\/]+$/, "") === vaultPath.toLowerCase().replace(/[\\/]+$/, "")
+		: workspace.name.toLowerCase() === "teezmind" || workspace.name.toLowerCase() === "teezos brain";
 
 	useEffect(() => {
 		void refreshGit(workspace.id);

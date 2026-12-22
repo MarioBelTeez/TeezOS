@@ -99,3 +99,18 @@ export function zoomAround(
 	const y = cursor.y - ((cursor.y - view.y) * k) / view.k;
 	return { x, y, k };
 }
+
+/** Whether the graph animation loop still needs another frame. */
+export function shouldKeepTicking(state: {
+	readonly simAlpha: number;
+	readonly alphaMin: number;
+	readonly dragging: boolean;
+	readonly zooming: boolean;
+	readonly panning: boolean;
+	readonly panVelocity: { readonly x: number; readonly y: number };
+	readonly alphaAnimating: boolean;
+}): boolean {
+	if (state.dragging || state.zooming || state.panning || state.alphaAnimating) return true;
+	if (state.panVelocity.x !== 0 || state.panVelocity.y !== 0) return true;
+	return state.simAlpha >= state.alphaMin;
+}

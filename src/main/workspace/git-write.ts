@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { resolveInside } from "./guard.ts";
 import { SAFE_GIT } from "./git.ts";
+import { locateGit } from "../system/which.ts";
 
 /**
  * The few git commands that change things, each one explicit. Commit stages
@@ -12,9 +13,11 @@ import { SAFE_GIT } from "./git.ts";
 export type GitResult = { readonly ok: boolean; readonly output: string };
 
 function git(root: string, args: readonly string[], timeout = 60_000): Promise<GitResult> {
+	const gitBin = locateGit();
+	if (!gitBin) return Promise.resolve({ ok: false, output: "Git was not found on PATH." });
 	return new Promise((resolve) => {
 		execFile(
-			"git",
+			gitBin,
 			[...SAFE_GIT, ...args],
 			{ cwd: root, timeout, maxBuffer: 8 * 1024 * 1024, windowsHide: true, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } },
 			(error, stdout, stderr) => resolve({ ok: !error, output: `${stdout}${stderr}`.trim() }),

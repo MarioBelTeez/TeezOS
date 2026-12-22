@@ -18,3 +18,9 @@ export function sessionOwners(chats: readonly OpenChat[], workspaceId: string, s
 	const owners = chats.filter((c) => c.workspaceId === workspaceId && c.agent === agent && c.sessionId !== "" && c.sessionId === sessionId);
 	return { busy: owners.some((c) => c.running), idle: owners.filter((c) => !c.running).map((c) => c.chatId) };
 }
+
+/** First open tab already holding this session (working or idle), or null if none is open. */
+export function sessionOwner(chats: readonly OpenChat[], workspaceId: string, sessionId: string, agent = "claude"): string | null {
+	if (!sessionId) return null;
+	return chats.find((c) => c.workspaceId === workspaceId && c.agent === agent && c.sessionId === sessionId)?.chatId ?? null;
+}

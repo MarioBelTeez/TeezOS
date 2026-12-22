@@ -1,3 +1,4 @@
+import { StringDecoder } from "node:string_decoder";
 import type { ChildLike } from "../agy/session.ts";
 
 /**
@@ -34,14 +35,21 @@ export class CodexRpc {
 	#buffer = "";
 	#stderr = "";
 	#closed = false;
+	readonly #stdoutDecoder = new StringDecoder("utf8");
+	readonly #stderrDecoder = new StringDecoder("utf8");
 
 	constructor(child: ChildLike, handlers: RpcHandlers, log: (line: string) => void = () => undefined) {
 		this.#child = child;
 		this.#handlers = handlers;
 		this.#log = log;
-		child.stdout.on("data", (chunk: Buffer | string) => this.#onData(chunk.toString()));
+		// When Codex dies mid-write, stdin emits EPIPE; without a listener Node throws an uncaught exception.
+		child.stdin.on("error", () => undefined);
+		child.stdout.on("data", (chunk: Buffer | string) => {
+			this.#onData(typeof chunk === "string" ? chunk : this.#stdoutDecoder.write(chunk));
+		});
 		child.stderr.on("data", (chunk: Buffer | string) => {
-			this.#stderr = (this.#stderr + chunk.toString()).slice(-STDERR_TAIL);
+			const text = typeof chunk === "string" ? chunk : this.#stderrDecoder.write(chunk);
+			this.#stderr = (this.#stderr + text).slice(-STDERR_TAIL);
 		});
 		child.on("exit", (code) => this.#onExit(code));
 		child.on("error", (error) => {
@@ -145,6 +153,10 @@ export class CodexRpc {
 	}
 
 	#onExit(code: number | null): void {
+		const tail = this.#stdoutDecoder.end();
+		if (tail) this.#onData(tail);
+		const errTail = this.#stderrDecoder.end();
+		if (errTail) this.#stderr = (this.#stderr + errTail).slice(-STDERR_TAIL);
 		if (this.#closed && this.#pending.size === 0) {
 			this.#handlers.onExit(code, this.#stderr);
 			return;

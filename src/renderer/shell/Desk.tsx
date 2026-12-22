@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
 	DockviewReact,
 	themeDark,
@@ -13,23 +13,24 @@ import { Brain, FileCode2, Files, GitBranch, Globe, History, Maximize2, MessageS
 import type { Workspace } from "../../main/settings/store.ts";
 import { PANEL_KINDS, isPanelKind, type PanelKind } from "../../shared/desks.ts";
 import { useActiveWorkspace, useSettings } from "../state/settings.ts";
-import { Explorer } from "../explorer/Explorer.tsx";
-import { SearchPanel } from "../panels/SearchPanel.tsx";
-import { GitPanel } from "../panels/GitPanel.tsx";
-import { SessionsPanel } from "../panels/SessionsPanel.tsx";
-import { ChatPanel } from "../chat/ChatPanel.tsx";
-import { TerminalDock } from "../terminal/TerminalDock.tsx";
-import { EditorArea } from "../editor/EditorArea.tsx";
-import { BrainView } from "../views/BrainView.tsx";
-import { FeedView } from "../views/FeedView.tsx";
-import { AgentsView } from "../views/AgentsView.tsx";
-import { BrowserView } from "../views/BrowserView.tsx";
-import { CanvasView } from "../views/CanvasView.tsx";
-import { ServerView } from "../views/ServerView.tsx";
-import { AutomationsView } from "../views/AutomationsView.tsx";
 import { PANEL_LABEL, attachDesk, revealPanel } from "./dock-actions.ts";
-import { HelperPanel } from "../helper/HelperDrawer.tsx";
 import { TeezIcon } from "../helper/TeezIcon.tsx";
+
+const Explorer = lazy(() => import("../explorer/Explorer.tsx").then((m) => ({ default: m.Explorer })));
+const SearchPanel = lazy(() => import("../panels/SearchPanel.tsx").then((m) => ({ default: m.SearchPanel })));
+const GitPanel = lazy(() => import("../panels/GitPanel.tsx").then((m) => ({ default: m.GitPanel })));
+const SessionsPanel = lazy(() => import("../panels/SessionsPanel.tsx").then((m) => ({ default: m.SessionsPanel })));
+const ChatPanel = lazy(() => import("../chat/ChatPanel.tsx").then((m) => ({ default: m.ChatPanel })));
+const TerminalDock = lazy(() => import("../terminal/TerminalDock.tsx").then((m) => ({ default: m.TerminalDock })));
+const EditorArea = lazy(() => import("../editor/EditorArea.tsx").then((m) => ({ default: m.EditorArea })));
+const BrainView = lazy(() => import("../views/BrainView.tsx").then((m) => ({ default: m.BrainView })));
+const FeedView = lazy(() => import("../views/FeedView.tsx").then((m) => ({ default: m.FeedView })));
+const AgentsView = lazy(() => import("../views/AgentsView.tsx").then((m) => ({ default: m.AgentsView })));
+const BrowserView = lazy(() => import("../views/BrowserView.tsx").then((m) => ({ default: m.BrowserView })));
+const CanvasView = lazy(() => import("../views/CanvasView.tsx").then((m) => ({ default: m.CanvasView })));
+const ServerView = lazy(() => import("../views/ServerView.tsx").then((m) => ({ default: m.ServerView })));
+const AutomationsView = lazy(() => import("../views/AutomationsView.tsx").then((m) => ({ default: m.AutomationsView })));
+const HelperPanel = lazy(() => import("../helper/HelperDrawer.tsx").then((m) => ({ default: m.HelperPanel })));
 
 /**
  * The desk: one grid where every panel can go anywhere. Drag a tab onto
@@ -61,24 +62,45 @@ const THEME: DockviewTheme = { ...themeDark, name: "teez", gap: 0 };
 /** A floated group opens big enough to use; drag its top bar to move it, its edges to size it. */
 const FLOAT_SIZE = { x: 120, y: 80, width: 640, height: 440 };
 
+function PanelSkeleton(): React.JSX.Element {
+	return (
+		<div className="flex h-full w-full flex-col gap-3 bg-bg/60 p-5" aria-busy="true">
+			<div className="h-3 w-28 animate-pulse bg-surface-2" />
+			<div className="h-2.5 w-full max-w-sm animate-pulse bg-surface-2/70" />
+			<div className="h-2.5 w-3/4 max-w-xs animate-pulse bg-surface-2/50" />
+		</div>
+	);
+}
+
 /** Panels about one project show the active desk's; without one there is nothing to show. */
-function forWorkspace(Render: (props: { readonly workspace: Workspace }) => React.JSX.Element, className: string) {
+function forWorkspace(
+	Render: React.ComponentType<{ readonly workspace: Workspace }>,
+	className: string,
+) {
 	return function WorkspacePanel(): React.JSX.Element {
 		const workspace = useActiveWorkspace();
 		return (
 			<div className={`h-full min-h-0 min-w-0 overflow-hidden ${className}`}>
-				{workspace ? <Render workspace={workspace} /> : <NoProject />}
+				{workspace ? (
+					<Suspense fallback={<PanelSkeleton />}>
+						<Render workspace={workspace} />
+					</Suspense>
+				) : (
+					<NoProject />
+				)}
 			</div>
 		);
 	};
 }
 
-function whole(Render: () => React.JSX.Element) {
+function whole(Render: React.ComponentType) {
 	return function WholePanel(): React.JSX.Element {
 		return (
 			// The view fills the panel: a view root without flex-1 would otherwise shrink to its content and sit top-left.
 			<div className="flex h-full min-h-0 min-w-0 overflow-hidden *:min-w-0 *:flex-1">
-				<Render />
+				<Suspense fallback={<PanelSkeleton />}>
+					<Render />
+				</Suspense>
 			</div>
 		);
 	};

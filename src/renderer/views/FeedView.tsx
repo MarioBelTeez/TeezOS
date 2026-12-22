@@ -90,11 +90,11 @@ export function FeedView(): React.JSX.Element {
 				<p className="glow-text font-condensed text-xs uppercase tracking-[0.3em] text-red-hot">Videos · Articles · PDFs</p>
 				<h1 className="glow-text font-display text-5xl tracking-wide">FEED THE BRAIN</h1>
 				<p className="mt-1 text-[14px] text-[#d8cdd2]">
-					A model reads it and TeezOS files it into TeezMind: a Source note, its concepts, and a skill draft when it teaches one.
+					A model reads it and TeezOS files it into your Brain: a Source note, its concepts, and a skill draft when it teaches one.
 					What it writes is committed and pushed by itself.
 				</p>
 				{!vaultPath ? (
-					<p className="mt-4 bg-red/10 p-3 font-mono text-[12px] ring-1 ring-red/40">No vault found. Pin your TeezMind folder first.</p>
+					<p className="mt-4 bg-red/10 p-3 font-mono text-[12px] ring-1 ring-red/40">No vault found. Pin your Brain folder first.</p>
 				) : null}
 				<EngineBar />
 				{hasGroq === false ? <GroqBanner /> : null}

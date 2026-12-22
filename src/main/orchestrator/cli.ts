@@ -25,7 +25,8 @@ From a Teez Orchestrator chat only:
   teezos wait [ID ...] [--timeout SECONDS]   until a worker replies or needs the user
   teezos read ID                    a worker's full reply
   teezos send ID "message"          a follow-up (message "-" reads stdin)
-  teezos stop ID                    stop its current turn
+  teezos stop ID                    stop its current turn (tab stays open)
+  teezos close ID                   close its tab and free a worker slot
   teezos list                       your workers\`;
 
 const url = process.env.TEEZOS_URL;

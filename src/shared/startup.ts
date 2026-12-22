@@ -18,7 +18,8 @@ export function startupDesk(input: StartupInput): StartupResult {
 	const { desks, activeDeskId, workspaces, vaultPath } = input;
 	const teezMind =
 		(vaultPath ? workspaces.find((w) => norm(w.path) === norm(vaultPath)) : undefined) ??
-		workspaces.find((w) => w.name.toLowerCase() === "teezmind");
+		workspaces.find((w) => w.name.toLowerCase() === "teezmind") ??
+		workspaces.find((w) => w.name.toLowerCase() === "teezos brain");
 
 	if (!teezMind) return { kind: "keep" };
 

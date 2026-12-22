@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatWorker, lastReply, leadContext, parseSpawn, workerState } from "./orchestrator.ts";
+import { AGY_CALL, capWorkerPermission, formatWorker, lastReply, leadContext, parseSpawn, workerState } from "./orchestrator.ts";
 import type { Card } from "../renderer/chat/reduce.ts";
 
 describe("parseSpawn", () => {
@@ -19,6 +19,8 @@ describe("parseSpawn", () => {
 		expect(parseSpawn({ agent: "claude", task: "   " })).toBeNull();
 		expect(parseSpawn({ agent: "claude", task: "x".repeat(20_001) })).toBeNull();
 		expect(parseSpawn({ agent: "claude", task: "x", model: "opus; rm -rf" })).toBeNull();
+		expect(parseSpawn({ agent: "claude", task: "x", model: "--dangerously-skip" })).toBeNull();
+		expect(parseSpawn({ agent: "claude", task: "x", model: ".hidden" })).toBeNull();
 		expect(parseSpawn({ agent: "claude", task: "x", effort: 3 })).toBeNull();
 	});
 });
@@ -40,15 +42,38 @@ describe("worker state", () => {
 });
 
 describe("wording", () => {
-	it("clips a long reply in the preview but not in read", () => {
+	it("clips a long reply in the preview but not in read, and renders compact workers as one line", () => {
 		const worker = { id: "w1", agent: "claude" as const, model: "", workspace: "T", title: "t", state: "idle" as const, reply: "x".repeat(2000) };
 		expect(formatWorker(worker)).toContain("500 more characters: teezos read <id>");
 		expect(formatWorker(worker, true)).not.toContain("more characters");
+		expect(formatWorker({ ...worker, compact: true })).toBe("[w1] claude · idle · t (T)");
+		expect(formatWorker({ ...worker, compact: true }, true)).toContain("x".repeat(2000));
 	});
 
-	it("the Lead's note names the command's full path", () => {
-		expect(leadContext({ cli: "C:/Users/a/.teezos/bin/teezos" })).toContain("full path: C:/Users/a/.teezos/bin/teezos");
+	it("the Lead's note names the command's full path and key coordination rules", () => {
+		const cliNote = leadContext({ cli: "C:/Users/a/.teezos/bin/teezos" });
+		expect(cliNote).toContain("full path: C:/Users/a/.teezos/bin/teezos");
+		expect(cliNote).toContain("540s");
+		expect(cliNote).toContain("Loop `wait`");
+		expect(cliNote).toContain("disjoint files");
+		expect(cliNote).toContain("teezos close ID");
 		expect(leadContext({ powershell: true })).toContain("$env:TEEZOS_URL/run");
+		expect(AGY_CALL).toContain("-TimeoutSec 600");
+	});
+
+	it("caps worker permission to the stricter of the Lead's mode and the worker's default", () => {
+		// Lead in plan caps Claude auto -> plan, Agy accept-edits -> plan, Codex auto-edit -> ask
+		expect(capWorkerPermission("claude", "plan", "claude", "auto")).toBe("plan");
+		expect(capWorkerPermission("claude", "plan", "agy", "accept-edits")).toBe("plan");
+		expect(capWorkerPermission("claude", "plan", "codex", "auto-edit")).toBe("ask");
+		// Lead in default (ask) caps Claude auto -> default, Agy full-auto -> ask
+		expect(capWorkerPermission("claude", "default", "claude", "auto")).toBe("default");
+		expect(capWorkerPermission("claude", "default", "agy", "full-auto")).toBe("ask");
+		// Lead in bypassPermissions never relaxes a stricter default
+		expect(capWorkerPermission("claude", "bypassPermissions", "codex", "ask")).toBe("ask");
+		expect(capWorkerPermission("claude", "bypassPermissions", "claude", "acceptEdits")).toBe("acceptEdits");
+		// Lead in auto (rank 3) caps Agy full-auto (rank 4) -> accept-edits (rank 2)
+		expect(capWorkerPermission("claude", "auto", "agy", "full-auto")).toBe("accept-edits");
 	});
 });
 
@@ -61,6 +86,8 @@ describe("argsToCall", () => {
 		expect(argsToCall(["send", "w1", "go", "on"])).toEqual({ method: "POST", path: "/workers/w1/message", body: { text: "go on" } });
 		expect(argsToCall(["read", "w1/../x"])).toEqual({ method: "GET", path: "/workers/w1%2F..%2Fx" });
 		expect(argsToCall(["stop"])).toEqual({ error: "stop needs a worker id: teezos stop w1" });
+		expect(argsToCall(["close", "w1"])).toEqual({ method: "POST", path: "/workers/w1/close" });
+		expect(argsToCall(["close"])).toEqual({ error: "close needs a worker id: teezos close w1" });
 		expect(argsToCall(["rm"])).toHaveProperty("error");
 	});
 });

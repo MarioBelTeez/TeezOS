@@ -28,6 +28,9 @@ type Harness = {
 	/** Every applyFlagSettings call the session made on the live query. */
 	readonly flagSettings: Record<string, unknown>[];
 	readonly interrupted: () => number;
+	readonly closed: () => number;
+	/** Order of interrupt/close calls on the handle. */
+	readonly lifecycle: string[];
 	/** Resolves once the run has finished draining. */
 	readonly settled: () => Promise<void>;
 	/** The canUseTool the session handed to the SDK. */
@@ -36,40 +39,56 @@ type Harness = {
 
 function harness(
 	messages: readonly unknown[] = recorded("tool-use-read"),
-	options: { resume?: string; throws?: Error; effort?: string; context?: string } = {},
+	options: { resume?: string; throws?: Error; effort?: string; context?: string; keepAlive?: boolean } = {},
 ): Harness {
 	const events: UiEvent[] = [];
 	const approvals: { id: string; toolName: string }[] = [];
 	const calls: QueryParams[] = [];
 	const sentMessages: SdkUserMessage[] = [];
 	const flagSettings: Record<string, unknown>[] = [];
+	const lifecycle: string[] = [];
 	let interrupts = 0;
+	let closes = 0;
 	let done!: () => void;
 	const finished = new Promise<void>((resolve) => (done = resolve));
+	const keepAlive = options.keepAlive ?? true;
 
 	const query: QueryFn = (params) => {
 		calls.push(params);
+		let inputClosed!: () => void;
+		const ended = new Promise<void>((resolve) => (inputClosed = resolve));
 
 		// Drain the live input stream in the background, like the CLI does.
 		void (async () => {
-			if (typeof params.prompt === "string") return;
+			if (typeof params.prompt === "string") {
+				inputClosed();
+				return;
+			}
 			for await (const message of params.prompt) sentMessages.push(message);
+			inputClosed();
 		})();
 
 		async function* run(): AsyncGenerator<unknown, void> {
 			if (options.throws) throw options.throws;
 			for (const message of messages) yield message;
 			done();
+			if (keepAlive) await ended;
 		}
 
 		const generator = run() as AsyncGenerator<unknown, void> & {
 			interrupt: () => Promise<undefined>;
+			close: () => void;
 			setPermissionMode: (mode: string) => Promise<void>;
 			applyFlagSettings: (settings: Record<string, unknown>) => Promise<void>;
 		};
 		generator.interrupt = async () => {
 			interrupts += 1;
+			lifecycle.push("interrupt");
 			return undefined;
+		};
+		generator.close = () => {
+			closes += 1;
+			lifecycle.push("close");
 		};
 		generator.setPermissionMode = async () => undefined;
 		generator.applyFlagSettings = async (settings) => {
@@ -96,7 +115,9 @@ function harness(
 		calls,
 		sentMessages,
 		flagSettings,
+		lifecycle,
 		interrupted: () => interrupts,
+		closed: () => closes,
 		settled: async () => {
 			if (!options.throws) await finished;
 			await vi.waitFor(() => {
@@ -150,6 +171,7 @@ describe("ClaudeSession — starting a run", () => {
 		expect(options["pathToClaudeCodeExecutable"]).toBe("C:\\claude.exe");
 		expect(options["settingSources"]).toEqual(["user", "project", "local"]);
 		expect(options["includePartialMessages"]).toBe(true);
+		expect(options["allowDangerouslySkipPermissions"]).toBe(true);
 		expect(options["canUseTool"]).toBeTypeOf("function");
 	});
 
@@ -288,6 +310,85 @@ describe("ClaudeSession — stopping and failing", () => {
 		});
 		const last = h.events.at(-1);
 		expect(last?.kind === "run-error" && last.message).toContain("authentication_failed");
+	});
+
+	test("dispose interrupts then closes the live handle so the CLI stops", async () => {
+		const h = harness();
+		h.session.send("long job");
+		await h.settled();
+		h.session.dispose();
+
+		await vi.waitFor(() => expect(h.closed()).toBe(1));
+		expect(h.lifecycle).toEqual(["interrupt", "close"]);
+	});
+
+	test("after the CLI crashes, the next send restarts a fresh query resuming the session", async () => {
+		const events: UiEvent[] = [];
+		const calls: QueryParams[] = [];
+		const received: string[][] = [];
+		let attempt = 0;
+
+		const query: QueryFn = (params) => {
+			calls.push(params);
+			const idx = attempt++;
+			const batch: string[] = [];
+			received.push(batch);
+			void (async () => {
+				if (typeof params.prompt === "string") return;
+				for await (const msg of params.prompt) {
+					if (typeof msg.message.content === "string") batch.push(msg.message.content);
+				}
+			})();
+			async function* run(): AsyncGenerator<unknown, void> {
+				if (idx === 0) {
+					yield { type: "system", subtype: "init", session_id: "sess-42", model: "claude-opus", permissionMode: "auto", tools: [], cwd: "C:\\ws", slash_commands: [] };
+					throw new Error("CLI crashed");
+				}
+				yield { type: "system", subtype: "init", session_id: "sess-42", model: "claude-opus", permissionMode: "auto", tools: [], cwd: "C:\\ws", slash_commands: [] };
+				yield { type: "result", subtype: "success", session_id: "sess-42", result: "back online", duration_ms: 10, num_turns: 1, total_cost_usd: 0 };
+			}
+			return run();
+		};
+
+		const session = new ClaudeSession({
+			query,
+			claudePath: "C:\\claude.exe",
+			cwd: "C:\\ws",
+			onEvent: (e) => events.push(e),
+			onApproval: () => undefined,
+		});
+
+		session.send("first");
+		await vi.waitFor(() => expect(events.at(-1)?.kind).toBe("run-error"));
+		expect(calls).toHaveLength(1);
+
+		// Auto-continue or user sends "continue" after the crash: must restart and resume.
+		session.send("continue");
+		await vi.waitFor(() => expect(events.at(-1)?.kind).toBe("turn-end"));
+		expect(calls).toHaveLength(2);
+		expect(calls[1]?.options["resume"]).toBe("sess-42");
+		await vi.waitFor(() => expect(received[1]).toEqual(["continue"]));
+	});
+
+	test("if the CLI generator ends mid-turn without a result, emits a run-error so the UI is not stuck", async () => {
+		const events: UiEvent[] = [];
+		const query: QueryFn = () => {
+			async function* run(): AsyncGenerator<unknown, void> {
+				yield { type: "system", subtype: "init", session_id: "sess-99", model: "claude-opus", permissionMode: "auto", tools: [], cwd: "C:\\ws", slash_commands: [] };
+				// Ends cleanly with no result / turn-end.
+			}
+			return run();
+		};
+		const session = new ClaudeSession({
+			query,
+			claudePath: "C:\\claude.exe",
+			cwd: "C:\\ws",
+			onEvent: (e) => events.push(e),
+			onApproval: () => undefined,
+		});
+		session.send("hello");
+		await vi.waitFor(() => expect(events.at(-1)?.kind).toBe("run-error"));
+		expect(events.at(-1)).toMatchObject({ kind: "run-error", reason: "claude-exit", sessionId: "sess-99" });
 	});
 });
 

@@ -105,6 +105,11 @@ export class ConnectionManager {
 			}
 			return out.slice(0, MAX_CONNECTIONS);
 		} catch {
+			try {
+				renameSync(this.#file, `${this.#file}.corrupt`);
+			} catch {
+				// Could not move it aside; starting empty is still right.
+			}
 			return [];
 		}
 	}

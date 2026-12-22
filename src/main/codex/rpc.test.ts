@@ -128,4 +128,20 @@ describe("CodexRpc", () => {
 		await tick();
 		expect(child.written).toEqual([{ method: "initialized", params: {} }]);
 	});
+
+	test("a multibyte UTF-8 character split across stdout chunks is decoded without corruption", async () => {
+		const { child, notifications } = setup();
+		const bytes = Buffer.from(`${JSON.stringify({ method: "item/agentMessage/delta", params: { delta: "héllo 🚀" } })}\n`, "utf8");
+		// Split right inside the 4-byte emoji sequence.
+		const emojiStart = bytes.indexOf(Buffer.from("🚀", "utf8"));
+		child.stdout.write(bytes.subarray(0, emojiStart + 2));
+		child.stdout.write(bytes.subarray(emojiStart + 2));
+		await tick();
+		expect(notifications).toEqual([["item/agentMessage/delta", { delta: "héllo 🚀" }]]);
+	});
+
+	test("an EPIPE error on stdin does not throw an uncaught exception", async () => {
+		const { child } = setup();
+		expect(() => child.stdin.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }))).not.toThrow();
+	});
 });

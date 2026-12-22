@@ -34,13 +34,23 @@ export type WorkerCreate = {
 	readonly agent: AgentKind;
 	readonly model?: string;
 	readonly effort?: string;
+	/** The Lead chat spawning this worker, used to cap worker permissions. */
+	readonly lead?: string;
 };
+
+type MaybePromise<T> = T | Promise<T>;
 
 export type OrchestratorDeps = {
 	/** Opens a worker chat with the user's defaults for anything not given. */
-	readonly create: (options: WorkerCreate) => { readonly chatId: string; readonly model: string; readonly permission: string; readonly effort: string } | { readonly error: string };
+	readonly create: (
+		options: WorkerCreate,
+	) => MaybePromise<{ readonly chatId: string; readonly model: string; readonly permission: string; readonly effort: string } | { readonly error: string }>;
 	readonly send: (chatId: string, text: string) => boolean;
 	readonly stop: (chatId: string) => void;
+	/** Closes a worker chat and its tab, freeing a worker slot. */
+	readonly close?: (chatId: string) => void;
+	/** Optional plan-cap check before sending a follow-up to a worker; returns an error message or null. */
+	readonly checkCap?: (agent: AgentKind, model: string) => MaybePromise<string | null>;
 	readonly workspaces: () => readonly Workspace[];
 	/** The workspace a chat runs in, by id. */
 	readonly workspaceOf: (chatId: string) => string | undefined;
@@ -59,13 +69,19 @@ type Worker = {
 	readonly id: string;
 	/** What the Lead calls it: w1, w2, … (a chat id is 36 characters of tokens on every call). */
 	readonly alias: string;
-	readonly lead: string;
+	lead: string;
 	readonly agent: AgentKind;
 	readonly model: string;
 	readonly workspace: string;
 	readonly title: string;
 	view: ChatView;
 	closed: boolean;
+	/** Incremented on every state/reply change so we only send full previews when fresh. */
+	version: number;
+	/** Last version reported to the Lead with a full preview. */
+	seenVersion: number;
+	/** True once a closed worker has been reported to the Lead; dropped from list/status after. */
+	closedReported: boolean;
 };
 
 export type Result<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly status: number; readonly error: string };
@@ -80,6 +96,7 @@ export class Orchestrator {
 	readonly #leads = new Map<string, { chatId: string | null; readonly lead: boolean; readonly helper: boolean }>();
 	readonly #workers = new Map<string, Worker>();
 	readonly #waiters = new Set<() => void>();
+	readonly #spawning = new Map<string, number>();
 	#spawned = 0;
 
 	constructor(deps: OrchestratorDeps) {
@@ -129,15 +146,34 @@ export class Orchestrator {
 		const worker = this.#workers.get(chatId);
 		if (!worker || worker.closed) return;
 		worker.view = foldMirror(worker.view, event);
+		worker.version += 1;
 		this.#wake();
 	}
 
-	/** A chat closed: a Lead's token stops working; a worker is marked gone. */
+	/** Transfers all workers owned by `oldChatId` to `newChatId` (e.g. when a Lead switches AI or resumes). */
+	adopt(oldChatId: string, newChatId: string): number {
+		if (!oldChatId || !newChatId || oldChatId === newChatId) return 0;
+		let moved = 0;
+		for (const worker of this.#workers.values()) {
+			if (worker.lead === oldChatId) {
+				worker.lead = newChatId;
+				moved += 1;
+			}
+		}
+		if (moved > 0) this.#wake();
+		return moved;
+	}
+
+	/** A chat closed: a Lead's token stops working and its remaining workers are detached; a worker is marked gone. */
 	closed(chatId: string): void {
 		for (const [key, entry] of this.#leads) if (entry.chatId === chatId) this.#leads.delete(key);
+		for (const worker of this.#workers.values()) {
+			if (worker.lead === chatId) worker.lead = "";
+		}
 		const worker = this.#workers.get(chatId);
 		if (worker) {
 			worker.closed = true;
+			worker.version += 1;
 			this.#wake();
 		}
 	}
@@ -158,13 +194,16 @@ export class Orchestrator {
 	}
 
 	list(lead: string): WorkerInfo[] {
-		return [...this.#workers.values()].filter((w) => w.lead === lead).map((w) => this.#info(w));
+		return [...this.#workers.values()]
+			.filter((w) => w.lead === lead && !(w.closed && w.closedReported))
+			.map((w) => this.#reportInfo(w));
 	}
 
-	spawn(lead: string, request: SpawnRequest): Result<WorkerInfo> {
+	async spawn(lead: string, request: SpawnRequest): Promise<Result<WorkerInfo>> {
 		if (this.#deps.allowed?.()[request.agent] === false) return fail(403, `The user turned off ${request.agent} workers in Settings → Chat. Use another AI, or ask them.`);
 		const open = [...this.#workers.values()].filter((w) => w.lead === lead && !w.closed);
-		if (open.length >= MAX_WORKERS) return fail(429, `${MAX_WORKERS} workers are already open. Stop one (teezos stop ID) or let the user close its tab.`);
+		const inFlight = this.#spawning.get(lead) ?? 0;
+		if (open.length + inFlight >= MAX_WORKERS) return fail(429, `${MAX_WORKERS} workers are already open. Close one (teezos close ID) or let the user close its tab.`);
 		const all = this.#deps.workspaces();
 		let workspace: Workspace | undefined;
 		if (request.workspace) {
@@ -176,12 +215,21 @@ export class Orchestrator {
 			workspace = all.find((w) => w.id === id);
 			if (!workspace) return fail(409, "Your workspace is gone; name one with --workspace.");
 		}
-		const made = this.#deps.create({
-			workspaceId: workspace.id,
-			agent: request.agent,
-			...(request.model ? { model: request.model } : {}),
-			...(request.effort ? { effort: request.effort } : {}),
-		});
+		this.#spawning.set(lead, inFlight + 1);
+		let made: { readonly chatId: string; readonly model: string; readonly permission: string; readonly effort: string } | { readonly error: string };
+		try {
+			made = await this.#deps.create({
+				workspaceId: workspace.id,
+				agent: request.agent,
+				lead,
+				...(request.model ? { model: request.model } : {}),
+				...(request.effort ? { effort: request.effort } : {}),
+			});
+		} finally {
+			const rem = (this.#spawning.get(lead) ?? 1) - 1;
+			if (rem <= 0) this.#spawning.delete(lead);
+			else this.#spawning.set(lead, rem);
+		}
 		if ("error" in made) return fail(502, made.error);
 		const title = request.title ?? request.task.replace(/\s+/g, " ").slice(0, 60);
 		this.#spawned += 1;
@@ -195,6 +243,9 @@ export class Orchestrator {
 			title,
 			view: EMPTY_CHAT,
 			closed: false,
+			version: 1,
+			seenVersion: 0,
+			closedReported: false,
 		};
 		this.#workers.set(worker.id, worker);
 		this.#deps.announce({
@@ -206,14 +257,20 @@ export class Orchestrator {
 			effort: made.effort,
 			title,
 			task: request.task,
+			leadChatId: lead,
 		});
 		this.#sendTo(worker, request.task);
 		return ok(this.#info(worker));
 	}
 
-	message(lead: string, id: string, text: string): Result<WorkerInfo> {
+	async message(lead: string, id: string, text: string): Promise<Result<WorkerInfo>> {
 		const worker = this.#own(lead, id);
 		if (!worker.ok) return worker;
+		if (worker.value.closed) return fail(410, "That worker's tab was closed.");
+		if (this.#deps.checkCap) {
+			const capError = await this.#deps.checkCap(worker.value.agent, worker.value.model);
+			if (capError) return fail(429, capError);
+		}
 		if (worker.value.closed) return fail(410, "That worker's tab was closed.");
 		if (!this.#sendTo(worker.value, text)) return fail(410, "That worker is no longer running.");
 		return ok(this.#info(worker.value));
@@ -221,7 +278,10 @@ export class Orchestrator {
 
 	read(lead: string, id: string): Result<WorkerInfo> {
 		const worker = this.#own(lead, id);
-		return worker.ok ? ok(this.#info(worker.value)) : worker;
+		if (!worker.ok) return worker;
+		worker.value.seenVersion = worker.value.version;
+		if (worker.value.closed) worker.value.closedReported = true;
+		return ok(this.#info(worker.value));
 	}
 
 	stop(lead: string, id: string): Result<WorkerInfo> {
@@ -231,42 +291,76 @@ export class Orchestrator {
 		return ok(this.#info(worker.value));
 	}
 
+	close(lead: string, id: string): Result<WorkerInfo> {
+		const worker = this.#own(lead, id);
+		if (!worker.ok) return worker;
+		if (!worker.value.closed) {
+			worker.value.closed = true;
+			worker.value.version += 1;
+			this.#deps.close?.(worker.value.id);
+			this.#wake();
+		}
+		worker.value.closedReported = true;
+		return ok(this.#info(worker.value));
+	}
+
 	/**
 	 * Resolves once one of the workers asked about (all of the Lead's when none
-	 * are named) has settled, or after `timeoutMs`; with the states either way.
+	 * are named) has settled (or, when the only unsettled workers are waiting
+	 * for approval, once one changes state), or after `timeoutMs`, or when
+	 * `signal` aborts.
 	 */
-	wait(lead: string, ids: readonly string[], timeoutMs: number): Promise<Result<WorkerInfo[]>> {
+	wait(lead: string, ids: readonly string[], timeoutMs: number, signal?: AbortSignal): Promise<Result<WorkerInfo[]>> {
 		const named: Worker[] = [];
 		for (const id of ids) {
 			const owned = this.#own(lead, id);
 			if (!owned.ok) return Promise.resolve(owned);
 			named.push(owned.value);
 		}
-		const watched = (): WorkerInfo[] => (named.length > 0 ? named.map((w) => this.#info(w)) : this.list(lead));
-		const settledNow = (): boolean => {
-			const workers = watched();
-			// Nothing to wait for: answer at once rather than sit out the timeout.
-			if (workers.length === 0 || workers.every((w) => w.state === "closed")) return true;
-			return workers.some(isSettled);
+		if (signal?.aborted) return Promise.resolve(ok([]));
+		const rawWatched = (): Worker[] =>
+			named.length > 0 ? named : [...this.#workers.values()].filter((w) => w.lead === lead && !(w.closed && w.closedReported));
+		const snapshot = (): { readonly worker: Worker; readonly info: WorkerInfo }[] =>
+			rawWatched().map((worker) => ({ worker, info: this.#info(worker) }));
+		const initial = snapshot();
+		const workingAtStart = new Set(initial.filter((x) => x.info.state === "working").map((x) => x.worker.id));
+		const waitingAtStart = new Set(initial.filter((x) => x.info.state === "waiting").map((x) => x.worker.id));
+		if (workingAtStart.size === 0 && waitingAtStart.size === 0) {
+			return Promise.resolve(ok(rawWatched().map((w) => this.#reportInfo(w))));
+		}
+		const done = (): boolean => {
+			const cur = snapshot();
+			// Nothing left to wait for: answer at once rather than sit out the timeout.
+			if (cur.length === 0 || cur.every((x) => x.info.state === "closed")) return true;
+			if (workingAtStart.size > 0) return cur.some((x) => workingAtStart.has(x.worker.id) && isSettled(x.info));
+			return cur.some((x) => waitingAtStart.has(x.worker.id) && x.info.state !== "waiting");
 		};
-		const initial = watched();
-		// Workers already settled when asked only count if some are still working;
-		// otherwise `wait` right after `spawn` would return before anything happened.
-		const busyAtStart = new Set(initial.filter((w) => !isSettled(w)).map((w) => w.id));
-		if (busyAtStart.size === 0) return Promise.resolve(ok(initial));
-		const done = (): boolean => settledNow() && watched().some((w) => busyAtStart.has(w.id) && isSettled(w));
 		const setTimer = this.#deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
 		const clearTimer = this.#deps.clearTimer ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
 		return new Promise((resolve) => {
-			const finish = (): void => {
+			let finished = false;
+			const cleanup = (): void => {
 				this.#waiters.delete(check);
 				clearTimer(timer);
-				resolve(ok(watched()));
+				signal?.removeEventListener("abort", onAbort);
+			};
+			const finish = (): void => {
+				if (finished) return;
+				finished = true;
+				cleanup();
+				resolve(ok(rawWatched().map((w) => this.#reportInfo(w))));
+			};
+			const onAbort = (): void => {
+				if (finished) return;
+				finished = true;
+				cleanup();
+				resolve(ok([]));
 			};
 			const check = (): void => {
 				if (done()) finish();
 			};
 			const timer = setTimer(finish, timeoutMs);
+			signal?.addEventListener("abort", onAbort, { once: true });
 			this.#waiters.add(check);
 		});
 	}
@@ -274,6 +368,7 @@ export class Orchestrator {
 	#sendTo(worker: Worker, text: string): boolean {
 		// Folded first, as the window does: the reply that follows lands after it.
 		worker.view = foldMirror(worker.view, { kind: "mirror-user", text });
+		worker.version += 1;
 		const sent = this.#deps.send(worker.id, text);
 		this.#wake();
 		return sent;
@@ -284,6 +379,20 @@ export class Orchestrator {
 			if (worker.lead === lead && (worker.alias === id || worker.id === id)) return ok(worker);
 		}
 		return fail(404, `No worker ${id}. teezos list shows yours.`);
+	}
+
+	/** Info formatted for list/status/wait: full preview only when newly settled, compact otherwise. */
+	#reportInfo(w: Worker): WorkerInfo {
+		const info = this.#info(w);
+		if (w.closed) w.closedReported = true;
+		if (isSettled(info)) {
+			if (w.version > w.seenVersion) {
+				w.seenVersion = w.version;
+				return info;
+			}
+			return { ...info, compact: true };
+		}
+		return info;
 	}
 
 	#info(w: Worker): WorkerInfo {

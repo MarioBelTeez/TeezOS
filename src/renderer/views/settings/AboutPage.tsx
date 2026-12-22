@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bug, MessageCircle, Star } from "lucide-react";
+import { Bug, FolderOpen, MessageCircle, Star } from "lucide-react";
 import { useSettings } from "../../state/settings.ts";
 import { CREDITS, DISCORD_INVITE, GITHUB_REPO, bugReportUrl } from "../../../shared/about-links.ts";
 import { Section } from "./controls.tsx";
@@ -55,6 +55,15 @@ export function AboutPage(): React.JSX.Element {
 					<LinkButton icon={Star} label="Star on GitHub" hint={GITHUB_REPO} url={GITHUB_REPO} hot />
 					<LinkButton icon={MessageCircle} label="Send feedback" hint="Chat with the developer on Discord" url={DISCORD_INVITE} />
 					<LinkButton icon={Bug} label="Report a bug" hint="Opens a GitHub issue with your version filled in" url={bugUrl} />
+					<button
+						type="button"
+						onClick={() => void window.teez.app.openLogs()}
+						title="Open the folder containing main.log"
+						className="cut-corner flex items-center gap-2 border border-border bg-surface px-4 py-2 font-condensed text-xs uppercase tracking-wider text-text hover:border-red/60"
+					>
+						<FolderOpen size={14} />
+						Open logs folder
+					</button>
 				</div>
 
 				<dl className="mt-5 grid max-w-3xl grid-cols-[180px_1fr] gap-y-1 font-mono text-[11.5px]">

@@ -10,6 +10,44 @@ export type ChangelogEntry = { readonly version: string; readonly date: string; 
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
 	{
+		version: "1.1.0",
+		date: "2026-12-22",
+		sections: [
+			{
+				title: "Faster & lighter",
+				items: [
+					"Much faster startup: minified app and worker bundles and lazy-loaded Monaco, panels, Settings, onboarding, and math rendering (cutting startup JavaScript by 92%, from 11.5 MB to 882 KB).",
+					"Lower idle CPU/GPU in Brain: the vault graph now pauses its animation loop once settled and wakes on interaction.",
+				],
+			},
+			{
+				title: "Brain",
+				items: [
+					"New installs default to a \"TeezOS Brain\" folder and let you pick a custom folder name during setup. Existing setups keep their current folder untouched.",
+				],
+			},
+			{
+				title: "Chat & Orchestrator",
+				items: [
+					"Closing a working Claude tab now stops the Claude Code process immediately, and chats automatically recover and resume if the CLI exits unexpectedly.",
+					"Claude error cards now show the actual SDK error details; failed model or permission switches roll back with a toast; Bypass mode works reliably; reopening an already-open past session focuses its existing tab.",
+					"Orchestrator workers stay attached when switching a Lead's AI or role, and closing a Lead with running workers now asks whether to stop or keep them.",
+					"Added `teezos close ID` to close finished worker tabs and free slots; plan caps now refresh stale usage and check model-specific limits; workers never receive broader permissions than their Lead.",
+					"Orchestrator `wait`, `list`, and `status` avoid repeating seen worker replies, block cleanly while waiting on approvals, and cancel abandoned waits on disconnect.",
+				],
+			},
+			{
+				title: "Security & reliability",
+				items: [
+					"Clicking local or relative file links in chat and Brain now only opens safe document types inside your pinned workspaces or vault, and reveals other files in Explorer instead of running them.",
+					"Single-instance lock: launching TeezOS while already open now focuses the existing window.",
+					"Added automatic renderer crash recovery with loop protection, a scrubbed rotating log file (`main.log`), and an \"Open logs folder\" button in Settings → About.",
+					"Hardened Codex connections (split UTF-8 chunks, broken-pipe safety, failed startup cleanup, protocol decline shapes), absolute `git`/`node` resolution, window permission defaults, corrupt `connections.json` backup, and `GH_TOKEN` verification.",
+				],
+			},
+		],
+	},
+	{
 		version: "1.0.15",
 		date: "2026-12-22",
 		sections: [

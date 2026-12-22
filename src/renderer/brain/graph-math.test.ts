@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { approach, DEFAULT_GRAPH_ACCENT, FOLDER_COLORS, folderColor, graphLabelAlpha, inertiaStep, labelAlpha, nodeRadius, rgba, themedNodeColor, zoomAround } from "./graph-math.ts";
+import { approach, DEFAULT_GRAPH_ACCENT, FOLDER_COLORS, folderColor, graphLabelAlpha, inertiaStep, labelAlpha, nodeRadius, rgba, shouldKeepTicking, themedNodeColor, zoomAround } from "./graph-math.ts";
 
 describe("graphLabelAlpha", () => {
 	const plain = { hovered: false, neighbour: false, current: false, compact: false, k: 1, mode: "zoom" as const, nodeAlpha: 1 };
@@ -75,5 +75,34 @@ describe("graph theming", () => {
 	test("the default accent leaves the crimson graph exactly as it was", () => {
 		expect(themedNodeColor(FOLDER_COLORS["work"] as string, DEFAULT_GRAPH_ACCENT)).toBe("#e8002d");
 		expect(rgba(DEFAULT_GRAPH_ACCENT.redRgb, 0.7)).toBe("rgba(232,0,45,0.7)");
+	});
+});
+
+describe("shouldKeepTicking", () => {
+	const settled = {
+		simAlpha: 0.0005,
+		alphaMin: 0.001,
+		dragging: false,
+		zooming: false,
+		panning: false,
+		panVelocity: { x: 0, y: 0 },
+		alphaAnimating: false,
+	};
+
+	test("stops when simulation has cooled and no interaction or easing is active", () => {
+		expect(shouldKeepTicking(settled)).toBe(false);
+	});
+
+	test("keeps ticking while simulation alpha is at or above alphaMin", () => {
+		expect(shouldKeepTicking({ ...settled, simAlpha: 0.001 })).toBe(true);
+		expect(shouldKeepTicking({ ...settled, simAlpha: 0.25 })).toBe(true);
+	});
+
+	test("keeps ticking while dragging, zooming, panning, gliding, or fading node alphas", () => {
+		expect(shouldKeepTicking({ ...settled, dragging: true })).toBe(true);
+		expect(shouldKeepTicking({ ...settled, zooming: true })).toBe(true);
+		expect(shouldKeepTicking({ ...settled, panning: true })).toBe(true);
+		expect(shouldKeepTicking({ ...settled, panVelocity: { x: 0.2, y: 0 } })).toBe(true);
+		expect(shouldKeepTicking({ ...settled, alphaAnimating: true })).toBe(true);
 	});
 });

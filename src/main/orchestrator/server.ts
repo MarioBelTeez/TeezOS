@@ -50,7 +50,14 @@ function readBody(req: IncomingMessage): Promise<unknown> {
 const WORKER = /^[\w-]{1,80}$/;
 
 /** Routes one request for a known Lead. Exported for tests. */
-export async function route(orchestrator: Orchestrator, lead: string, method: string, path: string, body: unknown): Promise<Reply> {
+export async function route(
+	orchestrator: Orchestrator,
+	lead: string,
+	method: string,
+	path: string,
+	body: unknown,
+	signal?: AbortSignal,
+): Promise<Reply> {
 	const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
 	// The arguments as typed: the command (and an Antigravity Lead's PowerShell line) send these.
 	if (method === "POST" && path === "/run") {
@@ -60,7 +67,7 @@ export async function route(orchestrator: Orchestrator, lead: string, method: st
 		const call = argsToCall(list);
 		// Always 200, the failure in the body: Windows PowerShell 5.1 drops an error response's body.
 		if ("error" in call) return { status: 200, body: { text: `teezos: ${call.error}`, failed: true } };
-		const reply = await route(orchestrator, lead, call.method, call.path, call.body ?? {});
+		const reply = await route(orchestrator, lead, call.method, call.path, call.body ?? {}, signal);
 		return reply.status === 200 ? reply : { status: 200, body: { text: `teezos: ${reply.body.error ?? "failed"}`, failed: true } };
 	}
 	if (method === "GET" && path === "/status") return text(formatManifest(await orchestrator.status(lead)));
@@ -71,15 +78,15 @@ export async function route(orchestrator: Orchestrator, lead: string, method: st
 	if (method === "POST" && path === "/workers") {
 		const request = parseSpawn(body);
 		if (!request) return error(400, 'spawn needs --agent claude|codex|agy and a task: teezos spawn --agent claude "task"');
-		return fromResult(orchestrator.spawn(lead, request), (w) => `Started ${w.id}. It is open as a tab; teezos wait ${w.id} for its reply.\n${formatWorker(w)}`);
+		return fromResult(await orchestrator.spawn(lead, request), (w) => `Started ${w.id}. It is open as a tab; teezos wait ${w.id} for its reply.\n${formatWorker(w)}`);
 	}
 	if (method === "POST" && path === "/wait") {
 		const ids = Array.isArray(b["ids"]) ? b["ids"].filter((x): x is string => typeof x === "string" && WORKER.test(x)) : [];
 		const seconds = typeof b["timeout"] === "number" && Number.isFinite(b["timeout"]) ? Math.min(WAIT_MAX_S, Math.max(1, b["timeout"])) : WAIT_DEFAULT_S;
-		const result = await orchestrator.wait(lead, ids, seconds * 1000);
+		const result = await orchestrator.wait(lead, ids, seconds * 1000, signal);
 		return fromResult(result, (workers) => (workers.length > 0 ? formatWorkers(workers) : "Workers: none open."));
 	}
-	const match = /^\/workers\/([\w-]{1,80})(?:\/(message|stop))?$/.exec(path);
+	const match = /^\/workers\/([\w-]{1,80})(?:\/(message|stop|close))?$/.exec(path);
 	if (match) {
 		const id = match[1] as string;
 		const action = match[2];
@@ -87,9 +94,10 @@ export async function route(orchestrator: Orchestrator, lead: string, method: st
 		if (method === "POST" && action === "message") {
 			const message = b["text"];
 			if (typeof message !== "string" || !message.trim() || message.length > 20_000) return error(400, 'send needs a message: teezos send ID "message"');
-			return fromResult(orchestrator.message(lead, id, message.trim()), (w) => `Sent to ${w.id}. teezos wait ${w.id} for its reply.`);
+			return fromResult(await orchestrator.message(lead, id, message.trim()), (w) => `Sent to ${w.id}. teezos wait ${w.id} for its reply.`);
 		}
 		if (method === "POST" && action === "stop") return fromResult(orchestrator.stop(lead, id), (w) => `Stopped ${w.id}'s turn. Its tab stays open.`);
+		if (method === "POST" && action === "close") return fromResult(orchestrator.close(lead, id), (w) => `Closed ${w.id}.`);
 	}
 	return error(404, "Unknown command. teezos help lists them.");
 }
@@ -127,7 +135,13 @@ function runArgs(body: unknown): string[] | null {
 export function startOrchestratorServer(orchestrator: Orchestrator, connections?: ConnectionsApi, peek?: PeekApi): Promise<OrchestratorServer> {
 	let port = 0;
 	const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+		const ac = new AbortController();
+		res.on("close", () => {
+			if (!res.writableEnded) ac.abort();
+		});
+		req.on("aborted", () => ac.abort());
 		const send = (reply: Reply): void => {
+			if (res.writableEnded || res.destroyed) return;
 			const payload = JSON.stringify(reply.body);
 			res.writeHead(reply.status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
 			res.end(payload);
@@ -160,7 +174,7 @@ export function startOrchestratorServer(orchestrator: Orchestrator, connections?
 				const refusal = "Starting and steering workers only works in a Teez Orchestrator chat (set the chat's role to Orchestrator, left of the model picker). teezos tools lists the connections this chat can use.";
 				return send(path === "/run" ? { status: 200, body: { text: `teezos: ${refusal}`, failed: true } } : error(403, refusal));
 			}
-			send(await route(orchestrator, lead, req.method ?? "GET", path, body));
+			send(await route(orchestrator, lead, req.method ?? "GET", path, body, ac.signal));
 		} catch (cause) {
 			send(error(500, cause instanceof Error ? cause.message : "TeezOS could not do that."));
 		}

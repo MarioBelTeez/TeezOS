@@ -20,10 +20,12 @@ import {
 	inertiaStep,
 	nodeRadius,
 	rgba,
+	shouldKeepTicking,
 	themedNodeColor,
 	zoomAround,
 	type GraphAccent,
 } from "./graph-math.ts";
+import { THEME_EVENT } from "../theme.ts";
 
 /**
  * The vault as a graph: notes are dots sized by how many notes link to them,
@@ -121,6 +123,7 @@ export function Graph({
 	const physicsRef = useRef(physics ?? DEFAULT_PHYSICS);
 	physicsRef.current = physics ?? DEFAULT_PHYSICS;
 	const applyPhysics = useRef<(() => void) | null>(null);
+	const redrawRef = useRef<(() => void) | null>(null);
 
 	useEffect(() => {
 		const element = canvas.current;
@@ -192,6 +195,7 @@ export function Graph({
 			if (width <= 0 || height <= 0) return;
 			element.width = Math.max(1, Math.floor(width * ratio));
 			element.height = Math.max(1, Math.floor(height * ratio));
+			startLoop();
 		};
 
 		const charge = forceManyBody<GraphNode>().distanceMax(compact ? 300 : 600);
@@ -200,13 +204,14 @@ export function Graph({
 		const pullY = forceY<GraphNode>(0);
 
 		// The loop below ticks the simulation itself, so its own timer stays off.
+		// alphaTarget(0) lets the layout cool below alphaMin and go completely idle.
 		const simulation = forceSimulation<GraphNode>(nodes)
 			.force("charge", charge)
 			.force("link", linkForce)
 			.force("x", pullX)
 			.force("y", pullY)
 			.force("collide", forceCollide<GraphNode>().radius((n) => n.radius + 2))
-			.alphaTarget(0.02)
+			.alphaTarget(0)
 			.stop();
 
 		const configure = (): void => {
@@ -221,6 +226,7 @@ export function Graph({
 		applyPhysics.current = () => {
 			configure();
 			if (!dragging) simulation.alpha(Math.max(simulation.alpha(), 0.3));
+			startLoop();
 		};
 
 		if (warm) simulation.alpha(0.25);
@@ -352,12 +358,14 @@ export function Graph({
 			lastTime = now;
 
 			// Target zoom approach easing
+			let zooming = false;
 			if (Math.abs(view.k - targetK) > 0.0001) {
 				const nextK = approach(view.k, targetK, 18, dt);
 				const updated = zoomAround(view, zoomCursor, nextK);
 				view.x = updated.x;
 				view.y = updated.y;
 				view.k = updated.k;
+				zooming = Math.abs(view.k - targetK) > 0.0001;
 			} else if (view.k !== targetK) {
 				const updated = zoomAround(view, zoomCursor, targetK);
 				view.x = updated.x;
@@ -373,26 +381,48 @@ export function Graph({
 			}
 
 			// Per-node alpha easing
+			let alphaAnimating = false;
 			const lit = hovered ? neighbours.get(hovered.id) : null;
 			for (const node of nodes) {
 				const currentAlpha = nodeAlphas.get(node.id) ?? 1;
 				const isLit = hovered !== null && (node.id === hovered.id || (lit?.has(node.id) ?? false));
 				const targetAlpha = hovered === null ? 1 : isLit ? 1 : 0.15;
-				const nextAlpha = approach(currentAlpha, targetAlpha, 14, dt);
-				nodeAlphas.set(node.id, nextAlpha);
+				if (Math.abs(currentAlpha - targetAlpha) > 0.002) {
+					const nextAlpha = approach(currentAlpha, targetAlpha, 14, dt);
+					nodeAlphas.set(node.id, nextAlpha);
+					if (Math.abs(nextAlpha - targetAlpha) > 0.002) alphaAnimating = true;
+					else nodeAlphas.set(node.id, targetAlpha);
+				} else if (currentAlpha !== targetAlpha) {
+					nodeAlphas.set(node.id, targetAlpha);
+				}
 			}
 
-			simulation.tick();
+			if (dragging !== null || simulation.alpha() >= simulation.alphaMin()) {
+				simulation.tick();
+			}
 			draw();
 
-			rafId = requestAnimationFrame(tick);
+			if (
+				shouldKeepTicking({
+					simAlpha: simulation.alpha(),
+					alphaMin: simulation.alphaMin(),
+					dragging: dragging !== null,
+					zooming,
+					panning: isPanning,
+					panVelocity,
+					alphaAnimating,
+				})
+			) {
+				rafId = requestAnimationFrame(tick);
+			}
 		};
 
 		const startLoop = (): void => {
-			if (rafId !== null) return;
+			if (!isVisible || rafId !== null) return;
 			lastTime = performance.now();
 			rafId = requestAnimationFrame(tick);
 		};
+		redrawRef.current = startLoop;
 
 		const stopLoop = (): void => {
 			if (rafId !== null) {
@@ -411,6 +441,7 @@ export function Graph({
 				const p = toWorld(sx, sy);
 				dragging.fx = p.x;
 				dragging.fy = p.y;
+				startLoop();
 				return;
 			}
 			if (isPanning) {
@@ -428,12 +459,14 @@ export function Graph({
 				lastPointerX = sx;
 				lastPointerY = sy;
 				lastPointerTime = now;
+				startLoop();
 				return;
 			}
 			const next = hit(sx, sy);
 			if (next !== hovered) {
 				hovered = next;
 				element.style.cursor = next ? "pointer" : "grab";
+				startLoop();
 			}
 		};
 
@@ -454,12 +487,14 @@ export function Graph({
 			if (hitNode) {
 				dragging = hitNode;
 				simulation.alphaTarget(0.3);
+				simulation.alpha(Math.max(simulation.alpha(), 0.3));
 			} else {
 				isPanning = true;
 				lastPointerX = sx;
 				lastPointerY = sy;
 				lastPointerTime = performance.now();
 			}
+			startLoop();
 		};
 
 		const onUp = (event: PointerEvent): void => {
@@ -468,7 +503,8 @@ export function Graph({
 				dragging.fx = null;
 				dragging.fy = null;
 				dragging = null;
-				simulation.alphaTarget(0.02);
+				simulation.alphaTarget(0);
+				startLoop();
 			}
 			if (isPanning) {
 				isPanning = false;
@@ -476,6 +512,7 @@ export function Graph({
 				if (timeSinceMove > 70) {
 					panVelocity = { x: 0, y: 0 };
 				}
+				startLoop();
 			}
 			// Released last: the lostpointercapture that follows finds nothing left to cancel.
 			try {
@@ -492,7 +529,8 @@ export function Graph({
 				dragging.fx = null;
 				dragging.fy = null;
 				dragging = null;
-				simulation.alphaTarget(0.02);
+				simulation.alphaTarget(0);
+				startLoop();
 			}
 			if (isPanning) {
 				isPanning = false;
@@ -508,13 +546,17 @@ export function Graph({
 			zoomCursor = { x: sx, y: sy };
 			const factor = Math.exp(-event.deltaY * 0.0015);
 			targetK = Math.min(6, Math.max(0.15, targetK * factor));
+			startLoop();
 		};
 
 		const onLeave = (): void => {
 			if (hovered) {
 				hovered = null;
+				startLoop();
 			}
 		};
+
+		const onTheme = (): void => startLoop();
 
 		element.addEventListener("pointermove", onMove);
 		element.addEventListener("pointerdown", onDown);
@@ -523,6 +565,7 @@ export function Graph({
 		element.addEventListener("pointercancel", onCancel);
 		element.addEventListener("lostpointercapture", onCancel);
 		element.addEventListener("wheel", onWheel, { passive: false });
+		window.addEventListener(THEME_EVENT, onTheme);
 
 		const resizeObserver = new ResizeObserver(resize);
 		resizeObserver.observe(element);
@@ -550,8 +593,10 @@ export function Graph({
 				if (node.x !== undefined && node.y !== undefined) positions.current.set(node.id, { x: node.x, y: node.y });
 			}
 			applyPhysics.current = null;
+			redrawRef.current = null;
 			intersectionObserver.disconnect();
 			resizeObserver.disconnect();
+			window.removeEventListener(THEME_EVENT, onTheme);
 			element.removeEventListener("pointermove", onMove);
 			element.removeEventListener("pointerdown", onDown);
 			element.removeEventListener("pointerup", onUp);
@@ -565,6 +610,10 @@ export function Graph({
 	useEffect(() => {
 		applyPhysics.current?.();
 	}, [physics]);
+
+	useEffect(() => {
+		redrawRef.current?.();
+	}, [current]);
 
 	return <canvas ref={canvas} className="h-full w-full cursor-grab touch-none" />;
 }

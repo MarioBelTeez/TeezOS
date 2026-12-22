@@ -309,4 +309,55 @@ describe("CodexSession", () => {
 	test("no slash commands", async () => {
 		await expect(setup().session.commands()).resolves.toEqual([]);
 	});
+
+	test("a failed thread/start tears down the child so a later send starts a fresh one", async () => {
+		let attempt = 0;
+		const children: FakeCodex[] = [];
+		const events: UiEvent[] = [];
+		const spawn = vi.fn(() => {
+			attempt += 1;
+			const child = new FakeCodex(`thread-${attempt}`);
+			if (attempt === 1) {
+				// Intercept thread/start on the first child and fail it.
+				const orig = child.send.bind(child);
+				child.send = (message: unknown) => {
+					const m = message as { id?: number; result?: { thread?: unknown } };
+					if (m.result && "thread" in m.result) {
+						orig({ id: m.id, error: { code: -32000, message: "thread start failed" } });
+						return;
+					}
+					orig(message);
+				};
+			}
+			children.push(child);
+			return child as unknown as ChildLike;
+		});
+		const { session } = setup({ spawn, onEvent: (e) => events.push(e) });
+
+		session.send("first");
+		await flush();
+		expect(children).toHaveLength(1);
+		expect(children[0]!.kill).toHaveBeenCalledTimes(1);
+		expect(events).toContainEqual(expect.objectContaining({ kind: "run-error", reason: "codex-start" }));
+
+		session.send("second");
+		await flush();
+		expect(children).toHaveLength(2);
+		expect(children[1]!.requests("turn/start")).toHaveLength(1);
+	});
+
+	test("unsupported server requests get their protocol-specific decline shape", async () => {
+		const { session, child } = setup();
+		session.send("hi");
+		await flush();
+		child().send({ id: 101, method: "item/tool/requestUserInput", params: { questions: [] } });
+		child().send({ id: 102, method: "mcpServer/elicitation/request", params: { serverName: "demo" } });
+		child().send({ id: 103, method: "item/permissions/requestApproval", params: { permissions: {} } });
+		child().send({ id: 104, method: "item/tool/call", params: { name: "x" } });
+		await flush();
+		expect(child().answerTo(101)).toEqual({ id: 101, result: { answers: {} } });
+		expect(child().answerTo(102)).toEqual({ id: 102, result: { action: "decline", content: null, _meta: null } });
+		expect(child().answerTo(103)).toEqual({ id: 103, result: { permissions: {}, scope: "turn" } });
+		expect(child().answerTo(104)).toEqual({ id: 104, result: { contentItems: [], success: false } });
+	});
 });

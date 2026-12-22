@@ -20,6 +20,11 @@ import { useSettings } from "../state/settings.ts";
 import { useBrain } from "../state/brain.ts";
 import { useUi } from "../state/ui.ts";
 import { PanelAnimation } from "./PanelAnimation.tsx";
+import {
+	DEFAULT_BRAIN_FOLDER_NAME,
+	joinBrainPath,
+	validateBrainFolderName,
+} from "../../shared/brain-folder.ts";
 
 const USE_CASES = [
 	{
@@ -122,10 +127,16 @@ export function OnboardingModal({
 	const [brainMode, setBrainMode] = useState<"starter" | "existing">(
 		settings?.vaultPath ? "existing" : "starter",
 	);
-	const [starterDir, setStarterDir] = useState<string>("");
+	const [starterParentDir, setStarterParentDir] = useState<string>("");
+	const [starterName, setStarterName] = useState<string>(DEFAULT_BRAIN_FOLDER_NAME);
 	const [starterExists, setStarterExists] = useState<boolean>(false);
 	const [brainReadyPath, setBrainReadyPath] = useState<string | null>(settings?.vaultPath ?? null);
 	const [busy, setBusy] = useState<boolean>(false);
+
+	const nameCheck = validateBrainFolderName(starterName);
+	const starterPreviewPath = starterParentDir
+		? joinBrainPath(starterParentDir, nameCheck.ok ? nameCheck.name : starterName.trim() || DEFAULT_BRAIN_FOLDER_NAME)
+		: `~/${nameCheck.ok ? nameCheck.name : DEFAULT_BRAIN_FOLDER_NAME}`;
 
 	// Step 3: Optional personalization state
 	const [userName, setUserName] = useState<string>("");
@@ -134,7 +145,8 @@ export function OnboardingModal({
 
 	useEffect(() => {
 		void window.teez.brain.defaultStarterPath().then((info) => {
-			setStarterDir(info.path);
+			setStarterParentDir(info.parentDir);
+			setStarterName(info.folderName);
 			setStarterExists(info.exists);
 			if (info.exists) {
 				setBrainMode("existing");
@@ -148,19 +160,26 @@ export function OnboardingModal({
 	};
 
 	const handlePickStarterLocation = async (): Promise<void> => {
-		const chosen = await window.teez.brain.pickParentDir();
+		const chosen = await window.teez.brain.pickParentDir(starterName);
 		if (chosen) {
-			setStarterDir(chosen);
+			setStarterParentDir(chosen.parentDir);
+			setStarterName(chosen.folderName);
 			setStarterExists(false);
 		}
 	};
 
 	const handleCreateStarterBrain = async (): Promise<boolean> => {
+		const checked = validateBrainFolderName(starterName);
+		if (!checked.ok) {
+			toast(checked.reason, "error");
+			return false;
+		}
 		setBusy(true);
 		try {
 			const goals = [goal1.trim(), goal2.trim()].filter((g) => g.length > 0);
 			const res = await window.teez.brain.createStarter({
-				targetDir: starterDir || undefined,
+				parentDir: starterParentDir || undefined,
+				folderName: checked.name,
 				userName: userName.trim() || undefined,
 				goals: goals.length > 0 ? goals : undefined,
 				useCases: selectedUses,
@@ -426,25 +445,59 @@ export function OnboardingModal({
 
 							{brainMode === "starter" ? (
 								<div className="space-y-4 border border-border bg-surface/70 p-4">
-									<div className="flex flex-wrap items-center justify-between gap-3">
+									<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
 										<div>
-											<p className="font-condensed text-xs uppercase tracking-wider text-muted">
-												Starter Brain Location
-											</p>
-											<p className="mt-0.5 font-mono text-xs text-text">{starterDir || "~/TeezMind"}</p>
-											{starterExists ? (
-												<p className="mt-0.5 font-mono text-[10.5px] text-muted">
-													Folder already exists — existing notes will be preserved while missing starter files &amp; skills are added.
-												</p>
+											<label
+												htmlFor="onboarding-brain-name"
+												className="block font-condensed text-xs uppercase tracking-wider text-muted"
+											>
+												Brain Folder Name
+											</label>
+											<input
+												id="onboarding-brain-name"
+												type="text"
+												value={starterName}
+												onChange={(e) => {
+													setStarterName(e.target.value);
+													setStarterExists(false);
+												}}
+												placeholder={DEFAULT_BRAIN_FOLDER_NAME}
+												className={`mt-1 w-full border bg-bg px-2.5 py-1.5 font-mono text-xs text-text outline-none ${
+													nameCheck.ok ? "border-border focus:border-red-hot" : "border-red-hot"
+												}`}
+											/>
+											{!nameCheck.ok ? (
+												<p className="mt-1 font-mono text-[10.5px] text-red-hot">{nameCheck.reason}</p>
 											) : null}
 										</div>
-										<button
-											type="button"
-											onClick={() => void handlePickStarterLocation()}
-											className="cut-corner border border-border bg-bg px-3 py-1.5 font-condensed text-xs uppercase tracking-wider text-text hover:border-red/60"
-										>
-											Change Folder…
-										</button>
+										<div className="flex flex-col justify-between gap-1.5">
+											<p className="font-condensed text-xs uppercase tracking-wider text-muted">
+												Parent Location
+											</p>
+											<div className="flex items-center justify-between gap-2 border border-border bg-bg px-2.5 py-1">
+												<p className="truncate font-mono text-xs text-text" title={starterParentDir || "~"}>
+													{starterParentDir || "~"}
+												</p>
+												<button
+													type="button"
+													onClick={() => void handlePickStarterLocation()}
+													className="cut-corner shrink-0 border border-border bg-surface px-2.5 py-1 font-condensed text-[11px] uppercase tracking-wider text-text hover:border-red/60"
+												>
+													Change…
+												</button>
+											</div>
+										</div>
+									</div>
+
+									<div>
+										<p className="font-mono text-[11px] text-muted">
+											Will create: <span className="text-text">{starterPreviewPath}</span>
+										</p>
+										{starterExists ? (
+											<p className="mt-0.5 font-mono text-[10.5px] text-muted">
+												Folder already exists — existing notes will be preserved while missing starter files &amp; skills are added.
+											</p>
+										) : null}
 									</div>
 
 									<div className="border-t border-border pt-3">
@@ -674,7 +727,7 @@ export function OnboardingModal({
 						{step === 2 ? (
 							<button
 								type="button"
-								disabled={busy}
+								disabled={busy || (brainMode === "starter" && !nameCheck.ok)}
 								onClick={() => void handleStep2Continue()}
 								className="cut-corner btn-hot flex items-center gap-1.5 px-5 py-1.5 font-condensed text-xs uppercase tracking-wider text-white disabled:opacity-50"
 							>

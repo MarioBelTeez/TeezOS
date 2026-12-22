@@ -32,6 +32,8 @@ export type WorkerInfo = {
 	readonly error?: string;
 	/** Tools waiting for the user to allow in the worker's tab. */
 	readonly asking?: readonly string[];
+	/** Already reported to the Lead since it last changed: format as one line. */
+	readonly compact?: boolean;
 };
 
 export type SpawnRequest = {
@@ -54,6 +56,8 @@ export type ChatSpawned = {
 	readonly effort: string;
 	readonly title: string;
 	readonly task: string;
+	/** The Lead chat that spawned this worker, so the UI knows who owns it. */
+	readonly leadChatId?: string;
 };
 
 export type ProviderLine = {
@@ -79,7 +83,7 @@ export type Manifest = {
 const AGENT_NAME: Readonly<Record<AgentKind, string>> = { claude: "Claude Code", codex: "Codex (ChatGPT)", agy: "Antigravity (Gemini)" };
 
 const isText = (value: unknown): value is string => typeof value === "string";
-const MODEL = /^[\w.:-]{0,80}$/;
+const MODEL = /^(?:[A-Za-z0-9][\w.:-]{0,79})?$/;
 
 /** A `spawn` body, checked; null when it is not one. */
 export function parseSpawn(body: unknown): SpawnRequest | null {
@@ -181,6 +185,7 @@ export function formatManifest(m: Manifest): string {
 
 export function formatWorker(w: WorkerInfo, full = false): string {
 	const head = `[${w.id}] ${w.agent}${w.model ? `/${w.model}` : ""} · ${w.state} · ${w.title} (${w.workspace})`;
+	if (!full && w.compact) return head;
 	const parts = [head];
 	if (w.state === "waiting" && w.asking?.length) parts.push(`  waiting for the user to allow: ${w.asking.join(", ")} (in its tab)`);
 	if (w.state === "error" && w.error) parts.push(`  error: ${clip(w.error, 400)}`);
@@ -210,14 +215,16 @@ export function leadContext(how: { readonly cli: string } | { readonly powershel
 		"The user picked Teez Orchestrator for this chat tab in TeezOS. Do their tasks, and hand work to other AIs (Claude Code, Codex, Antigravity) when that helps, through the `teezos` command in your shell:",
 		"- `teezos status`: which AIs are ready, their models, how much of each plan is left, the workspaces and your open workers.",
 		'- `teezos spawn --agent claude|codex|agy [--model ID] [--effort LEVEL] [--workspace NAME] [--title "short name"] "task"`: starts a worker. It opens as a chat tab the user can watch and step into. Prints its id.',
-		"- `teezos wait [ID ...] [--timeout SECONDS]`: blocks until a worker has replied, needs the user, or failed (about 2 minutes at most per call; run it again to keep waiting).",
-		'- `teezos read ID` (full reply) · `teezos send ID "message"` (follow-up) · `teezos stop ID` · `teezos list`.',
+		"- `teezos wait [ID ...] [--timeout SECONDS]`: blocks until the first worker settles (replies, needs the user, fails, or closes) — up to " +
+			`${WAIT_MAX_S}s (default ${WAIT_DEFAULT_S}s; raise your shell timeout if needed). Loop \`wait\` for fan-out.`,
+		'- `teezos read ID` (full reply) · `teezos send ID "message"` (follow-up) · `teezos stop ID` (cancels turn, keeps tab open) · `teezos close ID` (closes tab, frees worker slot) · `teezos list`.',
 		"- `teezos chat`: the latest messages of the chat the user has in front, when it is another tab.",
 		"How to delegate well:",
 		"- Workers do not see this chat: write each task so it stands alone (goal, files, constraints, what to report back).",
+		"- All workers in a workspace share one working folder: give parallel writers disjoint files.",
 		"- Match the work to the AI: plenty of plan left and a fast model for reading, searching and simple edits; the strongest model, or you, for hard reasoning. Check `teezos status` before a large hand-off.",
 		"- A message may start with `[TeezOS usage note, not from the user: …]`: TeezOS adds it when a plan passes 80%, 90%, 100% or the user's cap. Take it into account for new workers; don't answer it. A worker refused for the cap means: pick another AI.",
-		"- Workers run with the user's default permissions, so one may stop to ask the user to allow a tool in its tab; `wait` says so. Tell the user when that happens.",
+		"- Workers run with the stricter of your current permission mode and the user's default, so one may stop to ask the user to allow a tool in its tab; `wait` says so. Tell the user when that happens.",
 		`- At most ${MAX_WORKERS} workers open at once. Do small things yourself; delegate when it saves your context or runs in parallel.`,
 		"- Check what a worker reports before you rely on it, then tell the user what was done.",
 		...access,
@@ -292,11 +299,60 @@ export function argsToCall(args: readonly string[]): ApiCall | { readonly error:
 			return id ? { method: "POST", path: worker("/message"), body: { text: rest.slice(1).join(" ") } } : { error: 'send needs a worker id: teezos send w1 "message"' };
 		case "stop":
 			return id ? { method: "POST", path: worker("/stop") } : { error: "stop needs a worker id: teezos stop w1" };
+		case "close":
+			return id ? { method: "POST", path: worker("/close") } : { error: "close needs a worker id: teezos close w1" };
 		default:
-			return { error: "Unknown command. Commands: status, spawn, wait, read, send, stop, list, chat." };
+			return { error: "Unknown command. Commands: status, spawn, wait, read, send, stop, close, list, chat." };
 	}
 }
 
 /** The one PowerShell line an Antigravity Lead runs per command; `ARGS` is a PowerShell array of the teezos arguments. */
 export const AGY_CALL =
-	"$ProgressPreference='SilentlyContinue'; try { [Console]::OutputEncoding=[Text.Encoding]::UTF8 } catch {}; $a=@(ARGS); try { (Invoke-RestMethod -Method Post -Uri \"$env:TEEZOS_URL/run\" -Headers @{Authorization=\"Bearer $env:TEEZOS_TOKEN\"} -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -InputObject @{args=$a})))).text } catch { $_.ErrorDetails.Message }";
+	"$ProgressPreference='SilentlyContinue'; try { [Console]::OutputEncoding=[Text.Encoding]::UTF8 } catch {}; $a=@(ARGS); try { (Invoke-RestMethod -Method Post -TimeoutSec 600 -Uri \"$env:TEEZOS_URL/run\" -Headers @{Authorization=\"Bearer $env:TEEZOS_TOKEN\"} -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -InputObject @{args=$a})))).text } catch { $_.ErrorDetails.Message }";
+
+/** Autonomy rank (0 = read-only, 4 = unrestricted) per agent permission mode. */
+const PERMISSION_RANK: Readonly<Record<AgentKind, readonly (readonly [string, number])[]>> = {
+	claude: [
+		["plan", 0],
+		["default", 1],
+		["acceptEdits", 2],
+		["auto", 3],
+		["bypassPermissions", 4],
+	],
+	agy: [
+		["plan", 0],
+		["ask", 1],
+		["accept-edits", 2],
+		["full-auto", 4],
+	],
+	codex: [
+		["ask", 1],
+		["auto-edit", 2],
+		["full-access", 4],
+	],
+};
+
+function rankOf(agent: AgentKind, mode: string): number {
+	return PERMISSION_RANK[agent].find(([m]) => m === mode)?.[1] ?? 1;
+}
+
+/**
+ * Returns the stricter of the Lead's current permission mode and the worker
+ * agent's default mode, mapped onto the worker agent's own mode vocabulary.
+ */
+export function capWorkerPermission(
+	leadAgent: AgentKind,
+	leadPermission: string,
+	workerAgent: AgentKind,
+	defaultWorkerPermission: string,
+): string {
+	const leadRank = rankOf(leadAgent, leadPermission);
+	const defaultRank = rankOf(workerAgent, defaultWorkerPermission);
+	if (defaultRank <= leadRank) return defaultWorkerPermission;
+	const modes = PERMISSION_RANK[workerAgent];
+	let best: readonly [string, number] | undefined;
+	for (const entry of modes) {
+		if (entry[1] <= leadRank && (!best || entry[1] > best[1])) best = entry;
+	}
+	return best ? best[0] : (modes[0]?.[0] ?? defaultWorkerPermission);
+}

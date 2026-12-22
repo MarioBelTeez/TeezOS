@@ -79,6 +79,8 @@ export type CreateChatRequest = {
 	readonly resume?: string;
 	/** "lead": a Teez Orchestrator chat, given the `teezos` command to start workers. "helper": the TeezAI Helper chat. */
 	readonly role?: "lead" | "helper";
+	/** When continuing a Lead chat (AI switch / resume), adopt its existing workers. */
+	readonly inheritLead?: string;
 };
 
 /** Subscribe to a channel; returns the unsubscribe function React needs. */
@@ -94,6 +96,15 @@ const teez = {
 			ipcRenderer.invoke("app:info"),
 		/** Start with Windows. Pass nothing to read; null in a dev run. */
 		loginItem: (enable?: boolean): Promise<boolean | null> => ipcRenderer.invoke("app:login-item", enable),
+		/** Open the app's logs folder in the system file manager. */
+		openLogs: (): Promise<void> => ipcRenderer.invoke("app:open-logs"),
+		/** Open or reveal a local/relative file link resolved against the active workspace or vault. */
+		openLocalLink: (request: {
+			readonly href: string;
+			readonly base: "workspace" | "vault";
+			readonly notePath?: string;
+			readonly reveal?: boolean;
+		}): Promise<void> => ipcRenderer.invoke("app:open-local-link", request),
 	},
 	/**
 	 * Voice: recordings transcribed in the main process (Groq Whisper), spoken
@@ -203,6 +214,8 @@ const teez = {
 		onRemote: (handler: (remote: ChatRemote) => void) => on("chat:remote", handler),
 		/** A worker the TeezAI Lead opened: it gets a tab like any chat. */
 		onSpawned: (handler: (spawned: ChatSpawned) => void) => on("chat:spawned", handler),
+		/** A chat closed by the main process (e.g. `teezos close ID`): drop its tab. */
+		onClosed: (handler: (chatId: string) => void) => on("chat:closed", handler),
 		/** A chat is waiting for a plan limit to reset, was resumed by itself, or its wait ended. */
 		onPause: (handler: (change: ChatPause) => void) => on("chat:pause", handler),
 		/** Cancel the chat's automatic continue. */
@@ -242,12 +255,21 @@ const teez = {
 		search: (query: string, deep: boolean): Promise<{ hits: BrainHit[]; engine: string }> =>
 			ipcRenderer.invoke("brain:search", query, deep),
 		openInObsidian: (path: string): Promise<void> => ipcRenderer.invoke("brain:open-in-obsidian", path),
-		defaultStarterPath: (): Promise<{ readonly path: string; readonly exists: boolean }> =>
-			ipcRenderer.invoke("brain:default-starter-path"),
+		defaultStarterPath: (): Promise<{
+			readonly parentDir: string;
+			readonly folderName: string;
+			readonly path: string;
+			readonly exists: boolean;
+		}> => ipcRenderer.invoke("brain:default-starter-path"),
 		pickExisting: (): Promise<{ readonly ok: true; readonly workspace: Workspace } | { readonly ok: false; readonly reason: string }> =>
 			ipcRenderer.invoke("brain:pick-existing"),
-		pickParentDir: (): Promise<string | null> => ipcRenderer.invoke("brain:pick-parent-dir"),
+		pickParentDir: (
+			folderName?: string,
+		): Promise<{ readonly parentDir: string; readonly folderName: string; readonly path: string } | null> =>
+			ipcRenderer.invoke("brain:pick-parent-dir", folderName),
 		createStarter: (options: {
+			readonly parentDir?: string | undefined;
+			readonly folderName?: string | undefined;
 			readonly targetDir?: string | undefined;
 			readonly userName?: string | undefined;
 			readonly goals?: readonly string[] | undefined;

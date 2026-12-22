@@ -1,3 +1,4 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -92,4 +93,13 @@ describe("ConnectionManager with a real stdio MCP server", () => {
 		const result = await manager.test("echo");
 		expect(result.failed).toBe(true);
 	}, 60_000);
+
+	it("moves a damaged connections.json aside as .corrupt instead of silently discarding it", () => {
+		const file = join(dir, "broken.json");
+		writeFileSync(file, "{ not valid json", "utf8");
+		const manager = new ConnectionManager(file, memorySecrets());
+		expect(manager.list()).toEqual([]);
+		expect(existsSync(file)).toBe(false);
+		expect(readFileSync(`${file}.corrupt`, "utf8")).toBe("{ not valid json");
+	});
 });

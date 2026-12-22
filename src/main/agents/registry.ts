@@ -125,11 +125,12 @@ export class ChatRegistry {
 	}
 
 	/** The chat's options follow the switch, so anything reading them later (a /btw) sees the model in use. */
-	setModel(chatId: string, model: string): Promise<void> {
+	async setModel(chatId: string, model: string): Promise<void> {
 		const entry = this.#chats.get(chatId);
-		if (!entry) return Promise.resolve();
-		this.#chats.set(chatId, { ...entry, options: { ...entry.options, model } });
-		return entry.session.setModel(model);
+		if (!entry) return;
+		await entry.session.setModel(model);
+		const current = this.#chats.get(chatId);
+		if (current) this.#chats.set(chatId, { ...current, options: { ...current.options, model } });
 	}
 
 	/** Called with the id of every chat closed from now on; returns the unsubscribe. */
@@ -138,15 +139,20 @@ export class ChatRegistry {
 		return () => this.#closeListeners.delete(listener);
 	}
 
-	setEffort(chatId: string, effort: string): Promise<void> {
+	async setEffort(chatId: string, effort: string): Promise<void> {
 		const entry = this.#chats.get(chatId);
-		if (!entry) return Promise.resolve();
-		this.#chats.set(chatId, { ...entry, options: { ...entry.options, effort } });
-		return entry.session.setEffort(effort);
+		if (!entry) return;
+		await entry.session.setEffort(effort);
+		const current = this.#chats.get(chatId);
+		if (current) this.#chats.set(chatId, { ...current, options: { ...current.options, effort } });
 	}
 
-	setPermissionMode(chatId: string, mode: string): Promise<void> {
-		return this.#chats.get(chatId)?.session.setPermissionMode(mode) ?? Promise.resolve();
+	async setPermissionMode(chatId: string, mode: string): Promise<void> {
+		const entry = this.#chats.get(chatId);
+		if (!entry) return;
+		await entry.session.setPermissionMode(mode);
+		const current = this.#chats.get(chatId);
+		if (current) this.#chats.set(chatId, { ...current, options: { ...current.options, permission: mode } });
 	}
 
 	/** The agent's session id for a chat; "" when it has none yet or the chat is gone. */

@@ -1,5 +1,5 @@
 import { describe, test, expect } from "vitest";
-import { resolveUpdateConfig, isGithubToken, checkReleaseAccess } from "./update-config.ts";
+import { resolveUpdateConfig, resolveVerifiedUpdateConfig, isGithubToken, checkReleaseAccess } from "./update-config.ts";
 import type { UpdateEnvironment } from "./update-config.ts";
 
 /**
@@ -35,9 +35,9 @@ describe("resolveUpdateConfig", () => {
 		expect(config).toEqual({ enabled: true, token: "ghp_from_env" });
 	});
 
-	test("GH_TOKEN works too, for a shell that already has one", () => {
+	test("GH_TOKEN is marked as coming from the general environment", () => {
 		const config = resolveUpdateConfig(environment({ env: { GH_TOKEN: "ghp_shell" } }));
-		expect(config).toEqual({ enabled: true, token: "ghp_shell" });
+		expect(config).toEqual({ enabled: true, token: "ghp_shell", fromGeneralEnv: true });
 	});
 
 	test("the app's own variable wins over the general one", () => {
@@ -140,5 +140,23 @@ describe("checkReleaseAccess", () => {
 			throw new Error("getaddrinfo ENOTFOUND api.github.com");
 		});
 		expect(result).toEqual({ ok: false, message: expect.stringMatching(/ENOTFOUND/) });
+	});
+});
+
+describe("resolveVerifiedUpdateConfig", () => {
+	test("ignores a general GH_TOKEN that fails checkReleaseAccess and falls back to anonymous", async () => {
+		const config = await resolveVerifiedUpdateConfig(
+			environment({ env: { GH_TOKEN: "ghp_broad_classic" } }),
+			async () => ({ ok: false, message: "classic repo scope" }),
+		);
+		expect(config).toEqual({ enabled: true, token: "" });
+	});
+
+	test("accepts a general GH_TOKEN that passes checkReleaseAccess", async () => {
+		const config = await resolveVerifiedUpdateConfig(
+			environment({ env: { GH_TOKEN: "github_pat_readonly" } }),
+			async () => ({ ok: true }),
+		);
+		expect(config).toEqual({ enabled: true, token: "github_pat_readonly" });
 	});
 });

@@ -37,6 +37,8 @@ export type Chat = ChatView & {
 	readonly createdAt: number;
 	/** Opened by a Teez Orchestrator chat (a worker). */
 	readonly byLead?: boolean;
+	/** The Lead chat that currently owns this worker, if any. */
+	readonly leadChatId?: string;
 	/** A Teez Orchestrator chat: it can start workers with the `teezos` command. */
 	readonly lead?: boolean;
 };
@@ -54,6 +56,8 @@ export type OpenChatOptions = {
 	readonly prefill?: string;
 	/** Teez Orchestrator: an ordinary tab that also gets the `teezos` command to start workers. */
 	readonly lead?: boolean;
+	/** When continuing an existing Lead chat, adopt its workers. */
+	readonly inheritLead?: string;
 	/** The TeezAI Helper's chat: no tab, it lives in the Helper drawer or panel. */
 	readonly helper?: boolean;
 };
@@ -67,6 +71,8 @@ type ChatsState = {
 	readonly helperChatId: string | null;
 	/** A worker the Lead opened: a tab at the end, not brought to the front. */
 	readonly handleSpawned: (spawned: ChatSpawned) => void;
+	/** A chat closed by the main process (e.g. `teezos close ID`). */
+	readonly handleClosed: (chatId: string) => void;
 	readonly openChat: (workspaceId: string, options?: OpenChatOptions) => Promise<string | null>;
 	readonly ensureChat: (workspaceId: string) => Promise<string | null>;
 	readonly activate: (workspaceId: string, chatId: string) => void;
@@ -136,6 +142,7 @@ export const useChats = create<ChatsState>((set, get) => {
 				effort,
 				...(options.resume ? { resume: options.resume } : {}),
 				...(options.lead ? { role: "lead" as const } : options.helper ? { role: "helper" as const } : {}),
+				...(options.inheritLead ? { inheritLead: options.inheritLead } : {}),
 			});
 			if (!chatId) return null;
 
@@ -169,8 +176,14 @@ export const useChats = create<ChatsState>((set, get) => {
 				return chatId;
 			}
 			const order = get().orderByWorkspace[workspaceId] ?? [];
+			const nextChats: Record<string, Chat> = { ...get().chats, [chatId]: chat };
+			if (options.lead && options.inheritLead) {
+				for (const [id, existing] of Object.entries(nextChats)) {
+					if (existing.leadChatId === options.inheritLead) nextChats[id] = { ...existing, leadChatId: chatId };
+				}
+			}
 			set({
-				chats: { ...get().chats, [chatId]: chat },
+				chats: nextChats,
 				activeByWorkspace: { ...get().activeByWorkspace, [workspaceId]: chatId },
 				orderByWorkspace: {
 					...get().orderByWorkspace,
@@ -226,21 +239,29 @@ export const useChats = create<ChatsState>((set, get) => {
 		},
 
 		setModel: (chatId, model) => {
-			void window.teez.chat.setModel(chatId, model);
-			update(chatId, (chat) => ({
-				...chat,
-				...addNotice(chat, `Model: ${model || "default"}`),
-				model,
-			}));
+			const previous = get().chats[chatId]?.model;
+			if (previous === undefined) return;
+			update(chatId, (chat) => ({ ...chat, model }));
+			window.teez.chat.setModel(chatId, model).then(
+				() => update(chatId, (chat) => (chat.model === model ? { ...chat, ...addNotice(chat, `Model: ${model || "default"}`) } : chat)),
+				() => {
+					update(chatId, (chat) => (chat.model === model ? { ...chat, model: previous } : chat));
+					useUi.getState().toast("Could not change the model of that chat.", "error");
+				},
+			);
 		},
 
 		setPermission: (chatId, permission) => {
-			void window.teez.chat.setPermission(chatId, permission);
-			update(chatId, (chat) => ({
-				...chat,
-				...addNotice(chat, `Permissions: ${permission}`),
-				permission,
-			}));
+			const previous = get().chats[chatId]?.permission;
+			if (previous === undefined) return;
+			update(chatId, (chat) => ({ ...chat, permission }));
+			window.teez.chat.setPermission(chatId, permission).then(
+				() => update(chatId, (chat) => (chat.permission === permission ? { ...chat, ...addNotice(chat, `Permissions: ${permission}`) } : chat)),
+				() => {
+					update(chatId, (chat) => (chat.permission === permission ? { ...chat, permission: previous } : chat));
+					useUi.getState().toast("Could not change the permissions of that chat.", "error");
+				},
+			);
 		},
 
 		setEffort: (chatId, effort) => {
@@ -258,6 +279,12 @@ export const useChats = create<ChatsState>((set, get) => {
 			window.teez.chat.close(chatId);
 			const chats = { ...get().chats };
 			delete chats[chatId];
+			for (const [id, existing] of Object.entries(chats)) {
+				if (existing.leadChatId === chatId) {
+					const { leadChatId: _, ...rest } = existing;
+					chats[id] = rest;
+				}
+			}
 			const activeByWorkspace = { ...get().activeByWorkspace };
 			if (chat && activeByWorkspace[chat.workspaceId] === chatId) {
 				delete activeByWorkspace[chat.workspaceId];
@@ -269,6 +296,35 @@ export const useChats = create<ChatsState>((set, get) => {
 					}
 				: get().orderByWorkspace;
 			set({ chats, activeByWorkspace, orderByWorkspace, ...(get().helperChatId === chatId ? { helperChatId: null } : {}) });
+		},
+
+		handleClosed: (chatId) => {
+			const chat = get().chats[chatId];
+			closed.add(chatId);
+			if (!chat) return;
+			const chats = { ...get().chats };
+			delete chats[chatId];
+			for (const [id, existing] of Object.entries(chats)) {
+				if (existing.leadChatId === chatId) {
+					const { leadChatId: _, ...rest } = existing;
+					chats[id] = rest;
+				}
+			}
+			const prevOrder = get().orderByWorkspace[chat.workspaceId] ?? [];
+			const nextOrder = prevOrder.filter((id) => id !== chatId);
+			const activeByWorkspace = { ...get().activeByWorkspace };
+			if (activeByWorkspace[chat.workspaceId] === chatId) {
+				const idx = prevOrder.indexOf(chatId);
+				const neighbour = nextOrder[idx] ?? nextOrder[idx - 1];
+				if (neighbour) activeByWorkspace[chat.workspaceId] = neighbour;
+				else delete activeByWorkspace[chat.workspaceId];
+			}
+			set({
+				chats,
+				activeByWorkspace,
+				orderByWorkspace: { ...get().orderByWorkspace, [chat.workspaceId]: nextOrder },
+				...(get().helperChatId === chatId ? { helperChatId: null } : {}),
+			});
 		},
 
 		handleEvent: ({ chatId, event }) => {
@@ -310,6 +366,7 @@ export const useChats = create<ChatsState>((set, get) => {
 				title: spawned.title,
 				createdAt: Date.now(),
 				byLead: true,
+				...(spawned.leadChatId ? { leadChatId: spawned.leadChatId } : {}),
 			};
 			const order = get().orderByWorkspace[spawned.workspaceId] ?? [];
 			set({

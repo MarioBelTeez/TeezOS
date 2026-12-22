@@ -3,6 +3,7 @@ import { readFile, stat } from "node:fs/promises";
 import { listAllFiles } from "./index.ts";
 import { SAFE_GIT } from "./git.ts";
 import { resolveInsideReal } from "./guard.ts";
+import { locateGit } from "../system/which.ts";
 
 /**
  * Search inside the files of a workspace. `git grep` where there is a
@@ -31,8 +32,10 @@ function gitGrep(root: string, query: string, options: SearchOptions): Promise<S
 		"-e",
 		query,
 	];
+	const gitBin = locateGit();
+	if (!gitBin) return Promise.resolve(null);
 	return new Promise((resolve) => {
-		execFile("git", args, { cwd: root, maxBuffer: 32 * 1024 * 1024, timeout: 20_000, windowsHide: true, encoding: "utf8" }, (error, stdout) => {
+		execFile(gitBin, args, { cwd: root, maxBuffer: 32 * 1024 * 1024, timeout: 20_000, windowsHide: true, encoding: "utf8" }, (error, stdout) => {
 			// Exit code 1 means "no match", which is an answer, not a failure.
 			if (error && (error as { code?: unknown }).code !== 1) return resolve(null);
 			const hits: SearchHit[] = [];

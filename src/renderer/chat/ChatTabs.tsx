@@ -51,6 +51,18 @@ export function ChatTabs({
 
 	const closeTab = (chat: Chat): void => {
 		if (chat.running && !window.confirm(`“${chat.title}” is still working. Close it and stop the turn?`)) return;
+		const runningWorkers = chat.lead
+			? Object.values(useChats.getState().chats).filter((c) => c.leadChatId === chat.chatId && c.running)
+			: [];
+		if (runningWorkers.length > 0) {
+			const n = runningWorkers.length;
+			const stopWorkers = window.confirm(
+				`“${chat.title}” has ${n} running ${n === 1 ? "worker" : "workers"}. Stop ${n === 1 ? "it" : "them"} too?\n\nOK stops ${n === 1 ? "the worker" : "them"}; Cancel keeps ${n === 1 ? "it" : "them"} running as normal tabs.`,
+			);
+			if (stopWorkers) {
+				for (const w of runningWorkers) useChats.getState().stop(w.chatId);
+			}
+		}
 		// Closing the tab in front of you shows its neighbour rather than a
 		// fresh chat; the panel opens a new one only when none is left.
 		const index = tabs.findIndex((t) => t.chatId === chat.chatId);
@@ -65,6 +77,21 @@ export function ChatTabs({
 		if (list.length === 0) return;
 		const working = list.filter((c) => c.running).length;
 		if (working > 0 && !window.confirm(`${working === 1 ? "One of these chats is" : `${working} of these chats are`} still working. Close them and stop the turn?`)) return;
+		const closingIds = new Set(list.map((c) => c.chatId));
+		const closingLeads = new Set(list.filter((c) => c.lead).map((c) => c.chatId));
+		const runningWorkers =
+			closingLeads.size > 0
+				? Object.values(useChats.getState().chats).filter((c) => c.leadChatId && closingLeads.has(c.leadChatId) && !closingIds.has(c.chatId) && c.running)
+				: [];
+		if (runningWorkers.length > 0) {
+			const n = runningWorkers.length;
+			const stopWorkers = window.confirm(
+				`Closed Orchestrator tab(s) have ${n} running ${n === 1 ? "worker" : "workers"}. Stop ${n === 1 ? "it" : "them"} too?\n\nOK stops ${n === 1 ? "the worker" : "them"}; Cancel keeps ${n === 1 ? "it" : "them"} running as normal tabs.`,
+			);
+			if (stopWorkers) {
+				for (const w of runningWorkers) useChats.getState().stop(w.chatId);
+			}
+		}
 		for (const c of list) useChats.getState().close(c.chatId);
 		activate(workspace.id, keep.chatId);
 	};

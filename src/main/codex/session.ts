@@ -50,6 +50,22 @@ type Decision = { readonly decision: "accept" | "decline" };
 const DECLINE: Decision = { decision: "decline" };
 const ACCEPT: Decision = { decision: "accept" };
 
+/** Right-shaped refusal for each server→client request type TeezOS does not display a card for. */
+function declineFor(method: string): unknown {
+	switch (method) {
+		case "item/tool/requestUserInput":
+			return { answers: {} };
+		case "mcpServer/elicitation/request":
+			return { action: "decline", content: null, _meta: null };
+		case "item/permissions/requestApproval":
+			return { permissions: {}, scope: "turn" };
+		case "item/tool/call":
+			return { contentItems: [], success: false };
+		default:
+			return DECLINE;
+	}
+}
+
 function isBag(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -219,6 +235,10 @@ export class CodexSession implements AgentSession {
 			this.#emit({ kind: "session-ready", sessionId: this.#threadId, model: this.#model, permissionMode: this.#permission, toolCount: 0, cwd: this.#deps.cwd, slashCommands: [] });
 			return true;
 		} catch (error) {
+			if (this.#rpc === rpc) this.#rpc = null;
+			if (this.#child === child) this.#child = null;
+			rpc.close();
+			(this.#deps.killTree ?? defaultKillTree)(child);
 			this.#emit({ kind: "run-error", sessionId: this.#threadId, reason: "codex-start", message: error instanceof Error ? error.message : String(error) });
 			return false;
 		}
@@ -242,7 +262,7 @@ export class CodexSession implements AgentSession {
 
 	async #onServerRequest(method: string, params: unknown): Promise<unknown> {
 		// After Stop or close nothing new runs: answer at once, never show a card.
-		if (this.#disposed || this.#stopping || !isBag(params)) return DECLINE;
+		if (this.#disposed || this.#stopping || !isBag(params)) return declineFor(method);
 		if (method === "item/commandExecution/requestApproval") {
 			return this.#ask("Bash", { command: String(params["command"] ?? ""), cwd: String(params["cwd"] ?? "") });
 		}
@@ -251,8 +271,8 @@ export class CodexSession implements AgentSession {
 			if (this.#permission === "auto-edit" && this.#allInside(changes)) return ACCEPT;
 			return this.#ask("Edit", fileChangeInput(changes) ?? { item: String(params["itemId"] ?? "") });
 		}
-		// Anything else that asks for permission (or input) is refused: TeezOS has no card for it.
-		return DECLINE;
+		// Anything else that asks for permission (or input) is refused with the shape its protocol expects.
+		return declineFor(method);
 	}
 
 	#allInside(changes: unknown): boolean {

@@ -287,6 +287,7 @@ export function firstRunWorkspaces(deps: {
 	const api = deps.platform === "win32" ? path.win32 : path.posix;
 	const candidates = [
 		["TeezMind"],
+		["TeezOS Brain"],
 		["Projects", "teezai"],
 	];
 	const result: Workspace[] = [];

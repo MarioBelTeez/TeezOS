@@ -7,6 +7,12 @@ import { createStarterBrain, personalizeStarterBrain } from "../brain/starter.ts
 import { invalidateVault, readNote, scanVault } from "../brain/vault.ts";
 import { searchBrain } from "../brain/search.ts";
 import { resolveInsideReal } from "../workspace/guard.ts";
+import {
+	DEFAULT_BRAIN_FOLDER_NAME,
+	resolvePickedStarterTarget,
+	resolveStarterDefaultTarget,
+	validateBrainFolderName,
+} from "../../shared/brain-folder.ts";
 
 /** Brain over IPC: the vault's index, one note, search, "open in Obsidian", and first-run Starter Brain setup. */
 export function registerBrainIpc(
@@ -62,8 +68,7 @@ export function registerBrainIpc(
 	});
 
 	ipcMain.handle("brain:default-starter-path", () => {
-		const target = path.join(homedir(), "TeezMind");
-		return { path: target, exists: existsSync(target) };
+		return resolveStarterDefaultTarget({ home: homedir(), isDirectory: existsSync });
 	});
 
 	ipcMain.handle("brain:pick-existing", async () => {
@@ -82,7 +87,7 @@ export function registerBrainIpc(
 		}
 	});
 
-	ipcMain.handle("brain:pick-parent-dir", async () => {
+	ipcMain.handle("brain:pick-parent-dir", async (_event, folderName: unknown) => {
 		const window = getWindow();
 		const options = { title: "Choose where to create your Starter Brain", properties: ["openDirectory" as const] };
 		const result = window
@@ -90,12 +95,23 @@ export function registerBrainIpc(
 			: await dialog.showOpenDialog(options);
 		const [folder] = result.filePaths;
 		if (result.canceled || !folder) return null;
-		return path.basename(folder).toLowerCase() === "teezmind" ? folder : path.join(folder, "TeezMind");
+		const desired = isText(folderName) ? folderName : DEFAULT_BRAIN_FOLDER_NAME;
+		return resolvePickedStarterTarget(folder, desired);
 	});
 
 	ipcMain.handle("brain:create-starter", (_event, raw: unknown) => {
 		const bag = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
-		const targetDir = isText(bag["targetDir"]) && bag["targetDir"].trim() ? bag["targetDir"].trim() : path.join(homedir(), "TeezMind");
+		let targetDir: string;
+		if (isText(bag["folderName"])) {
+			const checked = validateBrainFolderName(bag["folderName"]);
+			if (!checked.ok) return { ok: false as const, reason: checked.reason };
+			const parent = isText(bag["parentDir"]) && bag["parentDir"].trim() ? bag["parentDir"].trim() : homedir();
+			targetDir = path.join(parent, checked.name);
+		} else if (isText(bag["targetDir"]) && bag["targetDir"].trim()) {
+			targetDir = bag["targetDir"].trim();
+		} else {
+			targetDir = path.join(homedir(), DEFAULT_BRAIN_FOLDER_NAME);
+		}
 		const userName = isText(bag["userName"]) ? bag["userName"] : undefined;
 		const goals = Array.isArray(bag["goals"]) ? bag["goals"].filter(isText) : undefined;
 		const useCases = Array.isArray(bag["useCases"]) ? bag["useCases"].filter(isText) : undefined;

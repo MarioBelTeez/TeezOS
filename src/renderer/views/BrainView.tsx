@@ -5,7 +5,7 @@ import { safeMarkdownUrl } from "../../shared/safe-url.ts";
 import { normalizeMathDelimiters, REMARK_MATH_OPTIONS } from "../../shared/math.ts";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
+import { useKatexPlugin } from "../katex.ts";
 import {
 	ArrowLeft,
 	ArrowRight,
@@ -57,7 +57,7 @@ export function BrainView(): React.JSX.Element {
 	if (!settings?.vaultPath) {
 		return (
 			<div className="flex flex-1 items-center justify-center font-mono text-xs text-muted">
-				No vault found. Pin your TeezMind folder and it becomes the Brain.
+				No vault found. Pin your Brain folder and it becomes the Brain.
 			</div>
 		);
 	}
@@ -313,52 +313,86 @@ function Reader(): React.JSX.Element {
 					))}
 				</div>
 				<div className="prose-teez prose-note mt-6">
-					<Markdown
-						remarkPlugins={[remarkGfm, [remarkMath, REMARK_MATH_OPTIONS], remarkObsidian]}
-						rehypePlugins={[[rehypeKatex, { strict: false }]]}
-						urlTransform={urlTransform}
-						components={{
-							a: ({ href, children, className }) => {
-								if (href?.startsWith(WIKILINK_PREFIX)) {
-									let target: string;
-									try {
-										target = decodeURIComponent(href.slice(WIKILINK_PREFIX.length));
-									} catch {
-										// A malformed escape in a note must not blank the whole window.
-										target = href.slice(WIKILINK_PREFIX.length);
-									}
-									const bare = target.split("#")[0]?.trim() ?? "";
-									const outgoing = note.outgoing.find((o) => o.target === bare);
-									const unresolved = outgoing?.kind === "missing";
-									return (
-										<a
-											href="#"
-											className={`${className ?? "wikilink"}${unresolved ? " unresolved" : ""}`}
-											title={outgoing?.path ?? target}
-											onClick={(event) => {
-												event.preventDefault();
-												void openLink(target).then((ok) => {
-													if (!ok) useUi.getState().toast(`No note called "${bare}" yet.`);
-												});
-											}}
-										>
-											{children}
-										</a>
-									);
-								}
-								return (
-									<a href={href} target="_blank" rel="noreferrer">
-										{children}
-									</a>
-								);
-							},
-						}}
-					>
-						{normalizeMathDelimiters(note.body)}
-					</Markdown>
+					<BrainMarkdown body={note.body} notePath={note.meta.path} outgoing={note.outgoing} openLink={openLink} />
 				</div>
 			</article>
 		</div>
+	);
+}
+
+function BrainMarkdown({
+	body,
+	notePath,
+	outgoing,
+	openLink,
+}: {
+	readonly body: string;
+	readonly notePath: string;
+	readonly outgoing: readonly { readonly target: string; readonly kind: string; readonly path: string | null }[];
+	readonly openLink: (target: string) => Promise<boolean>;
+}): React.JSX.Element {
+	const normalized = useMemo(() => normalizeMathDelimiters(body), [body]);
+	const katex = useKatexPlugin(normalized.includes("$$"));
+
+	return (
+		<Markdown
+			remarkPlugins={katex ? [remarkGfm, [remarkMath, REMARK_MATH_OPTIONS], remarkObsidian] : [remarkGfm, remarkObsidian]}
+			rehypePlugins={katex ? [[katex, { strict: false }]] : []}
+			urlTransform={urlTransform}
+			components={{
+				a: ({ href, children, className }) => {
+					if (href?.startsWith(WIKILINK_PREFIX)) {
+						let target: string;
+						try {
+							target = decodeURIComponent(href.slice(WIKILINK_PREFIX.length));
+						} catch {
+							// A malformed escape in a note must not blank the whole window.
+							target = href.slice(WIKILINK_PREFIX.length);
+						}
+						const bare = target.split("#")[0]?.trim() ?? "";
+						const match = outgoing.find((o) => o.target === bare);
+						const unresolved = match?.kind === "missing";
+						return (
+							<a
+								href="#"
+								className={`${className ?? "wikilink"}${unresolved ? " unresolved" : ""}`}
+								title={match?.path ?? target}
+								onClick={(event) => {
+									event.preventDefault();
+									void openLink(target).then((ok) => {
+										if (!ok) useUi.getState().toast(`No note called "${bare}" yet.`);
+									});
+								}}
+							>
+								{children}
+							</a>
+						);
+					}
+					return (
+						<a
+							href={href}
+							target="_blank"
+							rel="noreferrer"
+							onClick={(event) => {
+								const trimmed = href?.trim() ?? "";
+								if (!trimmed || trimmed.startsWith("#") || /^(?:https?|mailto):/i.test(trimmed)) return;
+								event.preventDefault();
+								void window.teez?.app?.openLocalLink({
+									href: trimmed,
+									base: "vault",
+									notePath,
+									reveal: event.shiftKey,
+								});
+							}}
+						>
+							{children}
+						</a>
+					);
+				},
+			}}
+		>
+			{normalized}
+		</Markdown>
 	);
 }
 

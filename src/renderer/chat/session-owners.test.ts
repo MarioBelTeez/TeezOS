@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { sessionOwners } from "./session-owners.ts";
+import { sessionOwner, sessionOwners } from "./session-owners.ts";
 
 const S = "11111111-1111-4111-8111-111111111111";
 const chat = (chatId: string, over: Partial<{ workspaceId: string; agent: string; sessionId: string; running: boolean }> = {}) => ({
@@ -24,5 +24,12 @@ describe("sessionOwners", () => {
 		const chats = [chat("a", { workspaceId: "w2" }), chat("b", { agent: "agy" }), chat("c", { sessionId: "" })];
 		expect(sessionOwners(chats, "w1", S)).toEqual({ busy: false, idle: [] });
 		expect(sessionOwners([chat("c", { sessionId: "" })], "w1", "")).toEqual({ busy: false, idle: [] });
+	});
+
+	test("sessionOwner finds an existing tab whether idle or busy", () => {
+		expect(sessionOwner([chat("a", { running: true })], "w1", S)).toBe("a");
+		expect(sessionOwner([chat("b", { running: false })], "w1", S)).toBe("b");
+		expect(sessionOwner([chat("a", { workspaceId: "w2" })], "w1", S)).toBeNull();
+		expect(sessionOwner([chat("a")], "w1", "")).toBeNull();
 	});
 });

@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { scanVault, slugPath } from "./vault.ts";
+import { locateNode } from "../system/which.ts";
 
 /**
  * Search the vault the way the agents do: through QMD, the same index Claude's
@@ -60,9 +61,11 @@ function cleanSnippet(snippet: string): string {
 }
 
 function runQmd(qmd: string, vaultRoot: string, args: readonly string[], timeout: number): Promise<string | null> {
+	const nodeBin = locateNode();
+	if (!nodeBin) return Promise.resolve(null);
 	return new Promise((resolve) => {
 		execFile(
-			process.platform === "win32" ? "node.exe" : "node",
+			nodeBin,
 			[qmd, "--index", qmdIndexName(vaultRoot), ...args],
 			{ cwd: vaultRoot, timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true, encoding: "utf8" },
 			(error, stdout) => resolve(error ? null : stdout),

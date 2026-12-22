@@ -133,6 +133,7 @@ describe("teezos command against the orchestrator server", () => {
 
 		expect((await teezos(["stop", "w1"])).out).toContain("Stopped w1");
 		expect((await teezos(["list"])).out).toContain("[w1]");
+		expect((await teezos(["close", "w1"])).out).toContain("Closed w1");
 	});
 
 	it("explains a bad spawn and an unknown worker", async () => {
@@ -141,6 +142,24 @@ describe("teezos command against the orchestrator server", () => {
 		expect(bad.err).toContain("spawn needs --agent claude|codex|agy");
 		const missing = await teezos(["read", "w42"]);
 		expect(missing.err).toContain("No worker w42");
+	});
+
+	it("cancels an abandoned wait when the client disconnects", async () => {
+		const spawned = await teezos(["spawn", "--agent", "claude", "long wait"]);
+		expect(spawned.code).toBe(0);
+		const match = /Started (w\d+)/.exec(spawned.out);
+		const id = match?.[1] ?? "w2";
+		const ac = new AbortController();
+		const req = fetch(`${server.url}/wait`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+			body: JSON.stringify({ ids: [id], timeout: 60 }),
+			signal: ac.signal,
+		}).catch(() => undefined);
+		setTimeout(() => ac.abort(), 150);
+		await req;
+		// Server stays healthy and responsive after the aborted wait.
+		expect((await teezos(["close", id])).out).toContain(`Closed ${id}`);
 	});
 });
 

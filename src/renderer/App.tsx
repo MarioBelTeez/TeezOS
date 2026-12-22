@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { claudeUsageOf } from "./state/usage-event.ts";
 import { MotionConfig } from "framer-motion";
 import type { TeezApi, ClaudeStatus } from "../preload/index.ts";
@@ -15,8 +15,8 @@ import { treeWants, useAgentTree } from "./state/agent-tree.ts";
 import { sampleAgentTree } from "./agents/sample.ts";
 import { TitleBar } from "./shell/TitleBar.tsx";
 import { ActivityBar } from "./shell/ActivityBar.tsx";
-import { HelperDrawer } from "./helper/HelperDrawer.tsx";
 import { toggleHelper } from "./helper/actions.ts";
+import { useHelper } from "./helper/helper.ts";
 import { StatusBar } from "./shell/StatusBar.tsx";
 import { ContextMenu, Toasts } from "./shell/Overlays.tsx";
 import { Palette } from "./shell/Palette.tsx";
@@ -26,10 +26,26 @@ import { installVoice } from "./voice/controller.ts";
 import { installUniversalMenu } from "./shell/install-universal-menu.ts";
 import { cycleDesk, newDesk, openWorkspace, revealPanel, showView, switchDesk, togglePanel } from "./shell/dock-actions.ts";
 import { Desk } from "./shell/Desk.tsx";
-import { SettingsView } from "./views/SettingsView.tsx";
-import { OnboardingModal } from "./onboarding/OnboardingModal.tsx";
-import { WhatsNew, checkWhatsNewOnStart } from "./shell/WhatsNew.tsx";
 import { VIEW_IDS, VIEW_MODULE } from "../shared/views.ts";
+
+const SettingsView = lazy(() => import("./views/SettingsView.tsx").then((m) => ({ default: m.SettingsView })));
+const OnboardingModal = lazy(() => import("./onboarding/OnboardingModal.tsx").then((m) => ({ default: m.OnboardingModal })));
+const WhatsNew = lazy(() => import("./shell/WhatsNew.tsx").then((m) => ({ default: m.WhatsNew })));
+const HelperDrawer = lazy(() => import("./helper/HelperDrawer.tsx").then((m) => ({ default: m.HelperDrawer })));
+
+function HelperDrawerHost(): React.JSX.Element | null {
+	const open = useHelper((s) => s.open);
+	const [mounted, setMounted] = useState(open);
+	useEffect(() => {
+		if (open && !mounted) setMounted(true);
+	}, [open, mounted]);
+	if (!mounted) return null;
+	return (
+		<Suspense fallback={null}>
+			<HelperDrawer />
+		</Suspense>
+	);
+}
 import { isModuleEnabled } from "../shared/modules.ts";
 import { isSettingsPage } from "./views/settings/nav.ts";
 import { wireBrowser } from "./browser/open.ts";
@@ -131,7 +147,9 @@ function Shell(): React.JSX.Element {
 	useEffect(() => {
 		if (onboardingCompleted === undefined || whatsNewChecked.current) return;
 		whatsNewChecked.current = true;
-		void checkWhatsNewOnStart(onboardingCompleted).catch(() => undefined);
+		void import("./shell/WhatsNew.tsx")
+			.then((m) => m.checkWhatsNewOnStart(onboardingCompleted))
+			.catch(() => undefined);
 	}, [onboardingCompleted]);
 
 	useEffect(() => {
@@ -174,6 +192,7 @@ function Shell(): React.JSX.Element {
 		const offApproval = window.teez.chat.onApproval((envelope) => useChats.getState().handleApproval(envelope));
 		const offRemote = window.teez.chat.onRemote((remote) => useChats.getState().handleRemote(remote));
 		const offSpawned = window.teez.chat.onSpawned((spawned) => useChats.getState().handleSpawned(spawned));
+		const offClosed = window.teez.chat.onClosed((chatId) => useChats.getState().handleClosed(chatId));
 		// The chat in front (the active desk's active tab), so the TeezAI Helper can read it with `teezos chat`.
 		let focused: string | null | undefined;
 		const reportFocus = (): void => {
@@ -219,6 +238,7 @@ function Shell(): React.JSX.Element {
 			offApproval();
 			offRemote();
 			offSpawned();
+			offClosed();
 			offFocusChats();
 			offFocusSettings();
 			offPause();
@@ -322,10 +342,12 @@ function Shell(): React.JSX.Element {
 					<Desk />
 					{view === "settings" ? (
 						<div className="absolute inset-0 z-20 flex bg-bg">
-							<SettingsView />
+							<Suspense fallback={<div className="flex flex-1 bg-bg" />}>
+								<SettingsView />
+							</Suspense>
 						</div>
 					) : null}
-					<HelperDrawer />
+					<HelperDrawerHost />
 				</main>
 			</div>
 			<StatusBar />
@@ -333,9 +355,15 @@ function Shell(): React.JSX.Element {
 			<ContextMenu />
 			<Toasts />
 			{dialog === "onboarding" ? (
-				<OnboardingModal onClose={() => useUi.getState().setDialog(null)} />
+				<Suspense fallback={null}>
+					<OnboardingModal onClose={() => useUi.getState().setDialog(null)} />
+				</Suspense>
 			) : null}
-			{dialog === "whats-new" ? <WhatsNew onClose={() => useUi.getState().setDialog(null)} /> : null}
+			{dialog === "whats-new" ? (
+				<Suspense fallback={null}>
+					<WhatsNew onClose={() => useUi.getState().setDialog(null)} />
+				</Suspense>
+			) : null}
 		</div>
 	);
 }

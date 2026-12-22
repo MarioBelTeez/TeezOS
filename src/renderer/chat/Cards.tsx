@@ -1,9 +1,9 @@
-import { memo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
 import { normalizeMathDelimiters, REMARK_MATH_OPTIONS } from "../../shared/math.ts";
+import { useKatexPlugin } from "../katex.ts";
 import { safeMarkdownUrl } from "../../shared/safe-url.ts";
 import { AlertTriangle, Check, CircleDot, Copy, Loader2, ShieldAlert, X } from "lucide-react";
 import type { Card, ToolStep } from "./reduce.ts";
@@ -49,13 +49,26 @@ function FullInput({ input }: { readonly input: Readonly<Record<string, unknown>
  * A web link from an answer opens in the Browser panel when it is on.
  * Shift+click is left to the window, which sends it to the system browser
  * (src/main/index.ts); so are links when the browser module is off.
+ * Local `file://` and relative links go through the main-process allowlist
+ * so relative paths resolve against the workspace (never the app folder) and
+ * executables are revealed rather than run.
  */
 function openLink(event: React.MouseEvent<HTMLAnchorElement>, href: string | undefined): void {
-	if (!href || !/^https?:\/\//i.test(href) || href.length > 2048) return;
-	if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.button !== 0) return;
-	if (!browserEnabled()) return;
+	if (!href) return;
+	const trimmed = href.trim();
+	if (!trimmed || trimmed.startsWith("#")) return;
+	if (/^https?:\/\//i.test(trimmed)) {
+		if (trimmed.length > 2048) return;
+		if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.button !== 0) return;
+		if (!browserEnabled()) return;
+		event.preventDefault();
+		openInBrowser(trimmed);
+		return;
+	}
+	if (/^mailto:/i.test(trimmed)) return;
+	// file:// or relative path: resolve against the active workspace in main.
 	event.preventDefault();
-	openInBrowser(href);
+	void window.teez?.app?.openLocalLink({ href: trimmed, base: "workspace", reveal: event.shiftKey });
 }
 
 /** A code box with a Copy button pinned to its corner, so it stays put while the code scrolls. */
@@ -80,11 +93,14 @@ function CodeBox({ children }: { readonly children?: React.ReactNode }): React.J
 }
 
 export const MarkdownText = memo(function MarkdownText({ text }: { readonly text: string }) {
+	const normalized = useMemo(() => normalizeMathDelimiters(text), [text]);
+	const hasMath = normalized.includes("$$");
+	const katex = useKatexPlugin(hasMath);
 	return (
 		<div className="prose-teez">
 			<Markdown
-				remarkPlugins={[remarkGfm, [remarkMath, REMARK_MATH_OPTIONS]]}
-				rehypePlugins={[[rehypeKatex, { strict: false }]]}
+				remarkPlugins={katex ? [remarkGfm, [remarkMath, REMARK_MATH_OPTIONS]] : [remarkGfm]}
+				rehypePlugins={katex ? [[katex, { strict: false }]] : []}
 				urlTransform={safeMarkdownUrl}
 				components={{
 					pre: ({ children }) => <CodeBox>{children}</CodeBox>,
@@ -95,7 +111,7 @@ export const MarkdownText = memo(function MarkdownText({ text }: { readonly text
 					),
 				}}
 			>
-				{normalizeMathDelimiters(text)}
+				{normalized}
 			</Markdown>
 		</div>
 	);

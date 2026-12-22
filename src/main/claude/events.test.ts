@@ -184,6 +184,23 @@ describe("EventConverter — noise and failures", () => {
 		expect(events[0]).toMatchObject({ kind: "run-error", reason: "error_max_turns" });
 	});
 
+	test("a failed result joins SDK errors[] into the error card message", () => {
+		const converter = new EventConverter();
+		const [event] = converter.push({
+			type: "result",
+			subtype: "error_during_execution",
+			session_id: "11111111-2222-3333-4444-555555555555",
+			duration_ms: 500,
+			is_error: true,
+			errors: ["Session file locked", "Could not resume conversation"],
+		});
+		expect(event).toMatchObject({
+			kind: "run-error",
+			reason: "error_during_execution",
+			message: "Session file locked\nCould not resume conversation",
+		});
+	});
+
 	test("a tool result marked is_error is reported as a failed tool call", () => {
 		const converter = new EventConverter();
 		const events = converter.push({

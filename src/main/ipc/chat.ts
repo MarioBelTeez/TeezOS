@@ -18,7 +18,7 @@ import { isSupportedCodex, parseCodexVersion, resolveCodex } from "../codex/loca
 import { codexStatus, probeCodex, readCodexUsage, readCodexVersion } from "../codex/status.ts";
 import { execFileSync } from "node:child_process";
 import type { ClaudeUsage, CodexUsage } from "../../shared/usage.ts";
-import { overCap, planWindows, usageNotice, type PlanAgent, type PlanUsage } from "../../shared/plan-headroom.ts";
+import { capUsedPct, isModelOverCap, planWindows, usageNotice, type PlanAgent, type PlanUsage } from "../../shared/plan-headroom.ts";
 import { findTranscriptFile } from "../sessions/transcript-file.ts";
 import { validateImages } from "../../shared/images.ts";
 import { isEffort } from "../../shared/effort.ts";
@@ -37,7 +37,7 @@ import { formatPeek } from "../../shared/peek.ts";
 import { installCli, leadEnv, type CliPaths } from "../orchestrator/cli.ts";
 import { CLAUDE_CHOICES, claudeChoicesFrom, type ModelChoice } from "../../shared/models.ts";
 import { listClaudeModels, type ModelsQueryFn } from "../claude/models.ts";
-import { AGY_CALL, helperContext, leadContext, type Manifest } from "../../shared/orchestrator.ts";
+import { AGY_CALL, capWorkerPermission, helperContext, leadContext, type Manifest } from "../../shared/orchestrator.ts";
 import { connectionsContext } from "../../shared/connections.ts";
 import type { ConnectionManager } from "../connections/manager.ts";
 import { checkClaude } from "../agents/setup.ts";
@@ -420,7 +420,7 @@ export function registerChatIpc(
 		agy: ["ask", "plan", "accept-edits", "full-auto"],
 		codex: CODEX_PERMISSION_MODES,
 	};
-	const MODEL = /^[\w.:-]{0,80}$/;
+	const MODEL = /^(?:[A-Za-z0-9][\w.:-]{0,79})?$/;
 	const SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 	/** Opens a chat from checked input; anything missing or invalid takes the user's defaults. */
@@ -487,39 +487,66 @@ export function registerChatIpc(
 		return { claudeUsage, agyUsage, codexUsage: codex };
 	};
 	// The plans' latest figures, for the Lead's usage notes and the user's cap.
-	// Refreshed in the background at most once a minute, so a send never waits on agy or Codex.
+	// Refreshed in the background for usage notes, and awaited when stale (>60 s) before spawning/messaging a worker.
 	let planSnapshot: PlanUsage | null = null;
 	let planAt = 0;
+	let planInFlight: Promise<PlanUsage | null> | null = null;
+	const fetchFreshPlan = (): Promise<PlanUsage | null> => {
+		planInFlight ??= leadUsage()
+			.then(
+				(u) => {
+					planSnapshot = u;
+					planAt = Date.now();
+					return u;
+				},
+				() => planSnapshot,
+			)
+			.finally(() => {
+				planInFlight = null;
+			});
+		return planInFlight;
+	};
 	const refreshPlan = (): void => {
-		if (Date.now() - planAt < 60_000) return;
-		planAt = Date.now();
-		void leadUsage().then(
-			(u) => {
-				planSnapshot = u;
-			},
-			() => undefined,
-		);
+		if (planSnapshot && Date.now() - planAt < 60_000) return;
+		void fetchFreshPlan();
+	};
+	const ensureFreshPlan = (): Promise<PlanUsage | null> => {
+		if (planSnapshot && Date.now() - planAt < 60_000) return Promise.resolve(planSnapshot);
+		return fetchFreshPlan();
+	};
+	const checkWorkerCap = async (agent: PlanAgent, model: string): Promise<string | null> => {
+		const keep = store.get().modules.chat.planKeep;
+		if (capUsedPct(keep) === null) return null;
+		const snap = await ensureFreshPlan();
+		if (snap && isModelOverCap(snap, agent, model, keep)) {
+			return `The user keeps ${keep}% of each plan and ${agent}${model ? `/${model}` : ""} is past it. Pick another AI (teezos status) or wait for its reset.`;
+		}
+		return null;
 	};
 	/** Per Lead chat: the band each plan window was last announced at. */
 	const announcedBands = new Map<string, Map<string, number>>();
 
 	const orchestrator = new Orchestrator({
-		create: (options: WorkerCreate) => {
-			refreshPlan();
-			const keep = store.get().modules.chat.planKeep;
-			if (planSnapshot && overCap(planWindows(planSnapshot), keep).includes(options.agent as PlanAgent)) {
-				return { error: `The user keeps ${keep}% of each plan and ${options.agent} is past it. Pick another AI (teezos status) or wait for its reset.` };
-			}
-			// A Lead cannot pick a worker's permission: workers get what the user set for new chats.
+		create: async (options: WorkerCreate) => {
+			const fallback = agentDefaults(options.agent, store.get().agent);
+			const effectiveModel = options.model || fallback.model;
+			const capError = await checkWorkerCap(options.agent, effectiveModel);
+			if (capError) return { error: capError };
+			// Workers get the stricter of their Lead's current mode and the user's default for that agent.
+			const leadOpts = options.lead ? registry.options(options.lead) : undefined;
+			const permission = leadOpts
+				? capWorkerPermission(leadOpts.agent, leadOpts.permission, options.agent, fallback.permission)
+				: fallback.permission;
 			// A worker can use the connections too (the server is running: its Lead opened it).
 			const token = serverUrl && cli && (connections?.enabled().length ?? 0) > 0 ? orchestrator.newToken(false) : null;
 			const env = token && serverUrl && cli ? leadEnv(process.env, serverUrl, token, cli.dir, delimiter) : undefined;
-			const made = openChat({ ...options }, { role: "worker", allowPermission: false, ...(env ? { env } : {}) });
+			const made = openChat({ ...options, permission }, { role: "worker", allowPermission: true, ...(env ? { env } : {}) });
 			if (made && token) orchestrator.bindLead(token, made.chatId);
 			if (!made) return { error: "That workspace is gone." };
 			if (!registry.has(made.chatId)) return { error: `The ${options.agent} worker could not start. Is it installed and signed in? (teezos status)` };
 			return made;
 		},
+		checkCap: (agent, model) => checkWorkerCap(agent, model || agentDefaults(agent, store.get().agent).model),
 		send: (chatId, text) => {
 			const context = contextOf(chatId);
 			if (context) track(presence?.tracker.sent(chatId, context.agent, context.workspace));
@@ -527,6 +554,11 @@ export function registerChatIpc(
 			return registry.send(chatId, text);
 		},
 		stop: (chatId) => void registry.stop(chatId),
+		close: (chatId) => {
+			registry.close(chatId);
+			track(presence?.tracker.closed(chatId));
+			send("chat:closed", chatId);
+		},
 		workspaces: () => store.get().workspaces.map((w) => ({ id: w.id, name: w.name })),
 		workspaceOf: (chatId) => registry.options(chatId)?.workspaceId,
 		providers: readProviders,
@@ -599,6 +631,11 @@ export function registerChatIpc(
 		}
 		const made = openChat(r, { ...(lead ? { role: "lead" as const } : helper ? { role: "helper" as const } : {}), ...(env ? { env } : {}) });
 		if (made && token) orchestrator.bindLead(token, made.chatId);
+		if (made && lead && isText(r["inheritLead"]) && r["inheritLead"]) {
+			orchestrator.adopt(r["inheritLead"], made.chatId);
+			const prevBands = announcedBands.get(r["inheritLead"]);
+			if (prevBands) announcedBands.set(made.chatId, new Map(prevBands));
+		}
 		return made?.chatId ?? null;
 	});
 
@@ -713,8 +750,10 @@ export function registerChatIpc(
 	});
 
 	ipcMain.handle("chat:set-permission", (_event, chatId: unknown, mode: unknown) => {
-		if (isText(chatId) && isText(mode)) return registry.setPermissionMode(chatId, mode);
-		return undefined;
+		if (!isText(chatId) || !isText(mode)) throw new Error("Invalid permission request.");
+		const agent = registry.options(chatId)?.agent;
+		if (!agent || !PERMISSIONS[agent].includes(mode)) throw new Error(`Unsupported permission mode: ${mode}`);
+		return registry.setPermissionMode(chatId, mode);
 	});
 
 	ipcMain.handle("chat:commands", (_event, chatId: unknown) => {

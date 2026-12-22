@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { capUsedPct, overCap, planWindows, usageNotice } from "./plan-headroom.ts";
+import { capUsedPct, isModelOverCap, overCap, planWindows, usageNotice, windowsForModel } from "./plan-headroom.ts";
 
 const w = (pct: number) => ({ pct, resetsAt: null });
 const usage = (claudeWeek: number, codex5h: number) =>
@@ -46,5 +46,48 @@ describe("overCap / capUsedPct", () => {
 		expect(capUsedPct(undefined)).toBeNull();
 		expect(overCap(usage(85, 10), 20)).toEqual(["claude"]);
 		expect(overCap(usage(85, 90), null)).toEqual([]);
+	});
+
+	test("treats windows whose resetsAt has already passed as 0%", () => {
+		const now = 1_700_000_000_000;
+		const expired = { pct: 95, resetsAt: now - 1000 };
+		const active = { pct: 95, resetsAt: now + 60_000 };
+		const u = {
+			claudeUsage: { fiveHour: expired, weekly: { pct: 10, resetsAt: null }, weeklyOpus: null, weeklySonnet: null, models: [] },
+			agyUsage: { geminiFiveHour: active, geminiWeekly: null, argonWeekly: null, thirdPartyFiveHour: null, thirdPartyWeekly: null },
+			codexUsage: null,
+		};
+		expect(overCap(planWindows(u, now), 20)).toEqual(["agy"]);
+		expect(isModelOverCap(u, "claude", "opus", 20, now)).toBe(false);
+		expect(isModelOverCap(u, "agy", "gemini-3", 20, now)).toBe(true);
+	});
+
+	test("maps requested models to their specific windows (opus, sonnet, argon, 3p)", () => {
+		const now = 1_700_000_000_000;
+		const u = {
+			claudeUsage: {
+				fiveHour: w(20),
+				weekly: w(20),
+				weeklyOpus: w(90),
+				weeklySonnet: w(15),
+				models: [],
+			},
+			agyUsage: {
+				geminiFiveHour: w(10),
+				geminiWeekly: w(10),
+				argonWeekly: w(88),
+				thirdPartyFiveHour: w(92),
+				thirdPartyWeekly: w(10),
+			},
+			codexUsage: { fiveHour: w(30), weekly: w(40) },
+		};
+		// Claude Opus is over 80% via weeklyOpus; Sonnet is not.
+		expect(isModelOverCap(u, "claude", "claude-opus-5", 20, now)).toBe(true);
+		expect(isModelOverCap(u, "claude", "claude-sonnet-5", 20, now)).toBe(false);
+		// Antigravity: Gemini is under, Argon is over via argonWeekly, Claude-on-agy is over via 3p.
+		expect(isModelOverCap(u, "agy", "gemini-3-flash", 20, now)).toBe(false);
+		expect(isModelOverCap(u, "agy", "argon-preview", 20, now)).toBe(true);
+		expect(isModelOverCap(u, "agy", "claude-sonnet-4-5", 20, now)).toBe(true);
+		expect(windowsForModel(u, "agy", "gpt-oss-120b", now).map((x) => x.key)).toEqual(["agy-3p-5h", "agy-3p-week"]);
 	});
 });

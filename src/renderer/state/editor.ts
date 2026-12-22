@@ -1,5 +1,21 @@
 import { create } from "zustand";
-import { monaco } from "../editor/monaco.ts";
+import type * as Monaco from "monaco-editor";
+
+type MonacoModule = typeof import("../editor/monaco.ts");
+let monacoModule: MonacoModule | null = null;
+let monacoPromise: Promise<MonacoModule> | null = null;
+
+/** Loads Monaco on demand so the editor core stays off the startup path. */
+function loadMonaco(): Promise<MonacoModule> {
+	if (monacoModule) return Promise.resolve(monacoModule);
+	if (!monacoPromise) {
+		monacoPromise = import("../editor/monaco.ts").then((mod) => {
+			monacoModule = mod;
+			return mod;
+		});
+	}
+	return monacoPromise;
+}
 
 /**
  * Open files per workspace. The text lives in Monaco models (one per file,
@@ -66,13 +82,15 @@ export function modelKey(workspaceId: string, path: string): string {
 	return `${workspaceId}::${path}`;
 }
 
-export function modelUri(workspaceId: string, path: string): monaco.Uri {
+export function modelUri(workspaceId: string, path: string): Monaco.Uri {
+	if (!monacoModule) throw new Error("Monaco is not loaded yet");
 	// The path's extension in the URI is how Monaco picks the language.
-	return monaco.Uri.from({ scheme: "teez", authority: workspaceId, path: `/${path}` });
+	return monacoModule.monaco.Uri.from({ scheme: "teez", authority: workspaceId, path: `/${path}` });
 }
 
-export function getModel(workspaceId: string, path: string): monaco.editor.ITextModel | null {
-	return monaco.editor.getModel(modelUri(workspaceId, path));
+export function getModel(workspaceId: string, path: string): Monaco.editor.ITextModel | null {
+	if (!monacoModule) return null;
+	return monacoModule.monaco.editor.getModel(modelUri(workspaceId, path));
 }
 
 function parentOf(path: string): string {
@@ -141,6 +159,7 @@ export const useEditor = create<EditorState>((set, get) => {
 			if (!file.ok) {
 				tab = { path, kind: "error", dirty: false, preview: false, diff: false, error: file.reason };
 			} else if (file.kind === "text") {
+				const { monaco } = await loadMonaco();
 				const uri = modelUri(workspaceId, path);
 				const model = monaco.editor.getModel(uri) ?? monaco.editor.createModel(file.content, undefined, uri);
 				if (model.getValue() !== file.content) model.setValue(file.content);

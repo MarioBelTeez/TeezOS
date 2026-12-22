@@ -31,6 +31,8 @@ export default defineConfig({
 		// The dev server also serves the worker, so it patches phonemizer too.
 		plugins: [react(), tailwindcss(), espeakLanguages(here, { strict: false })],
 		build: {
+			minify: "esbuild",
+			cssMinify: true,
 			rollupOptions: { input: resolve(here, "src/renderer/index.html") },
 		},
 		// The Kokoro worker's eSpeak NG learns Italian and French (scripts/vite-espeak-languages.ts).

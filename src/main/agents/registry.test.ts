@@ -209,4 +209,24 @@ describe("ChatRegistry — plan usage", () => {
 		expect(session.setEffort).toHaveBeenCalledWith("max");
 		expect(registry.options(chatId)?.effort).toBe("max");
 	});
+
+	test("a permission switch reaches the session and updates the chat's options", async () => {
+		const session = fakeSession();
+		const registry = new ChatRegistry(() => session, { event: () => undefined, approval: () => undefined });
+		const chatId = registry.create(options);
+		await registry.setPermissionMode(chatId, "acceptEdits");
+		expect(session.setPermissionMode).toHaveBeenCalledWith("acceptEdits");
+		expect(registry.options(chatId)?.permission).toBe("acceptEdits");
+	});
+
+	test("a rejected permission or model switch leaves the chat's options unchanged", async () => {
+		const session = fakeSession();
+		session.setPermissionMode = vi.fn(() => Promise.reject(new Error("refused")));
+		session.setModel = vi.fn(() => Promise.reject(new Error("unknown model")));
+		const registry = new ChatRegistry(() => session, { event: () => undefined, approval: () => undefined });
+		const chatId = registry.create({ ...options, model: "opus", permission: "default" });
+		await expect(registry.setPermissionMode(chatId, "bypassPermissions")).rejects.toThrow("refused");
+		await expect(registry.setModel(chatId, "bad")).rejects.toThrow("unknown model");
+		expect(registry.options(chatId)).toMatchObject({ model: "opus", permission: "default" });
+	});
 });
