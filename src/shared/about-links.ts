@@ -45,4 +45,7 @@ export const CREDITS: readonly { readonly name: string; readonly what: string; r
 	{ name: "Zustand", what: "State", url: "https://zustand.docs.pmnd.rs" },
 	{ name: "obsidian-skills", what: "Brain skills", url: "https://github.com/kepano/obsidian-skills" },
 	{ name: "QMD", what: "Brain search", url: "https://github.com/tobi/qmd" },
+	{ name: "Kokoro", what: "Local voice, Apache-2.0", url: "https://huggingface.co/hexgrad/Kokoro-82M" },
+	{ name: "eSpeak NG", what: "Kokoro pronunciation, GPL-3.0", url: "https://github.com/espeak-ng/espeak-ng" },
+	{ name: "ONNX Runtime", what: "Runs the voice model", url: "https://onnxruntime.ai" },
 ];

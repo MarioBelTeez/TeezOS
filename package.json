@@ -33,6 +33,10 @@
       {
         "from": "resources/watch",
         "to": "watch"
+      },
+      {
+        "from": "THIRD-PARTY-NOTICES.md",
+        "to": "THIRD-PARTY-NOTICES.md"
       }
     ],
     "asarUnpack": [

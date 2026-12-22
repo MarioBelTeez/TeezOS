@@ -1,0 +1,30 @@
+# Third-party notices
+
+TeezOS's own code is MIT licensed (see `LICENSE`). It ships with open-source
+components under their own licences; the full list is in Settings → About →
+Credits. One of them carries obligations worth stating plainly:
+
+## eSpeak NG (GPL-3.0-or-later)
+
+The experimental **Kokoro** voice (Settings → Chat → Voice) turns text into
+pronunciation symbols with the `phonemizer` package, which is eSpeak NG
+compiled to WebAssembly. eSpeak NG is licensed under the GNU General Public
+License, version 3 or later.
+
+- Source code: https://github.com/espeak-ng/espeak-ng
+- Licence text: https://www.gnu.org/licenses/gpl-3.0.html
+- The `phonemizer` package that wraps it: https://github.com/xenova/phonemizer.js
+
+Because this component is included in the installer, the TeezOS installer as
+a whole is distributed under terms compatible with GPL-3.0. TeezOS's own
+source remains available under MIT at https://github.com/MarioBelTeez/TeezOS.
+
+## Kokoro-82M voice model (Apache-2.0)
+
+The voice model itself is not in the installer: it is downloaded from
+Hugging Face the first time the Kokoro voice is chosen.
+https://huggingface.co/hexgrad/Kokoro-82M
+
+## ONNX Runtime (MIT)
+
+Runs the Kokoro model inside TeezOS. https://onnxruntime.ai
