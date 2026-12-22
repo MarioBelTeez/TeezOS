@@ -227,7 +227,10 @@ export function registerFeedIpc(
 	});
 
 	// The keys are read here and go straight to ssh's stdin; the window only gets the outcome.
-	ipcMain.handle("phone:send-keys", () => pushPhoneKeys({ gemini: secrets.get("gemini"), groq: secrets.get("groq") }));
+	ipcMain.handle("phone:send-keys", () => {
+		const { phoneSsh, phoneCt } = store.get().modules.chat;
+		return pushPhoneKeys({ gemini: secrets.get("gemini"), groq: secrets.get("groq") }, undefined, phoneSsh, phoneCt);
+	});
 
 	return () => {
 		offModule();

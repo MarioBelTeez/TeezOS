@@ -69,6 +69,13 @@ describe("mirrorTitle", () => {
 });
 
 describe("parseMirrorCommand", () => {
+	it("keeps a well-formed command id and drops a bad one", () => {
+		expect(parseMirrorCommand({ type: "stop", chatId: "abc-1", id: "phone-12345678" })).toEqual({ type: "stop", chatId: "abc-1", id: "phone-12345678" });
+		expect(parseMirrorCommand({ type: "stop", chatId: "abc-1", id: "short" })).toEqual({ type: "stop", chatId: "abc-1" });
+		expect(parseMirrorCommand({ type: "stop", chatId: "abc-1", id: "has spaces in it" })).toEqual({ type: "stop", chatId: "abc-1" });
+		expect(parseMirrorCommand({ type: "bogus", chatId: "abc-1", id: "phone-12345678" })).toBeNull();
+	});
+
 	it("accepts the three commands", () => {
 		expect(parseMirrorCommand({ type: "send", chatId: "abc-1", text: " hi " })).toEqual({ type: "send", chatId: "abc-1", text: "hi" });
 		expect(parseMirrorCommand({ type: "stop", chatId: "abc-1" })).toEqual({ type: "stop", chatId: "abc-1" });

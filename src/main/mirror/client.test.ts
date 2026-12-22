@@ -26,8 +26,8 @@ const until = async (check: () => boolean): Promise<void> => {
 	expect(check()).toBe(true);
 };
 
-function connect(bridge: MirrorBridge, token = TOKEN, states: MirrorState[] = []): MirrorClient {
-	client = new MirrorClient({ bridge, url, token, isAway: () => true, fetch: tailnetFetch, flushMs: 10, presenceMs: 20, delays: [20], onState: (s) => states.push(s) });
+function connect(bridge: MirrorBridge, token = TOKEN, states: MirrorState[] = [], fetchImpl: typeof fetch = tailnetFetch): MirrorClient {
+	client = new MirrorClient({ bridge, url, token, isAway: () => true, fetch: fetchImpl, flushMs: 10, presenceMs: 20, delays: [20], onState: (s) => states.push(s) });
 	client.start();
 	return client;
 }
@@ -36,7 +36,7 @@ beforeEach(async () => {
 	dir = await mkdtemp(path.join(tmpdir(), "mirror-client-"));
 	await writeFile(path.join(dir, "mirror-token"), TOKEN);
 	hub = new MirrorHub();
-	server = createPhoneServer({ ...loadConfig({ TEEZ_PHONE_LOGIN: "owner@github" }), appDir: dir, port: 0 }, [createMirrorRoute({ hub, secretsDir: dir, heartbeatMs: 20 })]);
+	server = createPhoneServer({ ...loadConfig({ TEEZ_PHONE_LOGIN: "owner@github" }), appDir: dir, port: 0 }, [createMirrorRoute({ hub, secretsDir: dir, heartbeatMs: 20, ackMs: 300 })]);
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const address = server.address();
 	url = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
@@ -96,9 +96,65 @@ describe("MirrorClient", () => {
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify({ text: "what is this", images: [{ mediaType: "image/png", data }] }),
 		});
-		expect(res.status).toBe(202);
+		expect(res.status).toBe(200);
 		await until(() => got.length === 1);
-		expect(got[0]).toEqual({ type: "send", chatId: "chat-1", text: "what is this", images: [{ mediaType: "image/png", data }] });
+		expect(got[0]).toMatchObject({ type: "send", chatId: "chat-1", text: "what is this", images: [{ mediaType: "image/png", data }] });
+	});
+
+	const phoneSend = (chatId: string, body: Record<string, unknown>) =>
+		tailnetFetch(`${url}/api/mirror/chats/${chatId}/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+	it("confirms a phone message once it is acted on, and acts on a retry of the same message only once", async () => {
+		const bridge = new MirrorBridge();
+		const got: MirrorCommand[] = [];
+		bridge.handleCommands((c) => got.push(c));
+		bridge.opened("chat-1", meta);
+		connect(bridge);
+		await until(() => hub.connected && hub.has("chat-1"));
+
+		const first = await phoneSend("chat-1", { text: "ship it", id: "phone-msg-0001" });
+		expect(first.status).toBe(200);
+		expect(await first.json()).toEqual({ id: "phone-msg-0001", delivered: true });
+		const retry = await phoneSend("chat-1", { text: "ship it", id: "phone-msg-0001" });
+		expect(retry.status).toBe(200);
+		expect(got).toEqual([{ id: "phone-msg-0001", type: "send", chatId: "chat-1", text: "ship it" }]);
+	});
+
+	it("does not confirm a command for a chat this PC no longer has: the phone hears it was not delivered", async () => {
+		const bridge = new MirrorBridge();
+		bridge.handleCommands(() => undefined);
+		bridge.opened("chat-1", meta);
+		connect(bridge);
+		await until(() => hub.connected && hub.has("chat-1"));
+		// The server still lists the chat; the PC closed it a moment ago.
+		bridge.closed("chat-1");
+		const res = await phoneSend("chat-1", { text: "hello?" });
+		expect(res.status === 504 || res.status === 404).toBe(true);
+	});
+
+	it("never sends acknowledgements to a phone server that does not take them", async () => {
+		const paths: string[] = [];
+		// An older server: no features header on the command stream, and no ack route.
+		const oldServer: typeof fetch = async (input, init) => {
+			paths.push(new URL(String(input)).pathname);
+			const res = await tailnetFetch(input, init);
+			if (!String(input).endsWith("/pc/commands")) return res;
+			const headers = new Headers(res.headers);
+			headers.delete("x-teez-mirror-features");
+			return new Response(res.body, { status: res.status, headers });
+		};
+		const bridge = new MirrorBridge();
+		const got: MirrorCommand[] = [];
+		bridge.handleCommands((c) => got.push(c));
+		bridge.opened("chat-1", meta);
+		connect(bridge, TOKEN, [], oldServer);
+		await until(() => hub.connected && hub.has("chat-1"));
+		const res = await phoneSend("chat-1", { text: "hi", id: "phone-msg-0002" });
+		// The hub waited (this PC said it acks) and heard nothing: not delivered, though the PC did act.
+		expect(res.status).toBe(504);
+		expect(got).toHaveLength(1);
+		expect(paths).not.toContain("/api/mirror/pc/ack");
+		expect(hub.connected).toBe(true);
 	});
 
 	it("reconnects after the server drops it, with a fresh full sync", async () => {

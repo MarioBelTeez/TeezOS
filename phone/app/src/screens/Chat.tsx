@@ -9,6 +9,7 @@ import { useChat } from "../chat/useChat.ts";
 import { useResource } from "../components/hooks.ts";
 import { Empty, ErrorLine, IconButton, ScreenHeader, Sheet } from "../components/ui.tsx";
 import { browserStorage, createDraft } from "../draft.ts";
+import { dictationAutoSend, joinDictation } from "../voice.ts";
 
 /**
  * The phone's own chats: opens on the newest one, with the composer
@@ -19,7 +20,8 @@ import { browserStorage, createDraft } from "../draft.ts";
 type Props = { active: boolean; routeId: string | null; onRoute: (id: string | null) => void };
 type Failure = { text: string; offline: boolean };
 
-const draft = createDraft(browserStorage(), "composer");
+const storage = browserStorage();
+const draft = createDraft(storage, "composer");
 const failureOf = (result: ApiResult<unknown>): Failure | null => (result.ok ? null : { text: result.error, offline: result.offline });
 
 export function Chat({ active, routeId, onRoute }: Props): ReactNode {
@@ -199,6 +201,10 @@ export function Chat({ active, routeId, onRoute }: Props): ReactNode {
 				onRemoveImage={attachments.remove}
 				onSend={() => void send()}
 				onStop={stop}
+				onDictated={(heard) => {
+					onText(joinDictation(draft.text(), heard));
+					if (dictationAutoSend(storage) && !sending) void send();
+				}}
 				sending={sending}
 				running={view.running}
 				engine={engine}

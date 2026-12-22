@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { PushBanner } from "./components/PushBanner.tsx";
+import { usePulse } from "./components/usePulse.ts";
+import { resyncPush } from "./push.ts";
 import { parseRoute, pathFor, TABS, type Route, type Tab } from "./route.ts";
+import { Agents } from "./screens/Agents.tsx";
 import { Chat } from "./screens/Chat.tsx";
 import { Feed } from "./screens/Feed.tsx";
 import { Pc } from "./screens/Pc.tsx";
-import { Runs } from "./screens/Runs.tsx";
 import { Server } from "./screens/Server.tsx";
 
 /**
- * The shell: five screens under a bottom tab bar (PC · Chat · Feed · Server ·
- * Runs), opening on PC. Screens stay mounted when hidden, so a chat keeps
+ * The shell: five screens under a bottom tab bar (PC · Chat · Agents · Feed ·
+ * Server), opening on PC. Screens stay mounted when hidden, so a chat keeps
  * its stream and a half-typed draft while the user looks at the server.
  */
 
@@ -38,6 +40,12 @@ function useKeyboardAwareHeight(): void {
 export function App(): ReactNode {
 	const [route, setRoute] = useState<Route>(() => parseRoute(location.pathname));
 	useKeyboardAwareHeight();
+	const { offline } = usePulse();
+
+	// The server may have dropped this phone's subscription: hand it over again on every launch.
+	useEffect(() => {
+		void resyncPush();
+	}, []);
 
 	const go = useCallback((next: Route) => {
 		const path = pathFor(next);
@@ -64,6 +72,11 @@ export function App(): ReactNode {
 	const show = (tab: Tab): string => (route.tab === tab ? "flex" : "hidden");
 	return (
 		<div className="app-shell flex flex-col">
+			{offline ? (
+				<p role="status" className="safe-top safe-x shrink-0 border-b border-amber/50 bg-amber/10 py-1.5 text-center font-mono text-[13px] text-amber">
+					Offline · can't reach TeezOS. Showing the app without live data.
+				</p>
+			) : null}
 			<main className="relative min-h-0 flex-1">
 				<div className={`${show("chat")} absolute inset-0 flex-col`}>
 					<Chat active={route.tab === "chat"} routeId={route.tab === "chat" ? route.id : null} onRoute={(id) => go({ tab: "chat", id })} />
@@ -77,8 +90,13 @@ export function App(): ReactNode {
 				<div className={`${show("server")} absolute inset-0 flex-col`}>
 					<Server active={route.tab === "server"} />
 				</div>
-				<div className={`${show("runs")} absolute inset-0 flex-col`}>
-					<Runs active={route.tab === "runs"} runId={route.tab === "runs" ? route.id : null} onRun={(id) => go({ tab: "runs", id })} />
+				<div className={`${show("agents")} absolute inset-0 flex-col`}>
+					<Agents
+						active={route.tab === "agents"}
+						routeId={route.tab === "agents" ? route.id : null}
+						onRoute={(id) => go({ tab: "agents", id })}
+						onOpenPc={(chatId) => go({ tab: "pc", id: chatId })}
+					/>
 				</div>
 			</main>
 			{/* Above the tab bar rather than the top: the status bar owns the top inset. */}

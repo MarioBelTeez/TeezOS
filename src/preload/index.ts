@@ -28,6 +28,7 @@ import type { DraftPreview, SkillResult } from "../main/feed/skills.ts";
 import type { HistoryItem, SessionSummary } from "../main/sessions/history.ts";
 import type { SessionDeleteResult } from "../main/ipc/chat.ts";
 import type { TerminalInfo, TerminalProfile } from "../main/terminal/service.ts";
+import type { GhStatus } from "../shared/github-cli.ts";
 import type { NoteView, VaultIndex } from "../main/brain/vault.ts";
 import type { BrainHit } from "../main/brain/search.ts";
 import type { ServerOverview } from "../main/ipc/server.ts";
@@ -66,6 +67,7 @@ export type ChatRemote =
 	| { readonly chatId: string; readonly kind: "decided"; readonly requestId: string; readonly decision: "allow" | "deny" };
 export type MirrorState = { readonly status: "off" | "connecting" | "connected" | "error"; readonly detail: string };
 export type MirrorStatus = { readonly enabled: boolean; readonly hasToken: boolean; readonly state: MirrorState };
+export type MirrorToken = { readonly token: string; readonly file: string; readonly command: string };
 export type FsChangeEvent = FsChange & { readonly workspaceId: string };
 
 export type ServerResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: string };
@@ -400,6 +402,8 @@ const teez = {
 		mirrorStatus: (): Promise<MirrorStatus> => ipcRenderer.invoke("mirror:status"),
 		/** Makes a new token for this PC and puts it on the phone server over SSH; the token never reaches the window. */
 		setupMirror: (): Promise<{ ok: boolean; message: string }> => ipcRenderer.invoke("mirror:setup"),
+		/** Manual setup (no SSH host): this PC's token, made now if there is none, and the lines that put it on the server. */
+		mirrorToken: (): Promise<MirrorToken> => ipcRenderer.invoke("mirror:token"),
 		onMirrorState: (handler: (state: MirrorState) => void) => on("mirror:state", handler),
 	},
 	agents: {
@@ -428,6 +432,11 @@ const teez = {
 		extrasStatus: (): Promise<ExtrasStatus> => ipcRenderer.invoke("agents:extras-status"),
 		installEcc: (): Promise<InstallResult> => ipcRenderer.invoke("agents:install-ecc"),
 		installFeedTools: (): Promise<InstallResult> => ipcRenderer.invoke("agents:install-feed-tools"),
+	},
+	github: {
+		/** Installed, version, signed in as whom (host + login). The token never comes over. Cached ~1 min unless forced. */
+		status: (force = false): Promise<GhStatus> => ipcRenderer.invoke("github:status", force),
+		install: (): Promise<InstallResult> => ipcRenderer.invoke("github:install"),
 	},
 	sessions: {
 		list: (workspaceId: string): Promise<SessionSummary[]> => ipcRenderer.invoke("sessions:list", workspaceId),

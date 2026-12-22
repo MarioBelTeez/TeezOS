@@ -331,3 +331,13 @@ export async function installFeedTools(): Promise<InstallResult> {
 
 	return { ok: false, error: "Install python3, yt-dlp, and ffmpeg using your Linux package manager (e.g. apt or pacman)." };
 }
+
+/** GitHub CLI: winget on Windows, Homebrew on macOS, the same way as the other tools here. */
+export async function installGhCli(): Promise<InstallResult> {
+	if (process.platform === "win32") {
+		return runCommand("winget", ["install", "--id", "GitHub.cli", "-e", "--accept-package-agreements", "--accept-source-agreements", "--silent"]);
+	}
+	if (process.platform === "darwin") return runCommand("brew", ["install", "gh"]);
+	await shell.openExternal("https://github.com/cli/cli#installation");
+	return { ok: false, error: "Install gh with your Linux package manager; opened the install guide in your browser." };
+}

@@ -2,6 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { Check, Download, ExternalLink, RefreshCw } from "lucide-react";
 import type { ExtrasStatus, ProviderId, ProviderState } from "../../main/agents/setup.ts";
 import { useUi } from "../state/ui.ts";
+import type { GhStatus } from "../../shared/github-cli.ts";
+import { GitHubCliRow } from "./GitHubCliRow.tsx";
+import { openGhTerminal } from "./github-actions.ts";
 
 const AI_PROVIDERS: readonly {
 	readonly id: ProviderId;
@@ -41,9 +44,47 @@ export function ProviderSetupList({
 	const [checking, setChecking] = useState<boolean>(false);
 	const [busyId, setBusyId] = useState<ProviderId | "ecc" | "feed" | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	const [gh, setGh] = useState<GhStatus | null>(null);
+	const [ghBusy, setGhBusy] = useState<"install" | "refresh" | null>(null);
+
+	// gh is asked on its own, so a slow gh never holds up the AI rows.
+	const refreshGh = useCallback(async (force: boolean) => {
+		setGhBusy((b) => b ?? "refresh");
+		try {
+			setGh(await window.teez.github.status(force));
+		} finally {
+			setGhBusy((b) => (b === "refresh" ? null : b));
+		}
+	}, []);
+
+	useEffect(() => {
+		// Back from the browser after signing in: the main process has already re-asked gh.
+		const onFocus = (): void => void refreshGh(false);
+		window.addEventListener("focus", onFocus);
+		return () => window.removeEventListener("focus", onFocus);
+	}, [refreshGh]);
+
+	const handleInstallGh = async (): Promise<void> => {
+		setGhBusy("install");
+		setError(null);
+		try {
+			const res = await window.teez.github.install();
+			if (res.ok) toast("GitHub CLI installed. Now click Sign in.", "success");
+			else setError(res.error ?? "GitHub CLI install failed.");
+			setGh(await window.teez.github.status(true));
+		} finally {
+			setGhBusy(null);
+		}
+	};
+
+	const handleGhSignOut = (): void => {
+		if (!window.confirm(`Sign the GitHub CLI out${gh?.login ? ` of ${gh.login}` : ""} on github.com?\n\nAnything else on this PC that uses gh (scripts, other terminals) is signed out too.`)) return;
+		openGhTerminal("gh-logout");
+	};
 
 	const refresh = useCallback(async () => {
 		setChecking(true);
+		void refreshGh(true);
 		try {
 			const [nextProviders, nextExtras] = await Promise.all([
 				window.teez.agents.setupStatus(),
@@ -54,7 +95,7 @@ export function ProviderSetupList({
 		} finally {
 			setChecking(false);
 		}
-	}, []);
+	}, [refreshGh]);
 
 	useEffect(() => {
 		void refresh();
@@ -206,6 +247,15 @@ export function ProviderSetupList({
 					Optional Add-Ons
 				</p>
 				<div className="space-y-3">
+					<GitHubCliRow
+						status={gh}
+						busy={ghBusy}
+						disabled={busyId !== null}
+						onInstall={() => void handleInstallGh()}
+						onSignIn={() => void openGhTerminal("gh-login")}
+						onSignOut={handleGhSignOut}
+						onRefresh={() => void refreshGh(true)}
+					/>
 					<div
 						className={`cut-corner flex flex-wrap items-center justify-between gap-4 border p-4 ${
 							extras?.ecc.installed ? "border-emerald-500/40 bg-emerald-500/5" : "border-border bg-surface"

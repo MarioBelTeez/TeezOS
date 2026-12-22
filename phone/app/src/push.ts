@@ -60,6 +60,39 @@ export async function enablePush(): Promise<ApiResult<unknown>> {
 	}
 }
 
+/**
+ * On every launch: hands this phone's subscription to the server again. The
+ * server drops one a push service calls gone, and the phone cannot tell, so
+ * its own "on" is not trusted. With permission already given, a missing
+ * subscription is made again too. Never asks for permission; never throws.
+ */
+export async function resyncPush(): Promise<ApiResult<unknown> | null> {
+	try {
+		if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return null;
+		if (Notification.permission !== "granted") return null;
+		const registration = await withTimeout(navigator.serviceWorker.ready, READY_TIMEOUT_MS, "The service worker is not ready.");
+		let subscription = await registration.pushManager.getSubscription();
+		if (!subscription) {
+			const key = await request<{ publicKey: string }>("/api/push/key");
+			if (!key.ok) return key;
+			subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key.data.publicKey) });
+		}
+		return await postJson("/api/push/subscribe", subscription.toJSON());
+	} catch (error) {
+		return { ok: false, error: error instanceof Error ? error.message : String(error), offline: false };
+	}
+}
+
+/** Settings › Send test notification: makes sure the server has this phone, then asks it for a push. */
+export async function sendTestPush(): Promise<ApiResult<unknown>> {
+	const synced = await resyncPush();
+	if (synced === null) return { ok: false, error: "Notifications are not on for this phone yet.", offline: false };
+	if (!synced.ok) return synced;
+	const registration = await navigator.serviceWorker.getRegistration();
+	const subscription = await registration?.pushManager.getSubscription();
+	return postJson("/api/push/test", subscription ? { endpoint: subscription.endpoint } : {});
+}
+
 /** Stops pushes to this phone, here and on the server. */
 export async function disablePush(): Promise<ApiResult<unknown>> {
 	const registration = await navigator.serviceWorker.getRegistration();

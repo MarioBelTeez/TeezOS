@@ -625,7 +625,7 @@ function ViewerPane(): React.JSX.Element {
 	const [pasteText, setPasteText] = useState("");
 	const [loadError, setLoadError] = useState<string | null>(null);
 
-	// Scan active chat's assistant messages for SVG/HTML blocks so Mario can open them in 1 click
+	// Scan active chat's assistant messages for SVG/HTML blocks so the user can open them in 1 click
 	const chatArtifacts = useMemo(() => {
 		if (!activeChat) return [];
 		const out = [];

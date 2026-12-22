@@ -87,8 +87,11 @@ export class MirrorBridge {
 		this.#handler = handler;
 	}
 
-	command(command: MirrorCommand): void {
-		if (this.#chats.has(command.chatId)) this.#handler?.(command);
+	/** True when the command reached the chat's handler (the chat is open here). */
+	command(command: MirrorCommand): boolean {
+		if (!this.#chats.has(command.chatId) || !this.#handler) return false;
+		this.#handler(command);
+		return true;
 	}
 
 	#snapshot(chatId: string): MirrorSnapshot | null {

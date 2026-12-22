@@ -1,13 +1,17 @@
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import {
 	isMirrorChatId,
+	isMirrorCommandId,
 	MIRROR_CODEX_NO_IMAGES,
+	MIRROR_FEATURE_ACKS,
 	MIRROR_FEATURE_IMAGES,
 	MIRROR_FEATURES_HEADER,
+	MIRROR_NOT_DELIVERED,
 	MIRROR_PC_NO_IMAGES,
+	mirrorFeatures,
 	MIRROR_TOKEN_HEADER,
 	parseMirrorCommand,
 	parseMirrorUpdate,
@@ -37,9 +41,13 @@ type Deps = {
 	readonly hub: MirrorHub;
 	readonly secretsDir: string;
 	readonly heartbeatMs?: number;
+	/** How long a phone command waits for the PC's acknowledgement (MIRROR_ACK_MS). */
+	readonly ackMs?: number;
 };
 
-const PATH = /^\/api\/mirror(?:\/pc\/(commands|sync|updates|presence)|\/chats\/([^/]+)(?:\/(events|messages|stop|approve))?)?$/;
+const PATH = /^\/api\/mirror(?:\/pc\/(commands|sync|updates|presence|ack)|\/chats\/([^/]+)(?:\/(events|messages|stop|approve))?)?$/;
+/** The phone's Agents tab: the PC's agent tree, compact. */
+const AGENTS_PATH = "/api/mirror/agents";
 const HEARTBEAT_MS = 25_000;
 /** A full sync carries every chat's cards, tool output included. */
 const MAX_SYNC_BYTES = 30_000_000;
@@ -75,12 +83,8 @@ function pcRefusal(req: IncomingMessage, secretsDir: string): RouteResult | null
 	return null;
 }
 
-/** "images" in the PC's features header: it can take pictures from the phone. */
-function pcTakesImages(req: IncomingMessage): boolean {
-	const header = req.headers[MIRROR_FEATURES_HEADER];
-	const value = Array.isArray(header) ? header.join(",") : (header ?? "");
-	return value.split(",").some((feature) => feature.trim() === MIRROR_FEATURE_IMAGES);
-}
+/** At most this many ids in one acknowledgement. */
+const MAX_ACKS = 100;
 
 function away(body: Record<string, unknown>): boolean | null {
 	return typeof body["away"] === "boolean" ? body["away"] : null;
@@ -90,16 +94,19 @@ function pcRoute(deps: Deps, action: string, req: IncomingMessage): Promise<Rout
 	const { hub } = deps;
 	if (action === "commands") {
 		if (req.method !== "GET") return METHOD_NOT_ALLOWED;
+		const features = mirrorFeatures(req.headers[MIRROR_FEATURES_HEADER]);
 		return {
 			status: 200,
-			headers: SSE_HEADERS,
+			// This server takes acknowledgements: a PC only sends them when it sees this.
+			headers: { ...SSE_HEADERS, [MIRROR_FEATURES_HEADER]: MIRROR_FEATURE_ACKS },
 			stream: (res: ServerResponse) =>
 				new Promise<void>((resolve) => {
 					res.write(": connected\n\n");
 					const disconnect = hub.connectPc({
 						send: (command) => res.write(`data: ${JSON.stringify(command)}\n\n`),
 						close: () => res.end(),
-						images: pcTakesImages(req),
+						images: features.has(MIRROR_FEATURE_IMAGES),
+						acks: features.has(MIRROR_FEATURE_ACKS),
 					});
 					const beat = setInterval(() => res.write(": ping\n\n"), deps.heartbeatMs ?? HEARTBEAT_MS);
 					res.on("close", () => {
@@ -121,9 +128,7 @@ function pcRoute(deps: Deps, action: string, req: IncomingMessage): Promise<Rout
 					const parsed = parseMirrorUpdate({ type: "open", chat });
 					if (parsed?.type === "open") snapshots.push(parsed.chat);
 				}
-				hub.sync(snapshots);
-				const isAway = away(body);
-				if (isAway !== null) hub.setAway(isAway);
+				hub.sync(snapshots, away(body) ?? undefined);
 				return { status: 200, body: { chats: snapshots.length } };
 			}
 			case "updates": {
@@ -134,6 +139,12 @@ function pcRoute(deps: Deps, action: string, req: IncomingMessage): Promise<Rout
 				if (isAway !== null) hub.setAway(isAway);
 				hub.apply(updates);
 				return { status: 200, body: { applied: updates.length } };
+			}
+			case "ack": {
+				const ids = record(await readJsonBody(req))["ids"];
+				if (!Array.isArray(ids)) throw new HttpError(400, "ids is required");
+				hub.ack(ids.slice(0, MAX_ACKS).filter(isMirrorCommandId));
+				return { status: 200, body: {} };
 			}
 			case "presence": {
 				const isAway = away(record(await readJsonBody(req)));
@@ -150,6 +161,7 @@ function pcRoute(deps: Deps, action: string, req: IncomingMessage): Promise<Rout
 export function createMirrorRoute(deps: Deps): Route {
 	const { hub } = deps;
 	return async (req, url) => {
+		if (url.pathname === AGENTS_PATH) return req.method === "GET" ? { status: 200, body: hub.agents() } : METHOD_NOT_ALLOWED;
 		const match = PATH.exec(url.pathname);
 		if (!match) return null;
 		const [, pcAction, chatId, action] = match;
@@ -191,12 +203,14 @@ export function createMirrorRoute(deps: Deps): Route {
 			if (!hub.connected) return { status: 409, body: { error: OFFLINE } };
 			if (!hub.acceptsImages) return { status: 409, body: { error: MIRROR_PC_NO_IMAGES } };
 		}
+		// The phone's own id when it sent one, so a retry of the same message is recognised by the PC and not acted on twice.
+		const id = isMirrorCommandId(body["id"]) ? body["id"] : randomUUID();
 		const raw =
 			action === "messages"
-				? { type: "send", chatId, text: body["text"], ...(pictures ? { images: body["images"], thumbs: body["thumbs"] } : {}) }
+				? { id, type: "send", chatId, text: body["text"], ...(pictures ? { images: body["images"], thumbs: body["thumbs"] } : {}) }
 				: action === "stop"
-					? { type: "stop", chatId }
-					: { type: "approve", chatId, requestId: body["requestId"], decision: body["decision"], updatedInput: body["updatedInput"] };
+					? { id, type: "stop", chatId }
+					: { id, type: "approve", chatId, requestId: body["requestId"], decision: body["decision"], updatedInput: body["updatedInput"] };
 		const command = parseMirrorCommand(raw);
 		if (!command) {
 			const why = pictures
@@ -204,7 +218,16 @@ export function createMirrorRoute(deps: Deps): Route {
 				: "text is required (at most 20000 characters)";
 			throw new HttpError(400, action === "messages" ? why : "not a valid request");
 		}
-		if (!hub.command(command)) return { status: 409, body: { error: OFFLINE } };
-		return { status: 202, body: {} };
+		switch (await hub.deliver(command, deps.ackMs)) {
+			case "offline":
+				return { status: 409, body: { error: OFFLINE } };
+			case "acked":
+				return { status: 200, body: { id, delivered: true } };
+			case "sent":
+				// A PC that never confirms: as before, nobody knows whether it arrived.
+				return { status: 202, body: { id, delivered: null } };
+			case "unconfirmed":
+				return { status: 504, body: { error: MIRROR_NOT_DELIVERED, id, delivered: false } };
+		}
 	};
 }

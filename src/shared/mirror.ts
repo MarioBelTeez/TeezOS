@@ -14,7 +14,8 @@ import { addApproval, addNotice, addUserMessage, decideApproval, EMPTY_CHAT, red
  */
 
 /** The phone server, as the PC reaches it over the tailnet. Set TEEZ_PHONE_URL to your own server's https URL. */
-export const MIRROR_DEFAULT_URL = "https://teez-phone.your-tailnet.ts.net";
+/** Empty in the public build: each user enters their own phone server in Settings → Chat → Phone mirror. */
+export const MIRROR_DEFAULT_URL = "";
 
 /** The header the PC proves itself with, on top of the tailnet identity. */
 export const MIRROR_TOKEN_HEADER = "x-teez-mirror-token";
@@ -32,6 +33,17 @@ export const MIRROR_MAX_TEXT = 20_000;
  */
 export const MIRROR_FEATURES_HEADER = "x-teez-mirror-features";
 export const MIRROR_FEATURE_IMAGES = "images";
+/**
+ * Acknowledgements: a command carries an id, and the PC confirms each one it
+ * acted on (`POST /api/mirror/pc/ack`), so the phone knows a message arrived
+ * rather than trusting a connection that may be half dead. Said both ways: the
+ * PC in its features header, the server in the same header on the command
+ * stream (a PC never acks to a server that would answer 404).
+ */
+export const MIRROR_FEATURE_ACKS = "acks";
+/** How long the phone's request waits for the PC's acknowledgement. */
+export const MIRROR_ACK_MS = 10_000;
+export const MIRROR_NOT_DELIVERED = "Not delivered: the PC did not confirm it. Check that TeezOS is open on the PC, then retry.";
 
 /** The phone's own refusal, before anything reaches the PC: Codex chats take text only. */
 export const MIRROR_CODEX_NO_IMAGES = "Codex chats take text only. Send the picture to a Claude or Antigravity chat.";
@@ -74,8 +86,9 @@ export type MirrorUpdate =
 	| { readonly type: "event"; readonly chatId: string; readonly event: MirrorEvent; readonly title: string; readonly updatedAt: number }
 	| { readonly type: "closed"; readonly chatId: string };
 
-/** Server → PC: what the phone asked for. */
-export type MirrorCommand =
+/** Server → PC: what the phone asked for. `id`: set when the PC acknowledges commands (a retry keeps the same id). */
+export type MirrorCommand = MirrorCommandBody & { readonly id?: string };
+type MirrorCommandBody =
 	/** `images` (checked like the PC composer's) and their `thumbs` only when pictures were sent; `text` may then be empty. */
 	| { readonly type: "send"; readonly chatId: string; readonly text: string; readonly images?: readonly ChatImage[]; readonly thumbs?: readonly string[] }
 	| { readonly type: "stop"; readonly chatId: string }
@@ -150,8 +163,25 @@ export function isMirrorChatId(value: unknown): value is string {
 	return typeof value === "string" && CHAT_ID.test(value);
 }
 
+const COMMAND_ID = /^[\w-]{8,80}$/;
+export function isMirrorCommandId(value: unknown): value is string {
+	return typeof value === "string" && COMMAND_ID.test(value);
+}
+
+/** The features in a comma-separated features header. */
+export function mirrorFeatures(header: string | readonly string[] | null | undefined): Set<string> {
+	const value = Array.isArray(header) ? header.join(",") : typeof header === "string" ? header : "";
+	return new Set(value.split(",").map((feature) => feature.trim()).filter(Boolean));
+}
+
 /** A command from the server, checked field by field: anything else is dropped. */
 export function parseMirrorCommand(raw: unknown): MirrorCommand | null {
+	const body = parseCommandBody(raw);
+	if (!body || !isBag(raw)) return null;
+	return isMirrorCommandId(raw["id"]) ? { ...body, id: raw["id"] } : body;
+}
+
+function parseCommandBody(raw: unknown): MirrorCommandBody | null {
 	if (!isBag(raw) || !isMirrorChatId(raw["chatId"])) return null;
 	const chatId = raw["chatId"];
 	switch (raw["type"]) {
@@ -224,3 +254,34 @@ export function parseMirrorUpdate(raw: unknown): MirrorUpdate | null {
 			return null;
 	}
 }
+
+/**
+ * One node of the PC's agent tree as the phone's Agents tab draws it: the
+ * PC's own Agents-view reducer (`renderer/agents/tree.ts`), run on the phone
+ * server over the events the PC already relays. Compact on purpose: no steps
+ * log, no tool output or file contents, only the latest step's one-line summary.
+ */
+export type MirrorAgentNode = {
+	readonly id: string;
+	readonly parentId: string | null;
+	readonly kind: "chat" | "subagent" | "antigravity" | "automation";
+	readonly title: string;
+	readonly model: string;
+	readonly status: "running" | "done" | "failed" | "cancelled";
+	readonly startedAt: number;
+	readonly endedAt: number | null;
+	/** The latest step, one line. */
+	readonly current: string;
+	/** 0 for a root. */
+	readonly depth: number;
+	/** The PC chat this node belongs to (tap opens it in the PC tab). */
+	readonly chatId: string | null;
+	/** The chat waits on an approval or a question (roots only). */
+	readonly waiting: boolean;
+};
+
+export type MirrorAgents = { readonly connected: boolean; readonly now: number; readonly nodes: readonly MirrorAgentNode[] };
+
+/** Most nodes one answer carries; the newest roots come first. */
+export const MIRROR_MAX_AGENT_NODES = 300;
+export const MIRROR_AGENT_STEP_CHARS = 140;

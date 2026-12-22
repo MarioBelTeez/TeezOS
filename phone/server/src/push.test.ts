@@ -52,6 +52,31 @@ describe("PushService", () => {
 		expect(service().list().map((s) => s.endpoint)).toEqual(["https://push.example/b"]);
 	});
 
+	it("says what it did, and passes urgency and TTL to the push service", async () => {
+		const send = vi.fn(async (s: { endpoint: string }, _payload: string, _options: unknown) => {
+			if (s.endpoint.endsWith("/gone")) throw Object.assign(new Error("gone"), { statusCode: 410 });
+			if (s.endpoint.endsWith("/flaky")) throw Object.assign(new Error("busy"), { statusCode: 503 });
+			return {};
+		});
+		const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const push = service(send);
+		for (const n of ["a", "gone", "flaky"]) push.subscribe(sub(n));
+		expect(await push.notify(PAYLOAD, { urgency: "high", ttl: 21600 })).toEqual({ sent: 1, failed: 1, gone: 1 });
+		spy.mockRestore();
+		expect(send.mock.calls[0]?.[2]).toMatchObject({ urgency: "high", TTL: 21600 });
+		expect(await push.notify(PAYLOAD)).toMatchObject({ sent: 1 });
+		expect(send.mock.calls.at(-1)?.[2]).toMatchObject({ TTL: 3600 });
+		expect(send.mock.calls.at(-1)?.[2]).not.toHaveProperty("urgency");
+	});
+
+	it("does not rewrite the file when the phone hands over the same subscription again", async () => {
+		const push = service();
+		push.subscribe(sub("a"));
+		await writeFile(file, "[]");
+		push.subscribe(sub("a"));
+		expect(await readFile(file, "utf8")).toBe("[]");
+	});
+
 	it("starts empty when the file is corrupt", async () => {
 		await writeFile(file, "{not json");
 		expect(service().list()).toEqual([]);

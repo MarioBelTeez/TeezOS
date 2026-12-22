@@ -65,8 +65,8 @@ export function RunDetail({ runId, job, active, onBack }: { runId: string; job: 
 			<ScreenHeader
 				title={run?.jobName ?? job?.name ?? "Run"}
 				left={
-					<IconButton label="Back to runs" onClick={onBack}>
-						‹ Runs
+					<IconButton label="Back to agents" onClick={onBack}>
+						‹ Agents
 					</IconButton>
 				}
 				right={

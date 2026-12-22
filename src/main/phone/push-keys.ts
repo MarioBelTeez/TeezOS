@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { isContainerId, isSshAlias, PHONE_DEFAULT_CT, PHONE_DEFAULT_SSH } from "../../shared/phone-server.ts";
 
 /**
  * Sends the Feed keys to the phone server over the SSH path the Server view
@@ -13,8 +14,12 @@ import { spawn } from "node:child_process";
  * first byte; mv swaps it in whole, so the server never reads half a file.
  */
 const KEYS_FILE = "/etc/teez-phone/keys.json";
-export const PHONE_KEYS_COMMAND = `pct exec 104 -- sh -c 'umask 077 && cat > ${KEYS_FILE}.tmp && chown teezphone:teezphone ${KEYS_FILE}.tmp && mv ${KEYS_FILE}.tmp ${KEYS_FILE}'`;
-const DEFAULT_ALIAS = "pve";
+export function phoneKeysCommand(container: number = PHONE_DEFAULT_CT): string {
+	if (!isContainerId(container)) throw new Error(`Not a container id: ${container}`);
+	return `pct exec ${container} -- sh -c 'umask 077 && cat > ${KEYS_FILE}.tmp && chown teezphone:teezphone ${KEYS_FILE}.tmp && mv ${KEYS_FILE}.tmp ${KEYS_FILE}'`;
+}
+export const PHONE_KEYS_COMMAND = phoneKeysCommand(PHONE_DEFAULT_CT);
+const DEFAULT_ALIAS = PHONE_DEFAULT_SSH;
 const TIMEOUT_MS = 30_000;
 const MAX_ERROR = 300;
 
@@ -41,13 +46,20 @@ export const sshWithInput: SshWithInput = (args, stdin) =>
 		child.stdin.end(stdin);
 	});
 
-export async function pushPhoneKeys(keys: PhoneKeys, ssh: SshWithInput = sshWithInput, alias: string = DEFAULT_ALIAS): Promise<{ ok: boolean; message: string }> {
+export async function pushPhoneKeys(
+	keys: PhoneKeys,
+	ssh: SshWithInput = sshWithInput,
+	alias: string = DEFAULT_ALIAS,
+	container: number = PHONE_DEFAULT_CT,
+): Promise<{ ok: boolean; message: string }> {
+	if (!isSshAlias(alias)) return { ok: false, message: "No SSH host is set for the phone server (Settings → Chat → Phone mirror): copy the keys to its keys.json by hand." };
+	if (!isContainerId(container)) return { ok: false, message: `Not a container id: ${container}` };
 	const body: { gemini?: string; groq?: string } = {};
 	if (keys.gemini) body.gemini = keys.gemini;
 	if (keys.groq) body.groq = keys.groq;
 	if (!body.gemini && !body.groq) return { ok: false, message: "No Feed keys are saved on this PC." };
 
-	const args = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes", "--", alias, PHONE_KEYS_COMMAND];
+	const args = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes", "--", alias, phoneKeysCommand(container)];
 	const result = await ssh(args, JSON.stringify(body));
 	if (result.ok) return { ok: true, message: "Sent the Feed keys to the phone server." };
 	const detail = result.output.trim().slice(0, MAX_ERROR);

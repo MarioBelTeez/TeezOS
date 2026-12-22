@@ -1,4 +1,13 @@
-import { MIRROR_FEATURE_IMAGES, MIRROR_FEATURES_HEADER, MIRROR_TOKEN_HEADER, parseMirrorCommand, type MirrorUpdate } from "../../shared/mirror.ts";
+import {
+	MIRROR_FEATURE_ACKS,
+	MIRROR_FEATURE_IMAGES,
+	MIRROR_FEATURES_HEADER,
+	MIRROR_TOKEN_HEADER,
+	mirrorFeatures,
+	parseMirrorCommand,
+	type MirrorCommand,
+	type MirrorUpdate,
+} from "../../shared/mirror.ts";
 import type { MirrorBridge } from "./bridge.ts";
 
 /**
@@ -32,6 +41,8 @@ const FLUSH_MS = 150;
 const PRESENCE_MS = 15_000;
 const STALE_MS = 70_000;
 const DELAYS = [2000, 5000, 15_000, 30_000] as const;
+/** Command ids remembered, so a retried command the PC already acted on is confirmed again, not run twice. */
+const SEEN_IDS = 200;
 
 /** Joins runs of streamed text for one chat into one event: a reply is hundreds of tiny deltas. */
 export function coalesce(updates: readonly MirrorUpdate[]): MirrorUpdate[] {
@@ -73,6 +84,8 @@ export class MirrorClient {
 	#abort: AbortController | null = null;
 	#wake: (() => void) | null = null;
 	readonly #fetch: typeof fetch;
+	/** Ids of commands already acted on, oldest first; kept across reconnects (a retry can come after one). */
+	readonly #seen = new Set<string>();
 
 	constructor(readonly deps: MirrorClientDeps) {
 		this.#fetch = deps.fetch ?? fetch;
@@ -147,6 +160,17 @@ export class MirrorClient {
 		}
 	}
 
+	/** Acts on a command once; returns the id to acknowledge, or null (no id, or the chat is not open here). */
+	#act(command: MirrorCommand): string | null {
+		const { id } = command;
+		if (id !== undefined && this.#seen.has(id)) return id;
+		if (!this.deps.bridge.command(command)) return null;
+		if (id === undefined) return null;
+		this.#seen.add(id);
+		if (this.#seen.size > SEEN_IDS) this.#seen.delete(this.#seen.values().next().value as string);
+		return id;
+	}
+
 	/** One connection, from opening the stream to its end. Resolves when it closes, throws when it fails. */
 	async #session(connected: () => void): Promise<void> {
 		const abort = new AbortController();
@@ -154,10 +178,13 @@ export class MirrorClient {
 		const { signal } = abort;
 		const res = await this.#fetch(`${this.deps.url}/api/mirror/pc/commands`, {
 			// "images": this PC takes pictures sent from the phone (the server refuses them to a PC that does not say so).
-			headers: { accept: "text/event-stream", [MIRROR_TOKEN_HEADER]: this.deps.token, [MIRROR_FEATURES_HEADER]: MIRROR_FEATURE_IMAGES },
+			// "acks": this PC confirms each command it acts on.
+			headers: { accept: "text/event-stream", [MIRROR_TOKEN_HEADER]: this.deps.token, [MIRROR_FEATURES_HEADER]: `${MIRROR_FEATURE_IMAGES},${MIRROR_FEATURE_ACKS}` },
 			signal,
 		});
 		if (!res.ok || !res.body) throw new Error(res.ok ? "The phone server sent no stream." : await this.#refusal(res));
+		// A server older than acknowledgements would answer them 404: only ack to one that says it takes them.
+		const serverAcks = mirrorFeatures(res.headers.get(MIRROR_FEATURES_HEADER)).has(MIRROR_FEATURE_ACKS);
 
 		// Subscribed and snapshotted in one step: a change after this point is queued, not in the snapshot, so nothing is applied twice.
 		let queue: MirrorUpdate[] = [];
@@ -218,7 +245,9 @@ export class MirrorClient {
 							continue;
 						}
 						const command = parseMirrorCommand(parsed);
-						if (command) this.deps.bridge.command(command);
+						if (!command) continue;
+						const acked = this.#act(command);
+						if (acked && serverAcks) this.#post("/api/mirror/pc/ack", { ids: [acked] }, signal).catch(fail);
 					}
 				}
 				searched = Math.max(0, buffer.length - 1);

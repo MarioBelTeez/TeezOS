@@ -10,6 +10,30 @@ export type ChangelogEntry = { readonly version: string; readonly date: string; 
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
 	{
+		version: "1.1.1",
+		date: "2026-12-22",
+		sections: [
+			{
+				title: "Phone",
+				items: [
+					"New Agents tab on the phone: every PC chat, subagent and Orchestrator worker plus your server runs at a glance, with a Needs you filter (replaces Runs).",
+					"Hold Mic on the phone to dictate a message; it is turned into text with your Groq key (send it to the phone server from Settings → Feed).",
+					"Approvals that came in just before you walked away from the PC are now pushed to your phone, marked urgent.",
+					"A message from the phone that the PC does not confirm stays in the box with Retry, instead of vanishing.",
+					"Notifications re-register on every launch, with a Send test notification button (⚙ on the PC tab); a push when the PC goes offline mid-turn.",
+					"App-icon badge with the number of chats that need you; the app opens offline with a banner; PC tab drafts are kept.",
+				],
+			},
+			{
+				title: "New",
+				items: [
+					"Link the GitHub CLI in Settings → Chat (install, sign in, sign out). When it is signed in your AIs know they can use gh, and Source control gets a Create pull request button.",
+					"Phone mirror settings take any phone server URL, SSH host and container, or show the token to set it up by hand.",
+				],
+			},
+		],
+	},
+	{
 		version: "1.1.0",
 		date: "2026-12-22",
 		sections: [

@@ -226,13 +226,14 @@ export const useTerminals = create<TerminalsState>((set, get) => ({
 	markExited: (id) => set({ tabs: get().tabs.map((t) => (t.id === id ? { ...t, exited: true } : t)) }),
 }));
 
-const PROFILE_LABELS: Readonly<Record<Exclude<TerminalProfile, "ssh-ct" | "claude-setup-token" | "claude-resume-remote">, string>> = {
+const PROFILE_LABELS: Readonly<Record<Exclude<TerminalProfile, "ssh-ct" | "claude-setup-token" | "claude-resume-remote" | "gh-logout" | "gh-pr-create">, string>> = {
 	shell: "Shell (as set in Settings → Terminal)",
 	"ssh-pve": "SSH to the server (pve)",
 	"claude-login": "Claude Code (log in / interactive)",
 	agy: "Antigravity CLI",
 	"codex-login": "Codex (log in with ChatGPT)",
 	"claude-remote": "Remote Control: new Claude sessions from your phone",
+	"gh-login": "GitHub CLI (sign in)",
 };
 
 export function TerminalDock({ workspace }: { readonly workspace: Workspace }): React.JSX.Element {

@@ -20,6 +20,15 @@ describe("teezosContext", () => {
 		expect(teezosContext({ agent: "claude", vaultPath: null })).not.toMatch(/Brain vault is at/);
 	});
 
+	test("one gh line when the GitHub CLI is signed in, none otherwise", () => {
+		const signedIn = teezosContext({ agent: "codex", vaultPath: null, github: { installed: true, signedIn: true, login: "octocat", host: "github.com" } });
+		const lines = signedIn.split("\n").filter((line) => line.includes("GitHub CLI"));
+		expect(lines).toEqual(["GitHub CLI (`gh`) is installed and signed in as octocat: use it for PRs, issues, releases and the GitHub API."]);
+		expect(teezosContext({ agent: "codex", vaultPath: null, github: { installed: true, signedIn: false } })).not.toContain("GitHub CLI");
+		expect(teezosContext({ agent: "codex", vaultPath: null, github: null })).not.toContain("GitHub CLI");
+		expect(teezosContext({ agent: "codex", vaultPath: null })).not.toContain("GitHub CLI");
+	});
+
 	test("Antigravity is told to ask in plain text (its question tool comes back blank)", () => {
 		expect(teezosContext({ agent: "agy", vaultPath: null })).toMatch(/plain text/i);
 	});

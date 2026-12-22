@@ -3,10 +3,13 @@ import type { PastedImage } from "../../../../src/renderer/chat/pasted-images.ts
 import { AGY_EFFORT_OPTIONS, CLAUDE_EFFORT_OPTIONS } from "../../../../src/shared/effort.ts";
 import type { Engine } from "../chat-stream.ts";
 import { AttachButton, PendingImages, pastedImageFiles } from "./Attachments.tsx";
+import { DictationStatus, MicButton } from "./MicButton.tsx";
+import { useDictation } from "./useDictation.ts";
 
 /**
- * The composer, docked above the keyboard. Voice input is the iOS keyboard's
- * own dictation: there is no recorder here. The engine and effort pickers sit
+ * The composer, docked above the keyboard. The Mic button is hold-to-talk
+ * dictation (Whisper on the phone server); the keyboard's own dictation still
+ * works too. The engine and effort pickers sit
  * underneath; they set up a new chat and are fixed once a chat has messages
  * (the server keeps a chat's engine for its whole life).
  */
@@ -36,6 +39,8 @@ type Props = {
 	onRemoveImage?: (index: number) => void;
 	onSend: () => void;
 	onStop: () => void;
+	/** Text heard by the Mic button. */
+	onDictated: (text: string) => void;
 	sending: boolean;
 	running: boolean;
 	engine: Engine;
@@ -53,8 +58,10 @@ export function Composer(props: Props): ReactNode {
 	const efforts = engine === "claude" ? CLAUDE_EFFORT_OPTIONS : AGY_EFFORT_OPTIONS;
 	const canSend = (text.trim() !== "" || images.length > 0) && !sending;
 	const selectedKey = `${engine}:${model || DEFAULT_MODEL[engine]}`;
+	const dictation = useDictation(props.onDictated);
 	return (
 		<div className="composer-dock safe-x glass shrink-0 border-t border-border pt-2 pb-2">
+			<DictationStatus state={dictation.state} />
 			<PendingImages images={images} error={imageError ?? null} {...(props.onRemoveImage ? { onRemove: props.onRemoveImage } : {})} />
 			<form
 				className="flex items-end gap-2"
@@ -82,6 +89,7 @@ export function Composer(props: Props): ReactNode {
 						}
 					}}
 				/>
+				<MicButton state={dictation.state} disabled={sending} onPress={() => void dictation.press()} onRelease={dictation.release} />
 				{running ? (
 					<button type="button" onClick={props.onStop} className="h-11 min-w-16 border border-red px-3 font-display text-[20px] tracking-wider text-red-hot active:bg-red/20">
 						Stop

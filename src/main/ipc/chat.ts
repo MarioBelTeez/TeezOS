@@ -8,6 +8,7 @@ import { ClaudeSession, type QueryFn } from "../claude/service.ts";
 import { ChatRegistry, type AgentKind, type SessionFactory } from "../agents/registry.ts";
 import { CLAUDE_PERMISSION_MODES, CODEX_PERMISSION_MODES, type SettingsStore } from "../settings/store.ts";
 import { teezosContext, type ContextAgent } from "../../shared/agent-context.ts";
+import { ghStatus } from "../github/gh.ts";
 import { deleteSession, listSessions, readTranscript, type SessionAgent } from "../sessions/history.ts";
 import { SessionRoles, withRoles } from "../sessions/roles.ts";
 import { deleteAgySession, listAgySessions, readAgyTranscript } from "../sessions/agy-history.ts";
@@ -143,7 +144,8 @@ export function registerChatIpc(
 
 	/** Where the AI is running, read fresh per chat so a newly set Brain is picked up. */
 	const contextFor = (agent: ContextAgent, role?: "lead" | "helper" | "worker", hasToken = false): string => {
-		const plain = teezosContext({ agent, vaultPath: store.get().vaultPath ?? null });
+		// gh's login from the short cache: never waits on gh, and refreshes behind it when stale.
+		const plain = teezosContext({ agent, vaultPath: store.get().vaultPath ?? null, github: ghStatus.peek() });
 		// Services the chat can call, by name only: their tools are listed when an AI asks.
 		const names = hasToken && cli ? (connections?.enabled().map((c) => c.id) ?? []) : [];
 		const how = agent === "agy" ? { powershell: AGY_CALL } : { cli: agent === "claude" || process.platform !== "win32" ? (cli?.sh ?? "") : (cli?.cmd ?? "") };

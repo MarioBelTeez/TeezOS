@@ -9,6 +9,7 @@ import { registerSettingsIpc } from "./ipc/settings.ts";
 import { registerWorkspaceIpc } from "./ipc/workspace.ts";
 import { registerChatIpc } from "./ipc/chat.ts";
 import { registerAgentsIpc } from "./ipc/agents.ts";
+import { ghStatus } from "./github/gh.ts";
 import { connectionSecrets, registerConnectionsIpc } from "./ipc/connections.ts";
 import { ConnectionManager } from "./connections/manager.ts";
 import { registerMirrorIpc } from "./ipc/mirror.ts";
@@ -432,6 +433,8 @@ if (gotSingleInstanceLock) void app.whenReady().then(() => {
 	const stopUpdates = registerUpdateIpc(currentWindow, secrets);
 	registerVoiceIpc({ secrets, kokoro: new KokoroModel(app.getPath("userData")), getWindow: currentWindow });
 	registerAgentsIpc();
+	// Ask gh who it is signed in as once startup has settled, so the first chat's context already knows.
+	setTimeout(() => void ghStatus.read(), 4_000).unref();
 	const stopMirror = registerMirrorIpc(store, secrets, mirror, currentWindow);
 	registerIconIpc(store, currentWindow);
 	const browser = new BrowserManager(

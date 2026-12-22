@@ -18,6 +18,8 @@ import { loadRunnerClient } from "./runner-client.ts";
 import { PushService, loadVapid } from "./push.ts";
 import { createPushRoute } from "./routes/push.ts";
 import { createRunsRoute } from "./routes/runs.ts";
+import { createTranscribeRoute } from "./routes/transcribe.ts";
+import { readServerKey } from "./keys.ts";
 import { createServerRoute, loadProxmoxClient } from "./routes/server.ts";
 
 const RETRY_INTERVAL_MS = 120_000;
@@ -50,10 +52,12 @@ const chats = createChatService(config, captures.saveCapture, () => sync.pull())
 const vapid = loadVapid(path.join(config.secretsDir, "vapid.json"), VAPID_SUBJECT);
 const push = vapid ? new PushService({ file: path.join(config.dataDir, "push.json"), vapid }) : null;
 // No push for a reply the user is already watching (the chat is open on the phone).
-if (push) pushReplies(chats.service, (payload) => push.notify(payload));
+if (push) pushReplies(chats.service, async (payload) => void (await push.notify(payload)));
 
 // Phone mirror: the PC's live chats. The PC side needs secretsDir/mirror-token (read per request).
-const mirror = new MirrorHub(push ? { notify: (payload) => void push.notify(payload).catch((error: unknown) => console.error("phone: mirror push failed", error)) } : {});
+const mirror = new MirrorHub(
+	push ? { notify: (payload, options) => void push.notify(payload, options).catch((error: unknown) => console.error("phone: mirror push failed", error)) } : {},
+);
 
 // Server monitoring needs proxmox.json; it is read again on each request until it exists.
 const firstClient = loadProxmoxClient(config.secretsDir);
@@ -77,6 +81,8 @@ const routes: readonly Route[] = [
 	createPushRoute({ push, publicKey: vapid?.publicKey ?? "" }),
 	createRunsRoute({ client: runner, startedByPhone }),
 	createMirrorRoute({ hub: mirror, secretsDir: config.secretsDir }),
+	// Dictation: Whisper on Groq with the key the PC pushed for Feed.
+	createTranscribeRoute({ groqKey: () => readServerKey(config.secretsDir, "groq") }),
 ];
 
 const report = (error: unknown): void => console.error("phone: capture retry failed", error);

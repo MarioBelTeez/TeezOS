@@ -43,6 +43,25 @@ describe("push route", () => {
 		expect(push.subscribe).not.toHaveBeenCalled();
 	});
 
+	it("sends a test notification, urgent and short-lived, and says when this phone is not subscribed", async () => {
+		const subs = [good];
+		const push = { subscribe: vi.fn(), unsubscribe: vi.fn(), list: () => subs, notify: vi.fn(async () => ({ sent: 1, failed: 0, gone: 0 })) };
+		const base = await start(push);
+		const test = (body: unknown) => fetch(`${base}/api/push/test`, { method: "POST", headers, body: JSON.stringify(body) });
+		const ok = await test({ endpoint: good.endpoint });
+		expect(ok.status).toBe(200);
+		expect(await ok.json()).toEqual({ sent: 1, failed: 0, gone: 0 });
+		expect(push.notify).toHaveBeenCalledWith(expect.objectContaining({ title: "TeezOS", tag: "push-test" }), { urgency: "high", ttl: 60 });
+		const forgotten = await test({ endpoint: "https://push.example/other" });
+		expect(forgotten.status).toBe(409);
+		expect(((await forgotten.json()) as { error: string }).error).toMatch(/forgotten this phone/);
+		push.notify.mockResolvedValueOnce({ sent: 0, failed: 1, gone: 0 });
+		expect((await test({})).status).toBe(502);
+		subs.length = 0;
+		expect((await test({})).status).toBe(409);
+		expect((await fetch(`${base}/api/push/test`, { headers })).status).toBe(405);
+	});
+
 	it("answers 503 without VAPID keys", async () => {
 		const base = await start(null);
 		const calls = [

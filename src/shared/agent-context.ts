@@ -7,11 +7,18 @@
  * Kept short: it is paid for in context on every turn.
  */
 
+import { ghContextLine, type GhStatus } from "./github-cli.ts";
+
 export type ContextAgent = "claude" | "codex" | "agy";
 
 const NAMES: Record<ContextAgent, string> = { claude: "Claude", codex: "Codex", agy: "Antigravity" };
 
-export function teezosContext(options: { readonly agent: ContextAgent; readonly vaultPath: string | null }): string {
+export function teezosContext(options: {
+	readonly agent: ContextAgent;
+	readonly vaultPath: string | null;
+	/** The GitHub CLI's last known status; one line when it is signed in, nothing otherwise. */
+	readonly github?: GhStatus | null;
+}): string {
 	const others = (Object.keys(NAMES) as ContextAgent[])
 		.filter((agent) => agent !== options.agent)
 		.map((agent) => NAMES[agent])
@@ -37,6 +44,8 @@ export function teezosContext(options: { readonly agent: ContextAgent; readonly 
 			`The user's Brain vault is at \`${options.vaultPath}\`. It holds their goals, projects and what earlier sessions learned. Read the relevant notes there when they would help, and follow its own CLAUDE.md or AGENTS.md before writing into it. When a session produced something worth keeping (a decision, a gotcha, project state), offer to save it there.`,
 		);
 	}
+	const gh = ghContextLine(options.github);
+	if (gh) lines.push("", gh);
 	lines.push("", "If the user asks what TeezOS can do or how to use it, answer from the above, and point them to Settings (Ctrl+,) and the command palette (Ctrl+K).");
 	return lines.join("\n");
 }

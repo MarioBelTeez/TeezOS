@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { parseRoute, pathFor } from "./route.ts";
+import { parseRoute, pathFor, TABS } from "./route.ts";
 
 describe("route", () => {
 	test("opens on PC", () => {
@@ -13,12 +13,13 @@ describe("route", () => {
 		expect(parseRoute("/pc/chat-1")).toEqual({ tab: "pc", id: "chat-1" });
 		expect(parseRoute("/pc")).toEqual({ tab: "pc", id: null });
 		expect(parseRoute("/server")).toEqual({ tab: "server", id: null });
-		expect(parseRoute("/runs/r_12-a")).toEqual({ tab: "runs", id: "r_12-a" });
+		expect(parseRoute("/agents/r_12-a")).toEqual({ tab: "agents", id: "r_12-a" });
+		expect(parseRoute("/agents")).toEqual({ tab: "agents", id: null });
 		expect(parseRoute("/feed")).toEqual({ tab: "feed", id: null });
 	});
 
 	test("drops ids that are not plain", () => {
-		expect(parseRoute("/runs/..%2Fx")).toEqual({ tab: "runs", id: null });
+		expect(parseRoute("/agents/..%2Fx")).toEqual({ tab: "agents", id: null });
 	});
 
 	test("writes paths back", () => {
@@ -26,7 +27,13 @@ describe("route", () => {
 		expect(pathFor({ tab: "pc", id: "abc" })).toBe("/pc/abc");
 		expect(pathFor({ tab: "chat", id: null })).toBe("/chat");
 		expect(pathFor({ tab: "chat", id: "abc" })).toBe("/chat/abc");
-		expect(pathFor({ tab: "runs", id: "r1" })).toBe("/runs/r1");
+		expect(pathFor({ tab: "agents", id: "r1" })).toBe("/agents/r1");
 		expect(pathFor({ tab: "server", id: null })).toBe("/server");
+	});
+
+	test("the tabs are PC, Chat, Agents, Feed, Server: Runs is gone, its old links open Agents", () => {
+		expect(TABS.map((tab) => tab.label)).toEqual(["PC", "Chat", "Agents", "Feed", "Server"]);
+		expect(parseRoute("/runs/r_12-a")).toEqual({ tab: "agents", id: "r_12-a" });
+		expect(parseRoute("/runs")).toEqual({ tab: "agents", id: null });
 	});
 });

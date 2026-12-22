@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDownToLine, ArrowUpFromLine, Check, RefreshCw } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, Check, GitPullRequest, RefreshCw } from "lucide-react";
 import type { Workspace } from "../../main/settings/store.ts";
 import { useTree } from "../state/tree.ts";
 import { useEditor } from "../state/editor.ts";
@@ -7,6 +7,7 @@ import { useSettings } from "../state/settings.ts";
 import { useUi } from "../state/ui.ts";
 import { FileIcon, GIT_COLORS } from "../explorer/FileIcon.tsx";
 import { IconButton } from "../shell/IconButton.tsx";
+import { openGhTerminal } from "../onboarding/github-actions.ts";
 
 /**
  * Source control: tick files, write a message, commit; pull and push.
@@ -28,6 +29,16 @@ export function GitPanel({ workspace }: { readonly workspace: Workspace }): Reac
 	useEffect(() => {
 		void refreshGit(workspace.id);
 	}, [workspace.id, refreshGit]);
+
+	// "Create pull request" only when gh can make one (installed and signed in); the cached status, so no wait.
+	const [ghReady, setGhReady] = useState(false);
+	useEffect(() => {
+		let live = true;
+		void window.teez.github.status().then((s) => live && setGhReady(s.installed && s.signedIn));
+		return () => {
+			live = false;
+		};
+	}, [workspace.id]);
 
 	// Nothing is ticked until you tick it: a change you did not make (another
 	// agent's unfinished work in a shared tree) must not ride along by default.
@@ -66,6 +77,11 @@ export function GitPanel({ workspace }: { readonly workspace: Workspace }): Reac
 					<IconButton label="Push" disabled={busy !== null} onClick={() => void run("Push", () => window.teez.git.push(workspace.id))}>
 						<ArrowUpFromLine size={14} />
 					</IconButton>
+					{ghReady && git.branch && !git.branch.startsWith("(") ? (
+						<IconButton label={`Create pull request for ${git.branch} (gh, in the browser)`} onClick={() => openGhTerminal("gh-pr-create", workspace.id)}>
+							<GitPullRequest size={14} />
+						</IconButton>
+					) : null}
 					<IconButton label="Refresh" onClick={() => void refreshGit(workspace.id)}>
 						<RefreshCw size={14} />
 					</IconButton>

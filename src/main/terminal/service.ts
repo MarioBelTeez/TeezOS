@@ -4,6 +4,7 @@ import * as pty from "node-pty";
 import type { ShellChoice } from "../../shared/modules.ts";
 import { autoShell, shellProgram } from "./shell.ts";
 import { remoteControlCommand } from "./remote.ts";
+import { locateGh } from "../github/gh.ts";
 
 /**
  * Real shells, one pseudo-terminal per tab.
@@ -15,7 +16,7 @@ import { remoteControlCommand } from "./remote.ts";
  */
 
 /** "claude-remote": Remote Control server for new phone sessions; "claude-resume-remote": one chat handed over to the phone. */
-export type TerminalProfile = "shell" | "ssh-pve" | "ssh-ct" | "claude-login" | "claude-setup-token" | "agy" | "codex-login" | "claude-remote" | "claude-resume-remote";
+export type TerminalProfile = "shell" | "ssh-pve" | "ssh-ct" | "claude-login" | "claude-setup-token" | "agy" | "codex-login" | "claude-remote" | "claude-resume-remote" | "gh-login" | "gh-logout" | "gh-pr-create";
 
 export type TerminalInfo = {
 	readonly id: string;
@@ -42,6 +43,24 @@ const MAX_BUFFER = 256 * 1024;
 /** PowerShell 7 when installed, Windows PowerShell otherwise; $SHELL on Linux. */
 export function defaultShell(env: NodeJS.ProcessEnv = process.env, platform = process.platform): string {
 	return autoShell(env, platform, existsSync);
+}
+
+/** The gh commands a terminal profile may run; nothing else reaches gh from the window. */
+export const GH_PROFILE_ARGS = {
+	"gh-login": ["auth", "login", "--hostname", "github.com", "--web", "--git-protocol", "https"],
+	"gh-logout": ["auth", "logout", "--hostname", "github.com"],
+	"gh-pr-create": ["pr", "create", "--web"],
+} as const satisfies Record<string, readonly string[]>;
+
+/**
+ * A gh command line for PowerShell or a POSIX shell. gh is run by its absolute
+ * path when found (a just-installed gh is not on this app's PATH yet), quoted;
+ * the arguments are fixed words from GH_PROFILE_ARGS.
+ */
+export function ghCommandLine(ghPath: string | null, args: readonly string[], powerShell: boolean): string {
+	const tail = args.join(" ");
+	if (!ghPath) return `gh ${tail}`;
+	return powerShell ? `& '${ghPath.replace(/'/g, "''")}' ${tail}` : `'${ghPath.replace(/'/g, "'\\''")}' ${tail}`;
 }
 
 export function terminalProgram(profile: TerminalProfile, vmid?: number, choice: ShellChoice = "auto", sessionId?: string): { file: string; args: readonly string[]; title: string } {
@@ -80,6 +99,17 @@ export function terminalProgram(profile: TerminalProfile, vmid?: number, choice:
 			return isPowerShell
 				? { file: shell, args: ["-NoLogo", "-NoExit", "-Command", "codex login"], title: "codex login" }
 				: { file: shell, args: ["-lc", "codex login; exec $SHELL"], title: "codex login" };
+		case "gh-login":
+		case "gh-logout":
+		case "gh-pr-create": {
+			// gh's own browser sign-in / sign-out / PR page; TeezOS never sees the token.
+			const args = GH_PROFILE_ARGS[profile];
+			const command = ghCommandLine(locateGh(), args, isPowerShell);
+			const title = `gh ${args.slice(0, 2).join(" ")}`;
+			return isPowerShell
+				? { file: shell, args: ["-NoLogo", "-NoExit", "-Command", command], title }
+				: { file: shell, args: ["-lc", command + "; exec $SHELL"], title };
+		}
 		case "agy":
 			return isPowerShell
 				? { file: shell, args: ["-NoLogo", "-NoExit", "-Command", "agy"], title: "agy" }
