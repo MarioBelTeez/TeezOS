@@ -34,12 +34,15 @@ export type MirrorClientDeps = {
 	readonly flushMs?: number;
 	readonly presenceMs?: number;
 	readonly staleMs?: number;
+	readonly usageMs?: number;
 	readonly delays?: readonly number[];
 };
 
 const FLUSH_MS = 150;
 const PRESENCE_MS = 15_000;
 const STALE_MS = 70_000;
+/** How often the plan limits are re-read for the phone (the readers keep their own caches of a minute or two). */
+const USAGE_MS = 90_000;
 const DELAYS = [2000, 5000, 15_000, 30_000] as const;
 /** Command ids remembered, so a retried command the PC already acted on is confirmed again, not run twice. */
 const SEEN_IDS = 200;
@@ -212,6 +215,20 @@ export class MirrorClient {
 						.finally(() => (sending = false));
 				}, this.deps.flushMs ?? FLUSH_MS),
 			);
+			// The plan limits for the phone's Agents tab: once on connect, then when they change.
+			let usageSent = "";
+			const sendUsage = (): void => {
+				void this.deps.bridge.readUsage().then((usage) => {
+					if (!usage || signal.aborted) return;
+					// "at" changes on every read; only the figures count as a change.
+					const key = JSON.stringify(usage.providers);
+					if (key === usageSent) return;
+					usageSent = key;
+					queue.push({ type: "usage", usage });
+				});
+			};
+			sendUsage();
+			timers.push(setInterval(sendUsage, this.deps.usageMs ?? USAGE_MS));
 			timers.push(
 				setInterval(() => {
 					if (Date.now() - lastHeard > (this.deps.staleMs ?? STALE_MS)) return fail();

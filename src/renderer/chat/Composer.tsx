@@ -7,7 +7,8 @@ import { MAX_IMAGES } from "../../shared/images.ts";
 import { IMAGE_TYPES, prepareImage, type PastedImage } from "./pasted-images.ts";
 import { agentName } from "./agent-options.ts";
 import { ComposerBar, useOrchestrate } from "./ComposerBar.tsx";
-import { ResetTimes, UsageRails, UsageStrip, useRailLayout } from "./UsageRails.tsx";
+import { InlineUsage, ResetTimes, UsageRails, UsageStrip, useRailLayout } from "./UsageRails.tsx";
+import type { UsagePlacement } from "./usage-rails.ts";
 import { combineDraft } from "./draft.ts";
 import { revealPanel } from "../shell/dock-actions.ts";
 import { CommandMenu, type CommandMenuHandle } from "./CommandMenu.tsx";
@@ -48,6 +49,8 @@ export function Composer({
 	const box = useRef<HTMLDivElement>(null);
 	const footer = useRef<HTMLElement>(null);
 	const railLayout = useRailLayout(footer, box);
+	// Without room for the rails, the limits sit in the composer's bar when they fit there, else in a line under it.
+	const [inlinePlacement, setInlinePlacement] = useState<UsagePlacement>("strip");
 	const menuHandle = useRef<CommandMenuHandle>(null);
 	const insert = useUi((s) => s.composerInsert);
 	const imageInsert = useUi((s) => s.composerImageInsert);
@@ -366,9 +369,10 @@ export function Composer({
 					onCommands={openCommands}
 					dictation={dictation.state}
 					onDictate={dictation.toggle}
+					middle={railLayout ? undefined : <InlineUsage chat={chat} onCompact={compact} onPlacement={setInlinePlacement} />}
 				/>
 			</div>
-			{railLayout ? null : <UsageStrip chat={chat} onCompact={compact} />}
+			{railLayout || inlinePlacement !== "strip" ? null : <UsageStrip chat={chat} onCompact={compact} />}
 			</div>
 		</footer>
 	);

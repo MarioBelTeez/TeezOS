@@ -1,16 +1,19 @@
 import { describe, expect, test } from "vitest";
-import { chooseEngine, DEFAULT_VOICE, isElevenKey, normalizeVoice } from "./voice.ts";
+import { chooseEngine, DEFAULT_VOICE, formatMegabytes, isElevenKey, kokoroDownloadBytes, normalizeVoice, voiceEntryPlan } from "./voice.ts";
 import { normalizeModules } from "./modules.ts";
 
 describe("normalizeVoice", () => {
-	test("defaults: system voice, replies not spoken, long replies summarized", () => {
+	test("defaults: Kokoro, replies not spoken, long replies summarized, notice not seen yet", () => {
 		expect(normalizeVoice(undefined)).toEqual(DEFAULT_VOICE);
 		expect(normalizeModules({}, []).chat.voice).toEqual(DEFAULT_VOICE);
+		expect(DEFAULT_VOICE.engine).toBe("kokoro");
+		expect(DEFAULT_VOICE.engineChosen).toBe(false);
+		expect(DEFAULT_VOICE.kokoroIntroSeen).toBe(false);
 	});
 
 	test("bad values fall back, good ones are kept", () => {
 		const v = normalizeVoice({ engine: "skynet", rate: 9, elevenVoiceId: "../x", kokoroVoice: "bm_george", speakReplies: true });
-		expect(v.engine).toBe("system");
+		expect(v.engine).toBe("kokoro");
 		expect(v.rate).toBe(1.5);
 		expect(v.elevenVoiceId).toBe(DEFAULT_VOICE.elevenVoiceId);
 		expect(v.kokoroVoice).toBe("bm_george");
@@ -24,6 +27,68 @@ describe("normalizeVoice", () => {
 		expect(normalizeVoice({ kokoroVoice: "if_sara" }).kokoroVoice).toBe("if_sara");
 		expect(normalizeVoice({ kokoroVoice: "ff_siwis" }).kokoroVoice).toBe("ff_siwis");
 		expect(normalizeVoice({ kokoroVoice: "../voices" }).kokoroVoice).toBe("auto");
+	});
+});
+
+describe("normalizeVoice: Kokoro becomes the default (1.1.2)", () => {
+	// What TeezOS 1.1.1 and older wrote for someone who never touched the engine.
+	const old = { speakReplies: false, engine: "system", systemVoice: "", elevenVoiceId: "JBFqnCBsd6RMkjVDRZzb", kokoroVoice: "auto", rate: 1, summarizeLong: true };
+
+	test("the old default (system voice, nothing picked) moves to Kokoro, keeping everything else", () => {
+		const v = normalizeVoice({ ...old, speakReplies: true, rate: 1.2 });
+		expect(v.engine).toBe("kokoro");
+		expect(v.speakReplies).toBe(true);
+		expect(v.rate).toBe(1.2);
+		expect(v.engineChosen).toBe(false);
+	});
+
+	test("a system voice picked by name was a choice: kept", () => {
+		expect(normalizeVoice({ ...old, systemVoice: "Microsoft Elsa - Italian (Italy)" }).engine).toBe("system");
+	});
+
+	test("the system engine picked in Settings since 1.1.2 is kept, on every later load", () => {
+		const v = normalizeVoice({ ...old, engineChosen: true });
+		expect(v.engine).toBe("system");
+		expect(normalizeVoice(v).engine).toBe("system");
+	});
+
+	test("ElevenLabs and Kokoro were always picked by hand: kept", () => {
+		expect(normalizeVoice({ ...old, engine: "elevenlabs" }).engine).toBe("elevenlabs");
+		expect(normalizeVoice({ ...old, engine: "kokoro" }).engine).toBe("kokoro");
+	});
+
+	test("the notice, once dismissed, stays dismissed", () => {
+		expect(normalizeVoice({ ...old, kokoroIntroSeen: true }).kokoroIntroSeen).toBe(true);
+		expect(normalizeVoice(old).kokoroIntroSeen).toBe(false);
+	});
+});
+
+describe("kokoroDownloadBytes", () => {
+	test("the shared model plus only Auto's three voices: about 330 MB on a graphics card, 97 MB on the CPU", () => {
+		expect(formatMegabytes(kokoroDownloadBytes("gpu"))).toBe("330 MB");
+		expect(formatMegabytes(kokoroDownloadBytes("cpu"))).toBe("97 MB");
+	});
+
+	test("each extra voice is half a megabyte on top", () => {
+		expect(kokoroDownloadBytes("cpu", 4) - kokoroDownloadBytes("cpu", 3)).toBe(522_240);
+	});
+});
+
+describe("voiceEntryPlan", () => {
+	test("first click with Kokoro: the notice, and the download when the model is not here", () => {
+		expect(voiceEntryPlan({ engine: "kokoro", kokoroIntroSeen: false }, "missing")).toEqual({ showIntro: true, download: true });
+		expect(voiceEntryPlan({ engine: "kokoro", kokoroIntroSeen: false }, "ready")).toEqual({ showIntro: true, download: false });
+		expect(voiceEntryPlan({ engine: "kokoro", kokoroIntroSeen: false }, "downloading")).toEqual({ showIntro: true, download: false });
+	});
+
+	test("after the notice: only the download, when it is still missing", () => {
+		expect(voiceEntryPlan({ engine: "kokoro", kokoroIntroSeen: true }, "missing")).toEqual({ showIntro: false, download: true });
+		expect(voiceEntryPlan({ engine: "kokoro", kokoroIntroSeen: true }, "ready")).toEqual({ showIntro: false, download: false });
+	});
+
+	test("someone who picked ElevenLabs or the system voice is left alone", () => {
+		expect(voiceEntryPlan({ engine: "system", kokoroIntroSeen: false }, "missing")).toEqual({ showIntro: false, download: false });
+		expect(voiceEntryPlan({ engine: "elevenlabs", kokoroIntroSeen: false }, "missing")).toEqual({ showIntro: false, download: false });
 	});
 });
 

@@ -1,7 +1,7 @@
 /**
  * The app's tabs as paths, so a notification can open a PC chat
  * (`/pc/<id>`), a phone chat (`/chat/<id>`), the server (`/server`) or an
- * automation run (`/agents/<run id>`). The app starts on PC (`/`): the PC's
+ * automation run (`/server/<run id>`; `/agents/<run id>` from notifications before 1.1.2 still works). The app starts on PC (`/`): the PC's
  * live chats come first. Anything unknown opens PC too; `/runs/...` (the
  * Runs tab before Agents took it in) opens Agents.
  */

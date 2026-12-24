@@ -127,3 +127,62 @@ describe("KokoroModel.file", () => {
 		expect(existsSync(join(refused.dir, "voices", "ff_siwis.bin"))).toBe(false);
 	});
 });
+
+describe("KokoroModel voices: one at a time or a language at a time", () => {
+	const ok = (asked: string[]) => async (url: string): Promise<Response> => {
+		asked.push(url);
+		return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { "content-length": "4" } });
+	};
+
+	test("the first download brings the shared model and only the voices asked for", async () => {
+		const asked: string[] = [];
+		const model = new KokoroModel(temp(), ok(asked));
+		const result = await model.download("cpu", () => undefined, ["af_heart", "if_sara", "ff_siwis"]);
+		expect(result.error).toBeUndefined();
+		expect(model.state()).toBe("ready");
+		expect(asked).toEqual(kokoroFiles("cpu", ["af_heart", "if_sara", "ff_siwis"]).map((f) => `${KOKORO_BASE}${f}`));
+		expect(asked.filter((u) => u.includes("/voices/"))).toHaveLength(3);
+		expect(model.voicesOnDisk()).toEqual(["af_heart", "if_sara", "ff_siwis"]);
+	});
+
+	test("downloads a voice or a whole language next to the model, skipping what is there and ids TeezOS does not use", async () => {
+		const asked: string[] = [];
+		const model = new KokoroModel(temp(), ok(asked));
+		await model.download("cpu", () => undefined, ["af_heart"]);
+		asked.length = 0;
+		const seen: KokoroProgress[] = [];
+		const result = await model.downloadVoices(["af_heart", "if_sara", "im_nicola", "jf_alpha"], (p) => seen.push(p));
+		expect(result).toMatchObject({ done: true, received: 8 });
+		expect(asked).toEqual([`${KOKORO_BASE}voices/if_sara.bin`, `${KOKORO_BASE}voices/im_nicola.bin`]);
+		expect(seen.map((p) => p.done)).toEqual([false, false, true]);
+		expect(model.voicesOnDisk()).toEqual(["af_heart", "if_sara", "im_nicola"]);
+	});
+
+	test("removes voices (and nothing outside the voice list); the model stays ready", async () => {
+		const model = new KokoroModel(temp(), ok([]));
+		await model.download("cpu", () => undefined, ["af_heart", "if_sara", "im_nicola"]);
+		expect(model.removeVoices(["if_sara", "im_nicola", "../tokenizer"])).toBe(true);
+		expect(model.voicesOnDisk()).toEqual(["af_heart"]);
+		expect(existsSync(join(model.dir, "tokenizer.json"))).toBe(true);
+		expect(model.state()).toBe("ready");
+	});
+
+	test("no voices without the model, and nothing is removed while a download runs", async () => {
+		const asked: string[] = [];
+		const model = new KokoroModel(temp(), ok(asked));
+		expect((await model.downloadVoices(["if_sara"], () => undefined)).error).toMatch(/model first/);
+		expect(asked).toEqual([]);
+		let release: () => void = () => undefined;
+		const slow = new KokoroModel(temp(), async () => {
+			await new Promise<void>((resolve) => (release = resolve));
+			return new Response(new Uint8Array([1]), { status: 200, headers: { "content-length": "1" } });
+		});
+		const running = slow.download("cpu", () => undefined, []);
+		expect(slow.removeVoices(["af_heart"])).toBe(false);
+		for (let i = 0; i < 10; i++) {
+			release();
+			await new Promise((r) => setTimeout(r, 5));
+		}
+		await running;
+	});
+});

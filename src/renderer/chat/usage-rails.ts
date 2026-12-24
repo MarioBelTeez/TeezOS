@@ -73,6 +73,35 @@ export function railLayout(rowWidth: number, composerWidth: number): { readonly 
 	return { width: Math.min(RAIL_MAX_WIDTH, free - RAIL_GAP), gap: RAIL_GAP };
 }
 
+/** Space kept on each side of the usage line inside the composer's bar. */
+export const INLINE_GAP = 12;
+
+export type UsagePlacement = "rails" | "inline" | "inline-active" | "strip";
+
+/**
+ * Where the plan limits go, from widths measured in the window (never the
+ * screen size or its scaling, which say nothing about how wide the chat is):
+ *
+ *  - "rails": panels beside the composer, when both sides have RAIL_MIN_SPACE
+ *    free. Only a chat wider than about 1800 px (the 1180 px composer plus two
+ *    300 px sides) gets them, so a maximised 1920 window, or a 2560 one at
+ *    125 % with the side panels open, never did;
+ *  - "inline": one compact line in the composer's own bar, in the gap between
+ *    the pickers and the buttons, when every AI that reports fits there;
+ *  - "inline-active": the same with only this chat's AI, when all of them do not;
+ *  - "strip": a single line under the composer, the last resort of a narrow chat.
+ *
+ * Inline costs no height at all, which is the point: the limits used to
+ * push the composer up a line on most windows.
+ */
+export function usagePlacement(rails: boolean, spaceWidth: number, inlineWidth: number, activeWidth: number): UsagePlacement {
+	if (rails) return "rails";
+	const room = spaceWidth - 2 * INLINE_GAP;
+	if (inlineWidth > 0 && inlineWidth <= room) return "inline";
+	if (activeWidth > 0 && activeWidth <= room) return "inline-active";
+	return "strip";
+}
+
 /**
  * The weekly share of the model this chat runs on: Opus (Claude Code's
  * default) or Sonnet. A per-model row naming the family stands in when the

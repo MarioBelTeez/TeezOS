@@ -69,6 +69,26 @@ describe("MirrorClient", () => {
 		await until(() => !hub.has("chat-2"));
 	});
 
+	it("sends the plan limits once connected and a worker's Lead once it has one: the phone sees the worker under its Lead", async () => {
+		const bridge = new MirrorBridge();
+		let lead: string | null = null;
+		bridge.setUsageSource(async () => ({ at: 7, providers: [{ id: "claude", name: "Claude", fiveHour: { pct: 30, resetsAt: null }, weekly: { pct: 60, resetsAt: null }, extra: [] }] }));
+		bridge.opened("lead-1", { ...meta, links: () => ({ role: "lead" }) });
+		bridge.opened("w1", { agent: "codex", workspace: "TeezMind", model: () => "gpt-5.5-codex", links: () => ({ role: "worker", leadId: lead }) });
+		connect(bridge);
+		await until(() => hub.connected && hub.has("w1") && hub.usage !== null);
+		expect(hub.usage?.providers[0]?.weekly?.pct).toBe(60);
+
+		lead = "lead-1";
+		bridge.event("lead-1", { kind: "text-delta", sessionId: "s", text: "plan" });
+		bridge.event("w1", { kind: "text-delta", sessionId: "s2", text: "work" });
+		await until(() => hub.agents().nodes.some((n) => n.id === "chat:w1" && n.depth === 1));
+		expect(hub.agents().nodes.map((n) => [n.id, n.depth, n.role])).toEqual([
+			["chat:lead-1", 0, "lead"],
+			["chat:w1", 1, "worker"],
+		]);
+	});
+
 	it("acts on the phone's commands", async () => {
 		const bridge = new MirrorBridge();
 		const got: MirrorCommand[] = [];

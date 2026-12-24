@@ -1,14 +1,16 @@
 import type { Run, RunStatus } from "../../../runner/src/types.ts";
-import type { MirrorAgentNode, MirrorAgents } from "../../../src/shared/mirror.ts";
+import type { MirrorAgentNode, MirrorAgents, MirrorUsage } from "../../../src/shared/mirror.ts";
+import type { UsageWindow } from "../../../src/shared/usage.ts";
+import { friendlyModel } from "../../../src/shared/model-names.ts";
 import { ago, duration } from "./format.ts";
 import { STATUS_LABEL } from "./runs-view.ts";
 
 /**
- * The Agents tab as rows: the PC's agent tree (each chat that worked, its
- * subagents and Antigravity runs, from `GET /api/mirror/agents`) and the
- * server's automation runs (`GET /api/runs`, what the Runs tab showed), each
- * a root, newest first, every root followed by what runs under it. Pure, so
- * the screen only draws.
+ * The Agents tab as rows: the PC's agent tree (from `GET /api/mirror/agents`)
+ * with every Orchestrator's workers nested under it and plain chats on their
+ * own, each row saying what it is and which model it runs on; then the plan
+ * limits the PC knows. Automations live in the Server tab (`runRows`). Pure,
+ * so the screens only draw.
  */
 
 export type AgentTone = "live" | "warn" | "ok" | "bad" | "idle";
@@ -18,22 +20,23 @@ export type AgentRow = {
 	readonly key: string;
 	readonly depth: number;
 	readonly title: string;
-	/** Model, agent kind, or the run's trigger. */
-	readonly detail: string;
+	/** What it is: "Orchestrator", "Worker", "Chat", "Subagent", "Antigravity". */
+	readonly kind: string;
+	/** The model as a person reads it: "Opus 5.6", "GPT-5.5 Codex". */
+	readonly model: string;
 	readonly tone: AgentTone;
 	readonly status: string;
-	/** "4m" running, "took 4m" finished, plus when it started for a run. */
+	/** "4m" running, "took 4m" finished. */
 	readonly time: string;
 	/** The latest step, one line ("" when there is none). */
 	readonly current: string;
-	/** Tap opens this PC chat; null for a run. */
+	/** Tap opens this PC chat. */
 	readonly chatId: string | null;
-	/** Tap opens this run's log; null for a PC node. */
-	readonly runId: string | null;
 	readonly waiting: boolean;
 };
 
 const KIND: Readonly<Record<MirrorAgentNode["kind"], string>> = { chat: "Chat", subagent: "Subagent", antigravity: "Antigravity", automation: "Automation" };
+const ROLE: Readonly<Record<NonNullable<MirrorAgentNode["role"]>, string>> = { lead: "Orchestrator", worker: "Worker", helper: "Helper" };
 const NODE_STATUS: Readonly<Record<MirrorAgentNode["status"], string>> = { running: "Running", done: "Done", failed: "Failed", cancelled: "Cancelled" };
 
 export function nodeTone(status: MirrorAgentNode["status"], waiting: boolean): AgentTone {
@@ -54,64 +57,111 @@ export function elapsed(startedAt: number, endedAt: number | null, now: number):
 	return endedAt === null ? duration(seconds) : `took ${duration(seconds)}`;
 }
 
-type Group = { readonly startedAt: number; readonly waiting: boolean; readonly rows: AgentRow[] };
-
-function pcGroups(nodes: readonly MirrorAgentNode[], now: number): Group[] {
-	const groups: Group[] = [];
-	let group: { startedAt: number; waiting: boolean; rows: AgentRow[] } | null = null;
-	for (const node of nodes) {
-		if (node.depth === 0 || !group) {
-			group = { startedAt: node.startedAt, waiting: node.waiting, rows: [] };
-			groups.push(group);
-		}
-		group.rows.push({
-			key: node.id,
-			depth: node.depth,
-			title: node.title || KIND[node.kind],
-			detail: [node.depth === 0 ? "PC" : KIND[node.kind], node.model].filter(Boolean).join(" · "),
-			tone: nodeTone(node.status, node.waiting),
-			status: node.waiting ? "Needs you" : NODE_STATUS[node.status],
-			time: elapsed(node.startedAt, node.endedAt, now),
-			current: node.current,
-			chatId: node.chatId,
-			runId: null,
-			waiting: node.waiting,
-		});
-	}
-	return groups;
+/** "Orchestrator", "Worker", "Chat", "Subagent", "Antigravity". */
+export function nodeKind(node: Pick<MirrorAgentNode, "kind" | "role">): string {
+	return node.kind === "chat" && node.role ? ROLE[node.role] : KIND[node.kind];
 }
 
-function runGroup(run: Run, now: number): Group {
+function row(node: MirrorAgentNode, now: number): AgentRow {
+	const kind = nodeKind(node);
 	return {
-		startedAt: run.startedAt,
-		waiting: false,
-		rows: [
-			{
-				key: `run:${run.id}`,
-				depth: 0,
-				title: run.jobName,
-				detail: `Automation · ${run.trigger}`,
-				tone: runTone(run.status),
-				status: STATUS_LABEL[run.status],
-				time: `${ago(run.startedAt, now)} · ${elapsed(run.startedAt, run.endedAt, now)}`,
-				current: run.status === "running" ? "" : (run.error || run.result).replace(/\s+/g, " ").trim().slice(0, 140),
-				chatId: null,
-				runId: run.id,
-				waiting: false,
-			},
-		],
+		key: node.id,
+		depth: node.depth,
+		title: node.title || kind,
+		kind,
+		model: friendlyModel(node.model, node.agent ?? (node.kind === "antigravity" ? "agy" : undefined)),
+		tone: nodeTone(node.status, node.waiting),
+		status: node.waiting ? "Needs you" : NODE_STATUS[node.status],
+		time: elapsed(node.startedAt, node.endedAt, now),
+		current: node.current,
+		chatId: node.chatId,
+		waiting: node.waiting,
 	};
 }
 
-/** Every row to draw, newest root first; "Needs you" keeps only the chats waiting on an answer. */
-export function agentRows(agents: MirrorAgents | null, runs: readonly Run[], filter: AgentFilter, now: number): AgentRow[] {
-	const groups = [...pcGroups(agents?.nodes ?? [], now), ...runs.map((run) => runGroup(run, now))]
-		.filter((group) => filter === "all" || group.waiting)
-		.sort((a, b) => b.startedAt - a.startedAt);
-	return groups.flatMap((group) => group.rows);
+/**
+ * Every row to draw, in the server's order (newest root first, each followed
+ * by its subtree, an Orchestrator's workers inside it). "Needs you" keeps the
+ * trees with a chat waiting on an answer anywhere in them.
+ */
+export function agentRows(agents: MirrorAgents | null, filter: AgentFilter, now: number): AgentRow[] {
+	const groups: AgentRow[][] = [];
+	for (const node of agents?.nodes ?? []) {
+		if (node.depth === 0 || groups.length === 0) groups.push([]);
+		groups.at(-1)!.push(row(node, now));
+	}
+	return groups.filter((group) => filter === "all" || group.some((r) => r.waiting)).flat();
 }
 
-/** How many PC chats wait on the user, for the filter's label. */
+/** How many PC chats wait on the user (workers too), for the filter's label. */
 export function needsYou(agents: MirrorAgents | null): number {
-	return (agents?.nodes ?? []).filter((node) => node.depth === 0 && node.waiting).length;
+	return (agents?.nodes ?? []).filter((node) => node.kind === "chat" && node.waiting).length;
+}
+
+export type LimitRow = {
+	readonly label: string;
+	/** % used, or null: no data. */
+	readonly pct: number | null;
+	/** "resets in 2h 14m · 21:40"; "" when unknown. */
+	readonly resets: string;
+	readonly tone: "ok" | "warn" | "bad";
+};
+
+export type LimitGroup = { readonly id: string; readonly name: string; readonly rows: readonly LimitRow[] };
+
+/** "2h 14m", "3d 4h", "14m". */
+export function untilReset(resetsAt: number, now: number): string {
+	return duration(Math.ceil((resetsAt - now) / 60_000) * 60);
+}
+
+/** The local clock time: "21:40" within a day, else "Thu 10:00". */
+export function resetClock(resetsAt: number, now: number): string {
+	const at = new Date(resetsAt);
+	const time = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+	if (resetsAt - now < 86_400_000) return time;
+	return `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][at.getDay()]} ${time}`;
+}
+
+function limitRow(label: string, window: UsageWindow | null, now: number): LimitRow {
+	if (!window) return { label, pct: null, resets: "", tone: "ok" };
+	const pct = Math.round(window.pct);
+	const resets = window.resetsAt === null ? "" : window.resetsAt <= now ? "resets now" : `resets in ${untilReset(window.resetsAt, now)} · ${resetClock(window.resetsAt, now)}`;
+	return { label, pct, resets, tone: pct >= 90 ? "bad" : pct >= 75 ? "warn" : "ok" };
+}
+
+/**
+ * Every AI the PC knows, each with its 5-hour window and its week (a window
+ * not reported reads "no data", never hidden), then any other window it
+ * reports. Empty until the PC has sent its limits once.
+ */
+export function limitGroups(usage: MirrorUsage | null | undefined, now: number): LimitGroup[] {
+	return (usage?.providers ?? []).map((provider) => ({
+		id: provider.id,
+		name: provider.name,
+		rows: [limitRow("5-hour", provider.fiveHour, now), limitRow("Weekly", provider.weekly, now), ...provider.extra.map((extra) => limitRow(extra.label, extra.window, now))],
+	}));
+}
+
+export type RunRow = {
+	readonly id: string;
+	readonly title: string;
+	readonly detail: string;
+	readonly tone: AgentTone;
+	readonly status: string;
+	readonly current: string;
+};
+
+/** The server's automation runs for the Server tab, newest first: status, trigger, when, how long, and a failure's reason. */
+export function runRows(runs: readonly Run[], now: number, limit = 10): RunRow[] {
+	return [...runs]
+		.sort((a, b) => b.startedAt - a.startedAt)
+		.slice(0, limit)
+		.map((run) => ({
+			id: run.id,
+			title: run.jobName,
+			detail: `${run.trigger} · ${ago(run.startedAt, now)} · ${elapsed(run.startedAt, run.endedAt, now)}`,
+			tone: runTone(run.status),
+			status: STATUS_LABEL[run.status],
+			current: run.status === "running" ? "" : (run.error || run.result).replace(/\s+/g, " ").trim().slice(0, 140),
+		}));
 }

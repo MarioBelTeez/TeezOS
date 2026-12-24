@@ -141,6 +141,12 @@ export class Orchestrator {
 		return this.#workers.has(chatId);
 	}
 
+	/** The Lead a worker chat works for right now; null for a chat that is not a worker, or whose Lead closed. */
+	leadOfWorker(chatId: string): string | null {
+		const worker = this.#workers.get(chatId);
+		return worker && !worker.closed && worker.lead ? worker.lead : null;
+	}
+
 	/** Every chat event, so workers' states stay current. */
 	event(chatId: string, event: MirrorEvent): void {
 		const worker = this.#workers.get(chatId);

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { Headphones, X } from "lucide-react";
 import { useVoice, type TalkPhase } from "../state/voice.ts";
 import { talkLevel } from "../voice/controller.ts";
+import { useKokoroIntro } from "../voice/kokoro-intro.ts";
 
 /**
  * Talk mode's state above the composer: what TeezOS is doing (listening,
@@ -53,6 +54,8 @@ function Meter(): React.JSX.Element {
 export function TalkStrip({ chatId }: { readonly chatId: string }): React.JSX.Element | null {
 	const talk = useVoice((s) => (s.talk?.chatId === chatId ? s.talk : null));
 	const message = useVoice((s) => s.message);
+	// Kokoro's first download: how far it is, so the system voice meanwhile is explained.
+	const download = useKokoroIntro((s) => s.progress);
 	if (!talk) {
 		// A reason Talk could not start (no microphone) stays until dismissed.
 		return null;
@@ -62,7 +65,13 @@ export function TalkStrip({ chatId }: { readonly chatId: string }): React.JSX.El
 			<Headphones size={13} className="shrink-0 text-red-hot" />
 			<Meter />
 			<span className="text-text">{LABEL[talk.phase]}</span>
-			{message ? <span className="min-w-0 truncate text-red">{message}</span> : null}
+			{download ? (
+				<span className="min-w-0 truncate text-muted">
+					Kokoro voice downloading · {download.total > 0 ? Math.min(100, Math.round((download.received / download.total) * 100)) : 0}% (system voice until then)
+				</span>
+			) : message ? (
+				<span className="min-w-0 truncate text-red">{message}</span>
+			) : null}
 			<div className="flex-1" />
 			<span className="text-muted">Esc to leave</span>
 			<button type="button" title="Leave Talk mode (Esc)" onClick={() => useVoice.getState().stopTalk()} className="text-muted hover:text-text">

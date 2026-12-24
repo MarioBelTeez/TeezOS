@@ -3,6 +3,7 @@ import { agentDefaults } from "../../shared/agent-defaults.ts";
 import { ChevronDown, Headphones, Loader2, Mic, SendHorizonal, Slash, Square, Volume2, VolumeX } from "lucide-react";
 import { speaksReplies, useVoice } from "../state/voice.ts";
 import { stopSpeaking } from "../voice/controller.ts";
+import { onVoiceButton } from "../voice/kokoro-intro.ts";
 import type { DictationState } from "./use-dictation.ts";
 import type { Workspace } from "../../main/settings/store.ts";
 import { ROLE_OPTIONS, modelLabel, roleLabel } from "./composer-labels.ts";
@@ -39,6 +40,7 @@ export function ComposerBar({
 	onCommands,
 	dictation,
 	onDictate,
+	middle,
 }: {
 	readonly workspace: Workspace;
 	readonly chat: Chat | null;
@@ -47,7 +49,8 @@ export function ComposerBar({
 	readonly onCommands: () => void;
 	readonly dictation?: DictationState;
 	readonly onDictate?: () => void;
-	/** Remote Control; null when this chat cannot be handed over (not Claude, or no turn yet). */
+	/** Fills the gap between the pickers and the buttons (the plan limits, when they fit there). */
+	readonly middle?: React.ReactNode;
 }): React.JSX.Element {
 	const stop = useChats((s) => s.stop);
 	const menu = useUi((s) => s.composerMenu);
@@ -58,7 +61,7 @@ export function ComposerBar({
 			<ModelPicker workspace={workspace} chat={chat} />
 			{chat ? <ModePicker chat={chat} /> : null}
 			{chat ? <EffortPicker chat={chat} /> : null}
-			<div className="flex-1" />
+			{middle ?? <div className="flex-1" />}
 			{chat ? <SpeakButton chatId={chat.chatId} /> : null}
 			{chat ? <TalkButton chatId={chat.chatId} /> : null}
 			{onDictate ? <MicButton state={dictation ?? { kind: "idle" }} disabled={!chat || talking} onClick={onDictate} /> : null}
@@ -99,11 +102,12 @@ function SpeakButton({ chatId }: { readonly chatId: string }): React.JSX.Element
 	useSettings((s) => s.settings?.modules.chat.voice.speakReplies);
 	return (
 		<BarButton
-			title={on ? "Speaking replies — click to stop (Esc silences the current one)" : "Speak replies — experimental. Engine in Settings → Chat → Voice."}
+			title={on ? "Speaking replies — click to stop (Esc silences the current one)" : "Speak replies out loud (Kokoro, on this PC). Voice in Settings → Chat → Voice."}
 			active={on}
 			disabled={false}
 			onClick={() => {
 				if (on) stopSpeaking();
+				else onVoiceButton();
 				useVoice.getState().setSpeak(chatId, !on);
 			}}
 		>
@@ -120,7 +124,14 @@ function TalkButton({ chatId }: { readonly chatId: string }): React.JSX.Element 
 			title={on ? "Leave Talk mode (Esc)" : "Talk — experimental: speak, it answers out loud. Needs a Groq key (Settings → Feed); headphones work best."}
 			active={on}
 			disabled={false}
-			onClick={() => (on ? useVoice.getState().stopTalk() : useVoice.getState().startTalk(chatId))}
+			onClick={() => {
+				if (on) {
+					useVoice.getState().stopTalk();
+					return;
+				}
+				onVoiceButton();
+				useVoice.getState().startTalk(chatId);
+			}}
 		>
 			<Headphones size={13} className={on ? "animate-pulse" : ""} />
 		</BarButton>

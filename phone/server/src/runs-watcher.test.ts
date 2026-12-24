@@ -35,7 +35,7 @@ describe("runs watcher", () => {
 		await watcher.check();
 		await watcher.check();
 		expect(notify).toHaveBeenCalledTimes(1);
-		expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: "Nightly failed", url: "/agents/r1", tag: "run-r1" }));
+		expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: "Nightly failed", url: "/server/r1", tag: "run-r1" }));
 	});
 
 	it("pushes a success only when the phone started it", async () => {
@@ -44,7 +44,7 @@ describe("runs watcher", () => {
 		set([run("r1", "ok"), run("r2", "ok", { trigger: "manual" })]);
 		await watcher.check();
 		expect(notify).toHaveBeenCalledTimes(1);
-		expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: "Nightly finished", url: "/agents/r2", tag: "run-r2" }));
+		expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: "Nightly finished", url: "/server/r2", tag: "run-r2" }));
 	});
 
 	it("does not replay finished runs that existed before it started, and stays quiet on a cancel", async () => {

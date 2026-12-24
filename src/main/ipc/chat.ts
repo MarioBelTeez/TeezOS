@@ -31,7 +31,7 @@ import { join } from "node:path";
 import type { PresenceTracker } from "../discord/presence.ts";
 import type { MirrorBridge } from "../mirror/bridge.ts";
 import { planRemoteSend } from "../mirror/remote-send.ts";
-import type { MirrorEvent } from "../../shared/mirror.ts";
+import { mirrorUsageFrom, type MirrorEvent } from "../../shared/mirror.ts";
 import { Orchestrator, type WorkerCreate } from "../orchestrator/service.ts";
 import { startOrchestratorServer } from "../orchestrator/server.ts";
 import { formatPeek } from "../../shared/peek.ts";
@@ -451,7 +451,16 @@ export function registerChatIpc(
 			...(extra.role ? { role: extra.role } : {}),
 			...(extra.env ? { env: extra.env } : {}),
 		});
-		if (registry.has(chatId)) mirror?.opened(chatId, { agent, workspace: workspace.name, model: () => registry.options(chatId)?.model ?? model });
+		if (registry.has(chatId)) {
+			const role = extra.role;
+			mirror?.opened(chatId, {
+				agent,
+				workspace: workspace.name,
+				model: () => registry.options(chatId)?.model ?? model,
+				// The phone nests a worker under its Lead (which can change: a Lead switching AI hands its workers on).
+				links: () => ({ ...(role ? { role } : {}), leadId: role === "worker" ? orchestrator.leadOfWorker(chatId) : null }),
+			});
+		}
 		return { chatId, agent, model, permission, effort, workspace: workspace.name };
 	};
 
@@ -544,6 +553,8 @@ export function registerChatIpc(
 			const env = token && serverUrl && cli ? leadEnv(process.env, serverUrl, token, cli.dir, delimiter) : undefined;
 			const made = openChat({ ...options, permission }, { role: "worker", allowPermission: true, ...(env ? { env } : {}) });
 			if (made && token) orchestrator.bindLead(token, made.chatId);
+			// The Orchestrator registers the worker once this returns: tell the phone its Lead right after.
+			if (made) setTimeout(() => mirror?.refresh(made.chatId), 0);
 			if (!made) return { error: "That workspace is gone." };
 			if (!registry.has(made.chatId)) return { error: `The ${options.agent} worker could not start. Is it installed and signed in? (teezos status)` };
 			return made;
@@ -572,6 +583,12 @@ export function registerChatIpc(
 			return u;
 		},
 		announce: (spawned) => send("chat:spawned", spawned),
+	});
+
+	// The phone's Agents tab shows every plan limit; it reads the same cached figures as the Lead's usage notes.
+	mirror?.setUsageSource(async () => {
+		const plan = await ensureFreshPlan();
+		return plan ? mirrorUsageFrom(plan.claudeUsage, plan.agyUsage, plan.codexUsage ?? null, Date.now()) : null;
 	});
 
 	/** The chat the user has in front (the window says so as it changes), for `teezos chat`. */
@@ -634,7 +651,7 @@ export function registerChatIpc(
 		const made = openChat(r, { ...(lead ? { role: "lead" as const } : helper ? { role: "helper" as const } : {}), ...(env ? { env } : {}) });
 		if (made && token) orchestrator.bindLead(token, made.chatId);
 		if (made && lead && isText(r["inheritLead"]) && r["inheritLead"]) {
-			orchestrator.adopt(r["inheritLead"], made.chatId);
+			if (orchestrator.adopt(r["inheritLead"], made.chatId) > 0) mirror?.refreshAll();
 			const prevBands = announcedBands.get(r["inheritLead"]);
 			if (prevBands) announcedBands.set(made.chatId, new Map(prevBands));
 		}

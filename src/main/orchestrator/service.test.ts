@@ -243,6 +243,18 @@ describe("Orchestrator", () => {
 		expect(orchestrator.list("other-lead")).toEqual([]);
 	});
 
+	it("leadOfWorker names a worker's Lead for the phone, following adopt; null for other chats and once the Lead closed", async () => {
+		const { orchestrator, announced } = setup();
+		expect((await orchestrator.spawn("lead", { agent: "claude", task: "a" })).ok).toBe(true);
+		const chatId = announced[0]?.chatId ?? "";
+		expect(orchestrator.leadOfWorker(chatId)).toBe("lead");
+		expect(orchestrator.leadOfWorker("lead")).toBeNull();
+		orchestrator.adopt("lead", "other-lead");
+		expect(orchestrator.leadOfWorker(chatId)).toBe("other-lead");
+		orchestrator.closed("other-lead");
+		expect(orchestrator.leadOfWorker(chatId)).toBeNull();
+	});
+
 	it("close closes a worker's tab and frees a slot (unlike stop)", async () => {
 		const { orchestrator, closedChats } = setup();
 		for (let i = 0; i < 6; i += 1) expect((await orchestrator.spawn("lead", { agent: "claude", task: `t${i}` })).ok).toBe(true);

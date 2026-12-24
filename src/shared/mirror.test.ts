@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY_CHAT } from "../renderer/chat/reduce.ts";
 import {
+	mirrorUsageFrom,
+	parseMirrorUsage,
 	foldMirror,
 	isWaiting,
 	MIRROR_MAX_CARDS,
@@ -149,5 +151,49 @@ describe("pictures from the phone", () => {
 		]);
 		expect(view.cards[0]).toMatchObject({ kind: "user", text: "", images: [THUMB] });
 		expect(view.cards[1]).toMatchObject({ kind: "notice", text: "Codex chats take text only." });
+	});
+});
+
+describe("1.1.2: roles, Leads and plan limits over the mirror", () => {
+	const chat = { id: "w1", title: "t", agent: "codex", workspace: "W", model: "gpt-5.5-codex", updatedAt: 1, cards: [], running: false, sessionId: "" };
+
+	it("an open chat keeps a valid role and Lead and drops bad ones without refusing the chat", () => {
+		expect(parseMirrorUpdate({ type: "open", chat: { ...chat, role: "worker", leadId: "lead-1" } })).toMatchObject({ chat: { role: "worker", leadId: "lead-1" } });
+		const odd = parseMirrorUpdate({ type: "open", chat: { ...chat, role: "boss", leadId: "../x" } });
+		expect(odd?.type).toBe("open");
+		expect(odd?.type === "open" && ("role" in odd.chat || "leadId" in odd.chat)).toBe(false);
+		// A chat is never its own Lead.
+		const self = parseMirrorUpdate({ type: "open", chat: { ...chat, leadId: "w1" } });
+		expect(self?.type === "open" && "leadId" in self.chat).toBe(false);
+	});
+
+	it("an info update carries the model, role and Lead", () => {
+		expect(parseMirrorUpdate({ type: "info", chatId: "w1", model: "sonnet", role: "worker", leadId: "lead-1" })).toEqual({ type: "info", chatId: "w1", model: "sonnet", role: "worker", leadId: "lead-1" });
+		expect(parseMirrorUpdate({ type: "info", chatId: "w1", model: "sonnet", leadId: "w1" })).toEqual({ type: "info", chatId: "w1", model: "sonnet" });
+		expect(parseMirrorUpdate({ type: "info", chatId: "w1" })).toBeNull();
+	});
+
+	it("the plan limits: all three AIs always, nulls where nothing is reported, the extra windows after", () => {
+		const usage = mirrorUsageFrom(
+			{ fiveHour: { pct: 12, resetsAt: 5 }, weekly: { pct: 40, resetsAt: 9 }, weeklyOpus: { pct: 33, resetsAt: 9 }, weeklySonnet: null, models: [] },
+			null,
+			{ fiveHour: null, weekly: { pct: 7, resetsAt: null } },
+			100,
+		);
+		expect(usage.providers.map((p) => [p.id, p.fiveHour?.pct ?? null, p.weekly?.pct ?? null])).toEqual([
+			["claude", 12, 40],
+			["agy", null, null],
+			["codex", null, 7],
+		]);
+		expect(usage.providers[0]?.extra).toEqual([{ label: "Opus week", window: { pct: 33, resetsAt: 9 } }]);
+		// What the PC sends is what the server keeps.
+		expect(parseMirrorUpdate({ type: "usage", usage })).toEqual({ type: "usage", usage });
+	});
+
+	it("bad usage is dropped or cleaned, never trusted", () => {
+		expect(parseMirrorUsage(null)).toBeNull();
+		expect(parseMirrorUsage({ at: "now", providers: [] })).toBeNull();
+		const cleaned = parseMirrorUsage({ at: 1, providers: [{ id: "claude", name: "Claude", fiveHour: { pct: 250, resetsAt: "x" }, weekly: "full", extra: [{ label: 5 }] }, { id: "skynet", name: "x" }] });
+		expect(cleaned).toEqual({ at: 1, providers: [{ id: "claude", name: "Claude", fiveHour: { pct: 100, resetsAt: null }, weekly: null, extra: [] }] });
 	});
 });

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { stopSpeaking } from "../voice/controller.ts";
+import { onVoiceButton } from "../voice/kokoro-intro.ts";
 
 /**
  * The mic button: record with MediaRecorder, hand the clip to the main
@@ -46,6 +47,8 @@ export function useDictation(onText: (text: string) => void): {
 	const start = async (): Promise<void> => {
 		// You are about to talk: TeezOS stops talking.
 		stopSpeaking();
+		// The first voice button ever pressed says TeezOS speaks with Kokoro now.
+		onVoiceButton();
 		let stream: MediaStream;
 		try {
 			stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });

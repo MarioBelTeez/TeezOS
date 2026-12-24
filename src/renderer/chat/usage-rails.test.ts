@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { RAIL_MAX_WIDTH, RAIL_MIN_SPACE, barHeight, barTitle, barTone, contextSummary, formatCountdown, formatPct, formatResetAt, formatResetsIn, formatTokens, limitRows, railLayout, usageColumns, weeklyShare } from "./usage-rails.ts";
+import { INLINE_GAP, RAIL_MAX_WIDTH, RAIL_MIN_SPACE, usagePlacement, barHeight, barTitle, barTone, contextSummary, formatCountdown, formatPct, formatResetAt, formatResetsIn, formatTokens, limitRows, railLayout, usageColumns, weeklyShare } from "./usage-rails.ts";
 import type { AgyUsage, ClaudeUsage } from "../../shared/usage.ts";
 
 const MIN = 60_000;
@@ -83,6 +83,33 @@ describe("railLayout", () => {
 		expect(tight).toEqual({ width: 300 - (tight?.gap ?? 0), gap: tight?.gap });
 		expect(tight!.width).toBeGreaterThan(0);
 		expect(railLayout(2400, 1180)?.width).toBe(RAIL_MAX_WIDTH);
+	});
+});
+
+describe("usagePlacement", () => {
+	// The chat's width on common windows with the default side panels (260 + 460 px) open,
+	// less the footer's padding; the composer is at most 1180 px (--chat-column).
+	const chatRow = (cssWidth: number): number => cssWidth - 260 - 460 - 24;
+	const composer = (row: number): number => Math.min(1180, row);
+
+	test("why the bars sat under the composer on a 27-inch screen: the side rails need ~1800 px of chat", () => {
+		// 2560 x 1440 at 125 % is 2048 CSS px wide; maximised 1920 x 1080 at 100 % is 1920.
+		for (const css of [2048, 1920]) expect(railLayout(chatRow(css), composer(chatRow(css))), String(css)).toBeNull();
+		// Only 2560 at 100 % had room for them.
+		expect(railLayout(chatRow(2560), composer(chatRow(2560)))).not.toBeNull();
+	});
+
+	test("rails when they fit, else inline in the composer's bar, else this chat's AI inline, else the strip", () => {
+		expect(usagePlacement(true, 0, 0, 0)).toBe("rails");
+		expect(usagePlacement(false, 520, 420, 180)).toBe("inline");
+		expect(usagePlacement(false, 300, 420, 180)).toBe("inline-active");
+		expect(usagePlacement(false, 150, 420, 180)).toBe("strip");
+	});
+
+	test("the line keeps a gap on both sides; nothing measured yet is the strip", () => {
+		expect(usagePlacement(false, 420 + 2 * INLINE_GAP, 420, 180)).toBe("inline");
+		expect(usagePlacement(false, 420 + 2 * INLINE_GAP - 1, 420, 180)).toBe("inline-active");
+		expect(usagePlacement(false, 900, 0, 0)).toBe("strip");
 	});
 });
 

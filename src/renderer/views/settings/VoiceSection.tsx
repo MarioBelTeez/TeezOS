@@ -19,7 +19,7 @@ import { kokoroLanguage } from "../../../shared/kokoro-voices.ts";
 const ENGINES: readonly Option[] = [
 	{ id: "system", label: "System" },
 	{ id: "elevenlabs", label: "ElevenLabs" },
-	{ id: "kokoro", label: "Kokoro (local, experimental)" },
+	{ id: "kokoro", label: "Kokoro (local, default)" },
 ];
 
 /** Said in the language of the Kokoro voice picked, so an Italian or French voice is heard as it will speak. */
@@ -90,14 +90,15 @@ export function VoiceSection(): React.JSX.Element | null {
 						? "Windows' own voices: free and offline."
 						: voice.engine === "elevenlabs"
 							? "ElevenLabs Flash v2.5, billed to your ElevenLabs account per character spoken."
-							: "Kokoro 82M, on this PC: free and offline after a one-time download. English, Italian and French voices (the Italian and French ones are fewer and rougher)."
+							: "Kokoro 82M, on this PC: free, natural and offline after a one-time download. English, Italian and French voices (the Italian and French ones are fewer and rougher); other languages are read with the English voice."
 				}
 			>
-				<Segmented value={voice.engine} options={ENGINES} onChange={(id) => change({ engine: id as TtsEngineId })} />
+				{/* A pick here is a choice: it is never replaced by a later default (see savedEngine). */}
+				<Segmented value={voice.engine} options={ENGINES} onChange={(id) => change({ engine: id as TtsEngineId, engineChosen: true })} />
 			</Row>
 			{voice.engine === "system" ? (
 				<Row label="System voice" hint="Voices installed in Windows (Settings → Time & language → Speech adds more).">
-					<Select label="System voice" value={voice.systemVoice} options={systemOptions} onChange={(systemVoice) => change({ systemVoice })} />
+					<Select label="System voice" value={voice.systemVoice} options={systemOptions} onChange={(systemVoice) => change({ systemVoice, engineChosen: true })} />
 				</Row>
 			) : null}
 			{voice.engine === "elevenlabs" ? (

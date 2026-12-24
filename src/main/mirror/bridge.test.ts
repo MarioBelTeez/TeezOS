@@ -20,6 +20,52 @@ describe("MirrorBridge", () => {
 		expect(bridge.snapshots()).toEqual([]);
 	});
 
+	it("sends a worker's Lead and role with the chat, and an info update when they or the model change", () => {
+		const bridge = new MirrorBridge(() => 1);
+		const updates: MirrorUpdate[] = [];
+		bridge.onUpdate((u) => updates.push(u));
+		let lead: string | null = null;
+		let model = "opus";
+		bridge.opened("w1", { agent: "claude", workspace: "TeezMind", model: () => model, links: () => ({ role: "worker", leadId: lead }) });
+		expect(updates[0]).toMatchObject({ type: "open", chat: { id: "w1", role: "worker", model: "opus" } });
+		expect(updates[0]?.type === "open" && "leadId" in updates[0].chat).toBe(false);
+
+		// The Orchestrator registers the worker just after it opened.
+		lead = "lead-1";
+		bridge.refresh("w1");
+		expect(updates.at(-1)).toEqual({ type: "info", chatId: "w1", model: "opus", role: "worker", leadId: "lead-1" });
+
+		// Nothing changed: nothing sent.
+		bridge.refresh("w1");
+		bridge.event("w1", { kind: "mirror-user", text: "go" });
+		expect(updates.map((u) => u.type)).toEqual(["open", "info", "event"]);
+
+		// A model switch is noticed on the next event, before it.
+		model = "sonnet";
+		bridge.event("w1", { kind: "mirror-notice", text: "switched" });
+		expect(updates.slice(-2).map((u) => u.type)).toEqual(["info", "event"]);
+		expect(updates.at(-2)).toMatchObject({ model: "sonnet", leadId: "lead-1" });
+		expect(bridge.snapshots()[0]).toMatchObject({ model: "sonnet", role: "worker", leadId: "lead-1" });
+	});
+
+	it("a plain chat carries no role or Lead", () => {
+		const bridge = new MirrorBridge();
+		bridge.opened("c1", meta());
+		const [chat] = bridge.snapshots();
+		expect(chat && "role" in chat).toBe(false);
+		expect(chat && "leadId" in chat).toBe(false);
+	});
+
+	it("reads the plan limits from the source the chat IPC sets; null without one or when it fails", async () => {
+		const bridge = new MirrorBridge();
+		expect(await bridge.readUsage()).toBeNull();
+		const usage = { at: 5, providers: [] };
+		bridge.setUsageSource(async () => usage);
+		expect(await bridge.readUsage()).toBe(usage);
+		bridge.setUsageSource(() => Promise.reject(new Error("offline")));
+		expect(await bridge.readUsage()).toBeNull();
+	});
+
 	it("ignores events for chats it never saw", () => {
 		const bridge = new MirrorBridge();
 		const updates: MirrorUpdate[] = [];

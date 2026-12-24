@@ -123,9 +123,14 @@ const teez = {
 		elevenVoices: (): Promise<VoicesResult> => ipcRenderer.invoke("voice:eleven-voices"),
 		summarize: (text: string): Promise<{ ok: true; text: string } | { ok: false; message: string }> => ipcRenderer.invoke("voice:summarize", text),
 		/** Kokoro's model: downloaded on demand into the data folder, read back through teez-voice://. */
-		kokoroDownload: (variant: "gpu" | "cpu"): Promise<KokoroProgress> => ipcRenderer.invoke("voice:kokoro-download", variant),
+		kokoroDownload: (variant: "gpu" | "cpu", voices?: readonly string[]): Promise<KokoroProgress> => ipcRenderer.invoke("voice:kokoro-download", variant, voices),
 		kokoroRemove: (): Promise<void> => ipcRenderer.invoke("voice:kokoro-remove"),
 		onKokoroProgress: (handler: (progress: KokoroProgress) => void) => on("voice:kokoro-progress", handler),
+		/** Kokoro's voices, each a small file next to the shared model: which are here, download some, remove some. */
+		kokoroVoices: (): Promise<string[]> => ipcRenderer.invoke("voice:kokoro-voices"),
+		kokoroVoicesDownload: (ids: readonly string[]): Promise<KokoroProgress> => ipcRenderer.invoke("voice:kokoro-voices-download", ids),
+		kokoroVoicesRemove: (ids: readonly string[]): Promise<boolean> => ipcRenderer.invoke("voice:kokoro-voices-remove", ids),
+		onKokoroVoicesProgress: (handler: (progress: KokoroProgress) => void) => on("voice:kokoro-voices-progress", handler),
 	},
 	window: {
 		/** Tells the main process how many files are unsaved, so closing can ask first. */

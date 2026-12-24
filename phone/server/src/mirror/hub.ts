@@ -9,6 +9,7 @@ import {
 	MIRROR_MAX_AGENT_NODES,
 	MIRROR_MAX_CHATS,
 	viewFromCards,
+	type MirrorAgent,
 	type MirrorAgentNode,
 	type MirrorAgents,
 	type MirrorChatInfo,
@@ -17,6 +18,7 @@ import {
 	type MirrorListItem,
 	type MirrorSnapshot,
 	type MirrorUpdate,
+	type MirrorUsage,
 } from "../../../../src/shared/mirror.ts";
 import type { PushOptions, PushPayload } from "../push.ts";
 
@@ -40,7 +42,8 @@ export type PhoneMirrorEvent =
 /** `images`: the connected PC takes pictures from the phone (TeezOS that says so when it connects). */
 export type MirrorList = { readonly connected: boolean; readonly images: boolean; readonly chats: readonly MirrorListItem[] };
 
-type Chat = { info: MirrorChatInfo; view: ChatView };
+/** `resolved`: the model the session says it runs (`session-ready`), e.g. "claude-opus-5-6" for the alias "opus". */
+type Chat = { info: MirrorChatInfo; view: ChatView; resolved: string };
 type PendingApproval = Extract<Card, { kind: "approval" }>;
 
 const isPendingApproval = (card: Card): card is PendingApproval => card.kind === "approval" && card.decision === "pending";
@@ -97,6 +100,8 @@ export class MirrorHub {
 	#tree: AgentTree = EMPTY_TREE;
 	/** Pending "PC went offline" push, cancelled when the PC is back in time. */
 	#offlineTimer: ReturnType<typeof setTimeout> | null = null;
+	/** The plan limits the PC last sent (kept while it is offline: the phone shows when they were read). */
+	#usage: MirrorUsage | null = null;
 
 	constructor(readonly deps: MirrorHubDeps = {}) {}
 
@@ -170,6 +175,12 @@ export class MirrorHub {
 				case "event":
 					this.#event(update.chatId, update.event, update.title, update.updatedAt);
 					break;
+				case "info":
+					this.#info(update);
+					break;
+				case "usage":
+					this.#usage = update.usage;
+					break;
 			}
 		}
 	}
@@ -187,37 +198,80 @@ export class MirrorHub {
 		return { ...chat.info, cards: chat.view.cards, running: chat.view.running, sessionId: chat.view.sessionId, connected: this.connected, images: this.acceptsImages };
 	}
 
-	/** The PC's agent tree for the phone's Agents tab: visible roots newest first, each followed by its subtree. */
+	/**
+	 * The PC's agent tree for the phone's Agents tab: visible roots newest
+	 * first, each followed by its subtree. An Orchestrator worker's chat sits
+	 * under its Lead's (when the Lead's chat is in view too), after the Lead's
+	 * own subagents; plain chats stay on their own. A subagent that names no
+	 * model runs on its parent's, and shows it. The plan limits come along.
+	 */
 	agents(): MirrorAgents {
 		const now = this.#now();
 		this.#tree = prune(this.#tree, now);
 		const tree = this.#tree;
 		const children = childrenOf(tree);
+		const roots = visibleRoots(tree, now);
+		const chatOf = (root: AgentNode): string | null => (root.kind === "chat" ? root.id.slice(chatRootId("").length) : null);
+		const rootByChat = new Map<string, AgentNode>();
+		for (const root of roots) {
+			const chatId = chatOf(root);
+			if (chatId) rootByChat.set(chatId, root);
+		}
+		// Worker chats by their Lead's root, oldest first like any children.
+		const workers = new Map<string, AgentNode[]>();
+		const nested = new Set<string>();
+		for (const root of [...roots].reverse()) {
+			const chatId = chatOf(root);
+			const leadId = chatId ? this.#chats.get(chatId)?.info.leadId : undefined;
+			const leadRoot = leadId && leadId !== chatId ? rootByChat.get(leadId) : undefined;
+			if (!leadRoot) continue;
+			const list = workers.get(leadRoot.id) ?? [];
+			list.push(root);
+			workers.set(leadRoot.id, list);
+			nested.add(root.id);
+		}
+
 		const nodes: MirrorAgentNode[] = [];
-		const add = (node: AgentNode, depth: number, chatId: string | null): void => {
-			if (nodes.length >= MIRROR_MAX_AGENT_NODES) return;
-			const waiting = depth === 0 && chatId !== null && isWaiting(this.#chats.get(chatId)?.view.cards ?? []);
+		const added = new Set<string>();
+		const add = (node: AgentNode, depth: number, chatId: string | null, parentId: string | null, parent: { model: string; agent: MirrorAgent } | null): void => {
+			if (nodes.length >= MIRROR_MAX_AGENT_NODES || added.has(node.id)) return;
+			added.add(node.id);
+			const isChat = node.kind === "chat" && chatId !== null;
+			const chat = isChat ? this.#chats.get(chatId) : undefined;
+			const agent: MirrorAgent = chat?.info.agent ?? (node.kind === "antigravity" ? "agy" : (parent?.agent ?? "claude"));
+			const model = chat ? this.#modelOf(chat) : node.model || (node.kind === "subagent" ? (parent?.model ?? "") : "");
 			nodes.push({
 				id: node.id,
-				parentId: node.parentId,
+				parentId,
 				kind: node.kind,
 				title: node.title,
-				model: node.model,
+				model,
 				status: node.status,
 				startedAt: node.startedAt,
 				endedAt: node.endedAt,
 				current: node.current.slice(0, MIRROR_AGENT_STEP_CHARS),
 				depth: Math.min(depth, MAX_AGENT_DEPTH),
 				chatId,
-				waiting,
+				waiting: isChat && isWaiting(chat?.view.cards ?? []),
+				role: chat?.info.role ?? null,
+				agent,
 			});
+			const here = { model, agent };
 			for (const childId of children[node.id] ?? []) {
 				const child = tree.nodes[childId];
-				if (child) add(child, depth + 1, chatId);
+				if (child) add(child, depth + 1, chatId, node.id, here);
 			}
+			for (const worker of workers.get(node.id) ?? []) add(worker, depth + 1, chatOf(worker), node.id, null);
 		};
-		for (const root of visibleRoots(tree, now)) add(root, 0, root.kind === "chat" ? root.id.slice(chatRootId("").length) : null);
-		return { connected: this.connected, now, nodes };
+		for (const root of roots) if (!nested.has(root.id)) add(root, 0, chatOf(root), null, null);
+		// Leads that point at each other (never on a real PC) still show, each on its own.
+		for (const root of roots) if (!added.has(root.id)) add(root, 0, chatOf(root), null, null);
+		return { connected: this.connected, now, nodes, usage: this.#usage };
+	}
+
+	/** The plan limits the PC last sent, or null. */
+	get usage(): MirrorUsage | null {
+		return this.#usage;
 	}
 
 	/** Which agent runs that chat on the PC, or null when the hub does not know it. */
@@ -294,8 +348,11 @@ export class MirrorHub {
 
 	#open(snapshot: MirrorSnapshot): void {
 		const { cards, running, sessionId, ...info } = snapshot;
-		if (!this.#chats.has(snapshot.id) && this.#chats.size >= MIRROR_MAX_CHATS) this.#dropOldest();
-		const chat: Chat = { info, view: viewFromCards(cards, running, sessionId) };
+		const previous = this.#chats.get(snapshot.id);
+		if (!previous && this.#chats.size >= MIRROR_MAX_CHATS) this.#dropOldest();
+		// A fresh copy of the same chat keeps what its session said it runs, unless the model was switched.
+		const resolved = previous && previous.info.model === info.model ? previous.resolved : "";
+		const chat: Chat = { info, view: viewFromCards(cards, running, sessionId), resolved };
 		this.#chats.set(snapshot.id, chat);
 		this.#syncAgents(chat);
 		this.#emit(snapshot.id, { kind: "mirror-sync" });
@@ -326,6 +383,7 @@ export class MirrorHub {
 		}
 		chat.view = view;
 		chat.info = { ...chat.info, title, updatedAt };
+		if (event.kind === "session-ready" && typeof event.model === "string" && event.model && event.model.length <= 120) chat.resolved = event.model;
 		if (isAgentEvent(event)) this.#agentEvent(chat, event);
 		if (event.kind === "mirror-decided") this.#pushed.delete(pushKey(chatId, event.requestId));
 		this.#emit(chatId, event);
@@ -365,8 +423,22 @@ export class MirrorHub {
 		return (this.deps.now ?? Date.now)();
 	}
 
+	/** What a chat runs on: what its session said, else what the PC picked ("" is the agent's default). */
+	#modelOf(chat: Chat): string {
+		return chat.resolved || chat.info.model;
+	}
+
 	#meta(chat: Chat): ChatMeta {
-		return { chatId: chat.info.id, title: chat.info.title, agent: chat.info.agent, model: chat.info.model };
+		return { chatId: chat.info.id, title: chat.info.title, agent: chat.info.agent, model: this.#modelOf(chat) };
+	}
+
+	/** A chat's model, role or Lead changed on the PC. */
+	#info(update: Extract<MirrorUpdate, { type: "info" }>): void {
+		const chat = this.#chats.get(update.chatId);
+		if (!chat) return;
+		if (chat.info.model !== update.model) chat.resolved = "";
+		const { id, title, agent, workspace, updatedAt } = chat.info;
+		chat.info = { id, title, agent, workspace, updatedAt, model: update.model, ...(update.role ? { role: update.role } : {}), ...(update.leadId ? { leadId: update.leadId } : {}) };
 	}
 
 	#agentEvent(chat: Chat, event: UiEvent): void {

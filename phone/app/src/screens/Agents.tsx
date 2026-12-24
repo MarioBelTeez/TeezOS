@@ -1,28 +1,31 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Job, Run } from "../../../../runner/src/types.ts";
 import type { MirrorAgents } from "../../../../src/shared/mirror.ts";
-import { agentRows, needsYou, type AgentFilter, type AgentRow } from "../agents-view.ts";
-import { postJson } from "../api.ts";
+import { agentRows, limitGroups, needsYou, type AgentFilter, type AgentRow, type LimitGroup, type LimitRow } from "../agents-view.ts";
 import { usePullToRefresh, useResource } from "../components/hooks.ts";
-import { Dot, Empty, ErrorLine, PullHint, ScreenHeader, SectionTitle } from "../components/ui.tsx";
+import { Dot, Empty, ErrorLine, Panel, PullHint, ScreenHeader, SectionTitle } from "../components/ui.tsx";
+import { ago } from "../format.ts";
 import { RunDetail } from "./RunDetail.tsx";
 
 /**
- * Agents: what is working, at a glance. The PC's Agents view (each chat that
- * worked, its subagents and Antigravity runs, with the latest step) and the
- * server's automation runs, newest first. A PC row opens that chat in the PC
- * tab; a run opens its live log. Below, the automation jobs with Run now
- * (what the Runs tab had). Polled every few seconds, never streamed, so a
- * chat writing hundreds of tokens a second costs the phone nothing.
+ * Agents: what is working on the PC, at a glance. Each Orchestrator with its
+ * subagents and the workers it started nested under it, plain chats on their
+ * own; every row says what it is, its status and the model it runs on. A row
+ * opens its chat in the PC tab. Below, every plan limit the PC knows (each
+ * AI's 5-hour window and week). Automations moved to the Server tab, where
+ * they run; an old notification for a run (`/agents/<run id>`) still opens
+ * its log here. Polled every few seconds, never streamed, so a chat writing
+ * hundreds of tokens a second costs the phone nothing.
  */
 
 type RunsData = { jobs: Job[]; runs: Run[] };
 type Props = { active: boolean; routeId: string | null; onRoute: (id: string | null) => void; onOpenPc: (chatId: string) => void };
 
 const AGENTS_MS = 3000;
-const RUNS_MS = 10_000;
 const TICK_MS = 2000;
 const INDENT = ["", "pl-4", "pl-8", "pl-12", "pl-16", "pl-20", "pl-24"] as const;
+const BAR: Readonly<Record<LimitRow["tone"], string>> = { ok: "bg-red", warn: "bg-amber", bad: "bg-red-hot" };
+const FIGURE: Readonly<Record<LimitRow["tone"], string>> = { ok: "text-text", warn: "text-amber", bad: "text-red-hot" };
 
 function Row({ row, onOpen }: { row: AgentRow; onOpen: (row: AgentRow) => void }): ReactNode {
 	return (
@@ -41,7 +44,7 @@ function Row({ row, onOpen }: { row: AgentRow; onOpen: (row: AgentRow) => void }
 						<span className={`shrink-0 font-mono text-[12px] ${row.waiting ? "text-amber" : "text-muted"}`}>{row.status}</span>
 					</span>
 					<span className="block truncate font-mono text-[12px] text-muted">
-						{row.detail} · {row.time}
+						<span className={row.kind === "Orchestrator" ? "text-red-hot" : ""}>{row.kind}</span> · <span className="text-text/90">{row.model}</span> · {row.time}
 					</span>
 					{row.current ? <span className="block truncate font-mono text-[12px] text-text/80">{row.current}</span> : null}
 				</span>
@@ -50,17 +53,45 @@ function Row({ row, onOpen }: { row: AgentRow; onOpen: (row: AgentRow) => void }
 	);
 }
 
+/** Each AI's 5-hour window and week, % used and when it resets; a window not reported says "no data". */
+function Limits({ groups }: { groups: readonly LimitGroup[] }): ReactNode {
+	return (
+		<div className="space-y-3">
+			{groups.map((group) => (
+				<Panel key={group.id}>
+					<p className="mb-1 font-display text-[18px] tracking-wider">{group.name}</p>
+					<ul>
+						{group.rows.map((limit) => (
+							<li key={limit.label} className="py-1">
+								<div className="flex items-baseline gap-2 font-mono text-[13px]">
+									<span className="min-w-0 flex-1 truncate text-muted">{limit.label}</span>
+									<span className={limit.pct === null ? "text-muted" : FIGURE[limit.tone]}>{limit.pct === null ? "no data" : `${limit.pct}% used`}</span>
+								</div>
+								{limit.pct === null ? null : (
+									<div className="mt-1 h-1.5 overflow-hidden bg-border" role="meter" aria-label={`${group.name} ${limit.label} used`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={limit.pct}>
+										<div className={`h-full ${BAR[limit.tone]}`} style={{ width: `${Math.min(100, Math.max(0, limit.pct))}%` }} />
+									</div>
+								)}
+								{limit.resets ? <p className="mt-0.5 font-mono text-[12px] text-muted">{limit.resets}</p> : null}
+							</li>
+						))}
+					</ul>
+				</Panel>
+			))}
+		</div>
+	);
+}
+
 export function Agents({ active, routeId, onRoute, onOpenPc }: Props): ReactNode {
 	const listing = active && routeId === null;
 	const agents = useResource<MirrorAgents>("/api/mirror/agents", listing, AGENTS_MS);
-	const runs = useResource<RunsData>("/api/runs", listing, RUNS_MS);
-	const pull = usePullToRefresh(() => Promise.all([agents.reload(), runs.reload()]));
+	// Only to open an old run notification's log (automations live in the Server tab).
+	const runs = useResource<RunsData>("/api/runs", active && routeId !== null, 10_000);
+	const pull = usePullToRefresh(() => agents.reload());
 	const [filter, setFilter] = useState<AgentFilter>("all");
 	const [now, setNow] = useState(() => Date.now());
 	/** The server's clock minus the phone's: times are measured on the server. */
 	const [skew, setSkew] = useState(0);
-	const [starting, setStarting] = useState<string | null>(null);
-	const [failure, setFailure] = useState<{ text: string; offline: boolean } | null>(null);
 
 	useEffect(() => {
 		if (agents.data) setSkew(agents.data.now - Date.now());
@@ -80,18 +111,12 @@ export function Agents({ active, routeId, onRoute, onOpenPc }: Props): ReactNode
 		return <RunDetail runId={routeId} job={job} active={active} onBack={() => onRoute(null)} />;
 	}
 
-	const rows = agentRows(agents.data, runs.data?.runs ?? [], filter, now + skew);
+	const serverNow = now + skew;
+	const rows = agentRows(agents.data, filter, serverNow);
 	const waiting = needsYou(agents.data);
+	const usage = agents.data?.usage ?? null;
 	const open = (row: AgentRow): void => {
-		if (row.runId) onRoute(row.runId);
-		else if (row.chatId) onOpenPc(row.chatId);
-	};
-	const runNow = async (job: Job): Promise<void> => {
-		setStarting(job.id);
-		const result = await postJson<Run>(`/api/jobs/${job.id}/run`, {});
-		setStarting(null);
-		if (result.ok) onRoute(result.data.id);
-		else setFailure({ text: result.error, offline: result.offline });
+		if (row.chatId) onOpenPc(row.chatId);
 	};
 
 	return (
@@ -116,7 +141,7 @@ export function Agents({ active, routeId, onRoute, onOpenPc }: Props): ReactNode
 				{agents.error ? <ErrorLine text={agents.error.text} offline={agents.error.offline} /> : null}
 				{agents.data && !agents.data.connected ? <p className="mb-2 font-mono text-[13px] text-muted">PC offline · its agents as they last were</p> : null}
 				{agents.data && rows.length === 0 ? (
-					<Empty>{filter === "needs-you" ? "Nothing is waiting on you." : "Nothing has run lately. Chats that work on the PC, their subagents and automation runs show here."}</Empty>
+					<Empty>{filter === "needs-you" ? "Nothing is waiting on you." : "Nothing is working on the PC lately. Orchestrators with their workers, chats and their subagents show here."}</Empty>
 				) : null}
 				<ul>
 					{rows.map((row) => (
@@ -124,26 +149,10 @@ export function Agents({ active, routeId, onRoute, onOpenPc }: Props): ReactNode
 					))}
 				</ul>
 
-				<SectionTitle>Automations</SectionTitle>
-				{runs.error ? <ErrorLine text={runs.error.text} offline={runs.error.offline} /> : null}
-				{failure ? <ErrorLine text={failure.text} offline={failure.offline} /> : null}
-				{runs.data && runs.data.jobs.length === 0 ? <Empty>No jobs on the runner.</Empty> : null}
-				<ul>
-					{runs.data?.jobs.map((job) => (
-						<li key={job.id} className="flex items-center gap-2 border-b border-border py-2">
-							<div className="min-w-0 flex-1">
-								<p className="truncate text-[17px]">{job.name}</p>
-								<p className="font-mono text-[12px] text-muted">
-									{job.engine === "claude" ? "Claude" : "Antigravity"} · {job.schedule || "manual"}
-									{job.enabled ? "" : " · off"}
-								</p>
-							</div>
-							<button type="button" disabled={starting !== null} onClick={() => void runNow(job)} className="btn-hot h-11 min-w-24 px-3 font-display text-[18px] tracking-wider">
-								{starting === job.id ? "…" : "Run now"}
-							</button>
-						</li>
-					))}
-				</ul>
+				<SectionTitle>Usage limits</SectionTitle>
+				{usage ? <p className="-mt-1 mb-2 font-mono text-[12px] text-muted">From the PC · read {ago(usage.at, serverNow)}</p> : null}
+				{agents.data && !usage ? <Empty>No data yet: the PC sends its plan limits once it is connected with TeezOS 1.1.2 or later.</Empty> : null}
+				<Limits groups={limitGroups(usage, serverNow)} />
 			</div>
 		</section>
 	);

@@ -120,3 +120,52 @@ export function resolveKokoroVoice(setting: string, text: string, previous: Repl
 	const language = detectLanguage(text) ?? previous;
 	return { voice: KOKORO_AUTO_VOICE[language ?? "en"], language };
 }
+
+/**
+ * The voices a setting needs on disk: the one picked, or Auto's three (one
+ * per language). The first download fetches only these with the shared
+ * model; every other voice is a small file of its own, fetched when asked for.
+ */
+export function kokoroVoicesFor(setting: string): readonly string[] {
+	if (setting !== KOKORO_AUTO && KOKORO_VOICES.includes(setting)) return [setting];
+	return [...new Set(Object.values(KOKORO_AUTO_VOICE))];
+}
+
+/** A language's voices as one pack (English counts its US and UK voices together). */
+export type KokoroPackId = "en" | "it" | "fr";
+export const KOKORO_PACK_LABEL: Readonly<Record<KokoroPackId, string>> = { en: "English", it: "Italiano", fr: "Français" };
+const PACK_ORDER: readonly KokoroPackId[] = ["en", "it", "fr"];
+
+export const kokoroPackOf = (language: KokoroLanguage): KokoroPackId => (language === "it" ? "it" : language === "fr" ? "fr" : "en");
+
+export type KokoroPackVoice = KokoroVoiceInfo & { readonly downloaded: boolean; readonly inUse: boolean };
+export type KokoroPack = {
+	readonly id: KokoroPackId;
+	readonly label: string;
+	readonly voices: readonly KokoroPackVoice[];
+	readonly downloaded: number;
+	/** Ids still missing, for "Download all". */
+	readonly missing: readonly string[];
+	/** Ids on disk that the current setting does not need, for "Remove all". */
+	readonly removable: readonly string[];
+};
+
+/**
+ * Settings → Voice's list of voice packs: per language, which voices are on
+ * this PC, which are in use by the current pick (those cannot be removed
+ * while picked) and what "Download all" / "Remove all" would touch.
+ */
+export function kokoroPacks(onDisk: ReadonlySet<string>, setting: string): readonly KokoroPack[] {
+	const inUse = new Set(kokoroVoicesFor(setting));
+	return PACK_ORDER.map((id) => {
+		const voices = KOKORO_VOICE_INFO.filter((v) => kokoroPackOf(v.language) === id).map((v): KokoroPackVoice => ({ ...v, downloaded: onDisk.has(v.id), inUse: inUse.has(v.id) }));
+		return {
+			id,
+			label: KOKORO_PACK_LABEL[id],
+			voices,
+			downloaded: voices.filter((v) => v.downloaded).length,
+			missing: voices.filter((v) => !v.downloaded).map((v) => v.id),
+			removable: voices.filter((v) => v.downloaded && !v.inUse).map((v) => v.id),
+		};
+	});
+}

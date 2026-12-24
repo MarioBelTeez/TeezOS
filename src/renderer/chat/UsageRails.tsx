@@ -1,16 +1,33 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { UsageWindow } from "../../shared/usage.ts";
 import { useUsage } from "../state/usage.ts";
 import type { Chat } from "../state/chats.ts";
-import { barHeight, barTitle, barTone, contextSummary, formatCountdown, formatPct, formatResetAt, formatResetsIn, railLayout, usageColumns, type BarTone, type ContextSummary, type UsageColumn } from "./usage-rails.ts";
+import {
+	barHeight,
+	barTitle,
+	barTone,
+	contextSummary,
+	formatCountdown,
+	formatPct,
+	formatResetAt,
+	formatResetsIn,
+	railLayout,
+	usageColumns,
+	usagePlacement,
+	type BarTone,
+	type ContextSummary,
+	type UsageColumn,
+	type UsagePlacement,
+} from "./usage-rails.ts";
 import { AgentMark } from "./AgentMark.tsx";
 
 /**
  * The empty space right of the composer on a wide window: one panel with two
  * vertical bars per AI (5-hour and week, % used), then this chat's context.
- * It never scrolls; when there is no room beside the composer, `UsageStrip`
- * shows the same figures as one line under it instead. `Meter` below is the
- * horizontal bar the Feed view still uses.
+ * It never scrolls; when there is no room beside the composer, `InlineUsage`
+ * puts the same figures in one compact line inside the composer's bar, and
+ * only a chat too narrow for that gets `UsageStrip`, a line under it (see
+ * `usagePlacement`). `Meter` below is the horizontal bar the Feed view still uses.
  */
 
 export type RailLayout = { readonly width: number; readonly gap: number; readonly composerWidth: number };
@@ -222,7 +239,7 @@ export function ResetTimes({ layout, chat }: { readonly layout: RailLayout; read
 				<div key={column.agent} className={`flex items-start gap-2 ${column.active ? "" : "opacity-60"}`}>
 					<div className="grid grid-cols-[auto_auto_auto] items-baseline gap-x-2 gap-y-0.5 text-right">
 						{column.bars.map((bar) => {
-							const countdown = formatCountdown(bar.window?.resetsAt ?? null, now);
+							const countdown = column.active ? formatCountdown(bar.window?.resetsAt ?? null, now) : null;
 							const at = formatResetAt(bar.window?.resetsAt ?? null, now);
 							return (
 								<div key={bar.label} className="contents" title={barTitle(column.name, bar, now)}>
@@ -255,10 +272,131 @@ function MiniBar({ pct, title }: { readonly pct: number | null; readonly title: 
 	);
 }
 
+const columnTitle = (column: UsageColumn, now: number): string => [column.name, ...column.bars.map((b) => barTitle(column.name, b, now)), ...column.extra].join("\n");
+
+function CompactButton({ running, onCompact }: { readonly running: boolean; readonly onCompact: () => void }): React.JSX.Element {
+	return (
+		<button
+			type="button"
+			disabled={running}
+			onClick={onCompact}
+			title={running ? "Wait for the turn to finish" : "Summarize the conversation so far to free up context"}
+			className="ml-1 cut-corner bg-surface px-1.5 font-condensed text-[10px] font-semibold uppercase leading-[14px] tracking-wider text-muted ring-1 ring-border enabled:hover:text-text enabled:hover:ring-red/50 disabled:opacity-40"
+		>
+			Compact
+		</button>
+	);
+}
+
+/** One compact line of figures: each AI's mark with its 5-hour and week bars, then the context. Reset times are in the tooltips. */
+function InlineLine({
+	ref,
+	columns,
+	summary,
+	visible,
+	running,
+	onCompact,
+	now,
+}: {
+	readonly ref: React.Ref<HTMLDivElement>;
+	readonly columns: readonly UsageColumn[];
+	readonly summary: ContextSummary | null;
+	readonly visible: boolean;
+	readonly running: boolean;
+	readonly onCompact: () => void;
+	readonly now: number;
+}): React.JSX.Element {
+	const reported = summary?.kind === "claude" ? summary : null;
+	const empty = columns.length === 0 && !reported;
+	return (
+		<div
+			ref={ref}
+			aria-hidden={!visible}
+			aria-label={visible ? "Plan usage and context" : undefined}
+			// Always laid out, so its width can be measured; shown only when it fits.
+			className={`absolute top-1/2 right-3 flex w-max -translate-y-1/2 items-center gap-3 whitespace-nowrap font-mono text-[10.5px] text-muted ${visible && !empty ? "" : "pointer-events-none invisible"} ${empty ? "hidden" : ""}`}
+		>
+			{columns.map((column) => (
+				<span key={column.agent} className={`inline-flex items-center gap-1.5 ${column.active ? "" : "opacity-60"}`} title={columnTitle(column, now)}>
+					<span className={column.active ? "text-text" : "text-muted"}>
+						<AgentMark agent={column.agent} />
+					</span>
+					{column.bars.map((bar) => (
+						<span key={bar.label} className="inline-flex items-center gap-1">
+							<span className="font-condensed text-[10px] font-semibold uppercase tracking-wider">{shortLabel(bar.label)}</span>
+							<MiniBar pct={bar.window?.pct ?? null} title={barTitle(column.name, bar, now)} />
+						</span>
+					))}
+				</span>
+			))}
+			{reported ? (
+				<span className="inline-flex items-center gap-1 border-l border-border/60 pl-3" title={`Context: ${reported.used} / ${reported.window} tokens · ${reported.cost} · ${reported.turns}`}>
+					<span className="font-condensed text-[10px] font-semibold uppercase tracking-wider">ctx</span>
+					<MiniBar pct={reported.pct} title={`Context ${reported.used} / ${reported.window}`} />
+					{reported.canCompact ? <CompactButton running={running} onCompact={onCompact} /> : null}
+				</span>
+			) : null}
+		</div>
+	);
+}
+
 /**
- * The same figures as one line under the composer, for when the chat is too
- * narrow for the side panel (side panels open, small window). AIs that report
- * nothing are left out; Compact shows from 80 % context, as in the panel.
+ * The gap in the composer's bar between the pickers and the buttons, holding
+ * the plan limits when they fit there: every AI that reports, else only this
+ * chat's. Both lines are laid out (invisibly) so their widths can be measured
+ * against the gap as the window resizes; `onPlacement` tells the composer
+ * whether it still needs the strip underneath.
+ */
+export function InlineUsage({
+	chat,
+	onCompact,
+	onPlacement,
+}: {
+	readonly chat: Chat | null;
+	readonly onCompact: () => void;
+	readonly onPlacement: (placement: UsagePlacement) => void;
+}): React.JSX.Element {
+	const now = useNow(true);
+	const { columns, summary } = useUsageFigures(chat);
+	const shown = useMemo(() => columns.filter((c) => c.bars.some((b) => b.window !== null)), [columns]);
+	const activeOnly = useMemo(() => shown.filter((c) => c.active), [shown]);
+	const space = useRef<HTMLDivElement>(null);
+	const full = useRef<HTMLDivElement>(null);
+	const active = useRef<HTMLDivElement>(null);
+	const [placement, setPlacement] = useState<UsagePlacement>("strip");
+
+	// Before paint, so a window that has room never flashes the strip first.
+	useLayoutEffect(() => {
+		const spaceElement = space.current;
+		if (!spaceElement) return;
+		const measure = (): void => {
+			const next = usagePlacement(false, spaceElement.clientWidth, full.current?.offsetWidth ?? 0, active.current?.offsetWidth ?? 0);
+			setPlacement((previous) => (previous === next ? previous : next));
+		};
+		const observer = new ResizeObserver(measure);
+		for (const element of [spaceElement, full.current, active.current]) if (element) observer.observe(element);
+		measure();
+		return () => observer.disconnect();
+	}, []);
+
+	// Also before paint: the composer drops (or brings back) the strip in the same frame.
+	useLayoutEffect(() => onPlacement(placement), [placement, onPlacement]);
+
+	const running = chat?.running ?? false;
+	return (
+		<div ref={space} className="relative min-w-0 flex-1 self-stretch">
+			<InlineLine ref={full} columns={shown} summary={summary} visible={placement === "inline"} running={running} onCompact={onCompact} now={now} />
+			<InlineLine ref={active} columns={activeOnly} summary={summary} visible={placement === "inline-active"} running={running} onCompact={onCompact} now={now} />
+		</div>
+	);
+}
+
+/**
+ * The same figures as one line under the composer, only for a chat too
+ * narrow to hold them in the composer's bar. One line, never wrapping: what
+ * does not fit is cut, and the reset countdown is shown for this chat's AI only
+ * (every one is in the tooltips). AIs that report nothing are left out;
+ * Compact shows from 80 % context, as in the panel.
  */
 export function UsageStrip({ chat, onCompact }: { readonly chat: Chat | null; readonly onCompact: () => void }): React.JSX.Element | null {
 	const now = useNow(true);
@@ -267,7 +405,7 @@ export function UsageStrip({ chat, onCompact }: { readonly chat: Chat | null; re
 	const reported = summary?.kind === "claude" ? summary : null;
 	if (shown.length === 0 && !reported) return null;
 	return (
-		<div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[10.5px] text-muted" aria-label="Plan usage and context">
+		<div className="mt-1 flex items-center gap-x-3 overflow-hidden whitespace-nowrap font-mono text-[10.5px] text-muted" aria-label="Plan usage and context">
 			{shown.map((column) => (
 				<span
 					key={column.agent}
@@ -293,17 +431,7 @@ export function UsageStrip({ chat, onCompact }: { readonly chat: Chat | null; re
 				<span className="inline-flex items-center gap-1" title={`Context: ${reported.used} / ${reported.window} tokens · ${reported.cost} · ${reported.turns}`}>
 					<span className="font-condensed text-[10px] font-semibold uppercase tracking-wider">ctx</span>
 					<MiniBar pct={reported.pct} title={`Context ${reported.used} / ${reported.window}`} />
-					{reported.canCompact ? (
-						<button
-							type="button"
-							disabled={chat?.running ?? false}
-							onClick={onCompact}
-							title="Summarize the conversation so far to free up context"
-							className="ml-1 cut-corner bg-surface px-1.5 font-condensed text-[10px] font-semibold uppercase leading-[14px] tracking-wider text-muted ring-1 ring-border enabled:hover:text-text enabled:hover:ring-red/50 disabled:opacity-40"
-						>
-							Compact
-						</button>
-					) : null}
+					{reported.canCompact ? <CompactButton running={chat?.running ?? false} onCompact={onCompact} /> : null}
 				</span>
 			) : null}
 		</div>

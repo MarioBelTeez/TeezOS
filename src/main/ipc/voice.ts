@@ -6,6 +6,7 @@ import { listElevenVoices, MAX_SPEAK_CHARS, speakEleven, type SpeakResult, type 
 import { createSummarizer, MAX_SUMMARY_INPUT, type SummaryResult } from "../voice/summarize.ts";
 import { isElevenKey, isElevenVoiceId, type VoiceStatus } from "../../shared/voice.ts";
 import { KOKORO_SCHEME, type KokoroModel, type KokoroProgress } from "../voice/kokoro-model.ts";
+import { KOKORO_VOICES } from "../../shared/kokoro-voices.ts";
 
 /**
  * Voice: the mic button and Talk mode's transcription, spoken replies through
@@ -40,10 +41,22 @@ export function registerVoiceIpc({ secrets, kokoro, getWindow }: VoiceIpcDeps): 
 		headers.set("access-control-allow-origin", "*");
 		return new Response(response.body, { status: response.status, headers });
 	});
-	ipcMain.handle("voice:kokoro-download", async (_event, variant: unknown): Promise<KokoroProgress> =>
-		kokoro.download(variant === "gpu" ? "gpu" : "cpu", (progress) => getWindow()?.webContents.send("voice:kokoro-progress", progress)),
+	const voiceIds = (value: unknown): string[] => (Array.isArray(value) ? value.filter((id): id is string => typeof id === "string" && KOKORO_VOICES.includes(id)) : []);
+	// The model and the voices the current pick needs (all of them when none are named, as before 1.1.2).
+	ipcMain.handle("voice:kokoro-download", async (_event, variant: unknown, voices: unknown): Promise<KokoroProgress> =>
+		kokoro.download(
+			variant === "gpu" ? "gpu" : "cpu",
+			(progress) => getWindow()?.webContents.send("voice:kokoro-progress", progress),
+			Array.isArray(voices) ? voiceIds(voices) : KOKORO_VOICES,
+		),
 	);
 	ipcMain.handle("voice:kokoro-remove", (): void => kokoro.remove());
+	// Settings → Voice: each voice, or a language's voices, downloaded and removed on its own.
+	ipcMain.handle("voice:kokoro-voices", (): string[] => kokoro.voicesOnDisk());
+	ipcMain.handle("voice:kokoro-voices-download", (_event, ids: unknown): Promise<KokoroProgress> =>
+		kokoro.downloadVoices(voiceIds(ids), (progress) => getWindow()?.webContents.send("voice:kokoro-voices-progress", progress)),
+	);
+	ipcMain.handle("voice:kokoro-voices-remove", (_event, ids: unknown): boolean => kokoro.removeVoices(voiceIds(ids)));
 
 	const summarize = createSummarizer((url, init) => fetch(url, init), () => secrets.get("groq"));
 

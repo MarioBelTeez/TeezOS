@@ -4,10 +4,13 @@ import {
 	MIRROR_MAX_CHATS,
 	mirrorTitle,
 	type MirrorAgent,
+	type MirrorChatLinks,
 	type MirrorCommand,
 	type MirrorEvent,
+	type MirrorRole,
 	type MirrorSnapshot,
 	type MirrorUpdate,
+	type MirrorUsage,
 } from "../../shared/mirror.ts";
 
 /**
@@ -26,21 +29,59 @@ export type MirrorChatMeta = {
 	readonly agent: MirrorAgent;
 	readonly workspace: string;
 	readonly model: () => string;
+	/** The chat's Orchestrator role and, for a worker, its Lead right now (a Lead that switches AI hands its workers on). */
+	readonly links?: () => { readonly role?: MirrorRole; readonly leadId?: string | null };
 };
 
-type Entry = { readonly meta: MirrorChatMeta; view: ChatView; title: string; updatedAt: number };
+/** `sent`: the model, role and Lead the phone server last heard, as one key. */
+type Entry = { readonly meta: MirrorChatMeta; view: ChatView; title: string; updatedAt: number; sent: string };
+
+const linksKey = (links: MirrorChatLinks): string => `${links.model}\n${links.role ?? ""}\n${links.leadId ?? ""}`;
 
 export class MirrorBridge {
 	readonly #chats = new Map<string, Entry>();
 	readonly #listeners = new Set<(update: MirrorUpdate) => void>();
 	#handler: ((command: MirrorCommand) => void) | null = null;
+	#usageSource: (() => Promise<MirrorUsage | null>) | null = null;
 
 	constructor(readonly now: () => number = Date.now) {}
 
 	opened(chatId: string, meta: MirrorChatMeta): void {
 		if (this.#chats.size >= MIRROR_MAX_CHATS) this.#dropOldest();
-		this.#chats.set(chatId, { meta, view: EMPTY_CHAT, title: "New chat", updatedAt: this.now() });
-		this.#emit({ type: "open", chat: this.#snapshot(chatId)! });
+		const entry: Entry = { meta, view: EMPTY_CHAT, title: "New chat", updatedAt: this.now(), sent: "" };
+		this.#chats.set(chatId, entry);
+		const chat = this.#snapshot(chatId)!;
+		entry.sent = linksKey(chat);
+		this.#emit({ type: "open", chat });
+	}
+
+	/**
+	 * Tells the phone server a chat's model, role or Lead changed, when one did.
+	 * Every event checks this too; it is called directly where they change
+	 * without an event (a worker learning its Lead, a Lead handing its workers on).
+	 */
+	refresh(chatId: string): void {
+		const entry = this.#chats.get(chatId);
+		if (!entry) return;
+		const links = this.#links(entry);
+		const key = linksKey(links);
+		if (key === entry.sent) return;
+		entry.sent = key;
+		this.#emit({ type: "info", chatId, ...links });
+	}
+
+	refreshAll(): void {
+		for (const chatId of this.#chats.keys()) this.refresh(chatId);
+	}
+
+	/** Where the plan limits come from (set once, by the chat IPC that reads them). */
+	setUsageSource(source: () => Promise<MirrorUsage | null>): void {
+		this.#usageSource = source;
+	}
+
+	/** The plan limits right now, for the phone; null when nobody set a source or it failed. */
+	readUsage(): Promise<MirrorUsage | null> {
+		return this.#usageSource ? this.#usageSource().catch(() => null) : Promise.resolve(null);
 	}
 
 	event(chatId: string, event: MirrorEvent): void {
@@ -53,6 +94,7 @@ export class MirrorBridge {
 		}
 		if (event.kind === "mirror-user" && entry.title === "New chat") entry.title = mirrorTitle(event.text);
 		entry.updatedAt = this.now();
+		this.refresh(chatId);
 		this.#emit({ type: "event", chatId, event, title: entry.title, updatedAt: entry.updatedAt });
 	}
 
@@ -94,6 +136,11 @@ export class MirrorBridge {
 		return true;
 	}
 
+	#links(entry: Entry): MirrorChatLinks {
+		const links = entry.meta.links?.() ?? {};
+		return { model: entry.meta.model(), ...(links.role ? { role: links.role } : {}), ...(links.leadId ? { leadId: links.leadId } : {}) };
+	}
+
 	#snapshot(chatId: string): MirrorSnapshot | null {
 		const entry = this.#chats.get(chatId);
 		if (!entry) return null;
@@ -102,7 +149,7 @@ export class MirrorBridge {
 			title: entry.title,
 			agent: entry.meta.agent,
 			workspace: entry.meta.workspace,
-			model: entry.meta.model(),
+			...this.#links(entry),
 			updatedAt: entry.updatedAt,
 			cards: entry.view.cards,
 			running: entry.view.running,

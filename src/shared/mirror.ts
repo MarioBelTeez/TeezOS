@@ -2,6 +2,7 @@ import type { UiEvent } from "../main/claude/events.ts";
 import { MAX_IMAGES, validateImages, validateThumbs, type ChatImage } from "./images.ts";
 import type { ApprovalRequest } from "../main/claude/service.ts";
 import { addApproval, addNotice, addUserMessage, decideApproval, EMPTY_CHAT, reduceChat, type Card, type ChatView } from "../renderer/chat/reduce.ts";
+import type { AgyUsage, ClaudeUsage, CodexUsage, UsageWindow } from "./usage.ts";
 
 /**
  * Phone mirror: the PC's live chats, watched and continued from TeezOS Phone.
@@ -61,6 +62,10 @@ export type MirrorEvent =
 	/** A line from the PC about the chat, not from the agent: why a message from the phone was refused. */
 	| { readonly kind: "mirror-notice"; readonly text: string };
 
+/** An Orchestrator chat (Lead), one of its workers, or the Helper; a plain chat has none. */
+export type MirrorRole = "lead" | "worker" | "helper";
+export const MIRROR_ROLES: readonly MirrorRole[] = ["lead", "worker", "helper"];
+
 export type MirrorChatInfo = {
 	readonly id: string;
 	readonly title: string;
@@ -68,7 +73,14 @@ export type MirrorChatInfo = {
 	readonly workspace: string;
 	readonly model: string;
 	readonly updatedAt: number;
+	/** Since 1.1.2; absent for a plain chat (and from older PCs). */
+	readonly role?: MirrorRole;
+	/** A worker's Lead chat, while it has one (since 1.1.2). */
+	readonly leadId?: string;
 };
+
+/** What can change about a chat after it opened: its model (picked or switched), its role and its Lead. */
+export type MirrorChatLinks = Pick<MirrorChatInfo, "model" | "role" | "leadId">;
 
 /** One chat in full: what the phone needs to draw it from scratch. */
 export type MirrorSnapshot = MirrorChatInfo & {
@@ -80,11 +92,15 @@ export type MirrorSnapshot = MirrorChatInfo & {
 /** A chat as the phone's list shows it. */
 export type MirrorListItem = MirrorChatInfo & { readonly running: boolean; readonly waiting: boolean };
 
-/** PC → server. */
+/** PC → server. A server older than an update type drops it and keeps the rest of the batch. */
 export type MirrorUpdate =
 	| { readonly type: "open"; readonly chat: MirrorSnapshot }
 	| { readonly type: "event"; readonly chatId: string; readonly event: MirrorEvent; readonly title: string; readonly updatedAt: number }
-	| { readonly type: "closed"; readonly chatId: string };
+	| { readonly type: "closed"; readonly chatId: string }
+	/** Since 1.1.2: a chat's model, role or Lead changed (a worker learns its Lead just after it opens). */
+	| ({ readonly type: "info"; readonly chatId: string } & MirrorChatLinks)
+	/** Since 1.1.2: the plan limits the PC knows, for the phone's Agents tab. */
+	| { readonly type: "usage"; readonly usage: MirrorUsage };
 
 /** Server → PC: what the phone asked for. `id`: set when the PC acknowledges commands (a retry keeps the same id). */
 export type MirrorCommand = MirrorCommandBody & { readonly id?: string };
@@ -211,6 +227,13 @@ function parseCommandBody(raw: unknown): MirrorCommandBody | null {
 const AGENTS: readonly MirrorAgent[] = ["claude", "agy", "codex"];
 const text = (value: unknown, max: number): string | null => (typeof value === "string" && value.length <= max ? value : null);
 
+/** The optional role and Lead, checked: anything unexpected is left out rather than refusing the chat. */
+function parseLinks(raw: Record<string, unknown>): { role?: MirrorRole; leadId?: string } {
+	const role = MIRROR_ROLES.find((r) => r === raw["role"]);
+	const leadId = raw["leadId"];
+	return { ...(role ? { role } : {}), ...(isMirrorChatId(leadId) && leadId !== raw["id"] && leadId !== raw["chatId"] ? { leadId } : {}) };
+}
+
 function parseInfo(raw: Record<string, unknown>): MirrorChatInfo | null {
 	const title = text(raw["title"], 200);
 	const workspace = text(raw["workspace"], 200);
@@ -219,7 +242,7 @@ function parseInfo(raw: Record<string, unknown>): MirrorChatInfo | null {
 	const updatedAt = raw["updatedAt"];
 	if (!isMirrorChatId(raw["id"]) || title === null || workspace === null || model === null || !agent) return null;
 	if (typeof updatedAt !== "number" || !Number.isFinite(updatedAt)) return null;
-	return { id: raw["id"], title, agent, workspace, model, updatedAt };
+	return { id: raw["id"], title, agent, workspace, model, updatedAt, ...parseLinks(raw) };
 }
 
 /**
@@ -250,9 +273,90 @@ export function parseMirrorUpdate(raw: unknown): MirrorUpdate | null {
 		}
 		case "closed":
 			return isMirrorChatId(raw["chatId"]) ? { type: "closed", chatId: raw["chatId"] } : null;
+		case "info": {
+			const model = text(raw["model"], 120);
+			if (!isMirrorChatId(raw["chatId"]) || model === null) return null;
+			return { type: "info", chatId: raw["chatId"], model, ...parseLinks(raw) };
+		}
+		case "usage": {
+			const usage = parseMirrorUsage(raw["usage"]);
+			return usage ? { type: "usage", usage } : null;
+		}
 		default:
 			return null;
 	}
+}
+
+/**
+ * The plan limits as the phone shows them: every AI the PC knows, each with
+ * its 5-hour window and its week (null: not reported, shown as "no data"),
+ * then any other window it reports (a model's own week, Antigravity's
+ * buckets). Built on the PC from the same figures as the composer's bars.
+ */
+export type MirrorUsageRow = { readonly label: string; readonly window: UsageWindow | null };
+export type MirrorUsageProvider = {
+	readonly id: MirrorAgent;
+	readonly name: string;
+	readonly fiveHour: UsageWindow | null;
+	readonly weekly: UsageWindow | null;
+	readonly extra: readonly MirrorUsageRow[];
+};
+export type MirrorUsage = { readonly at: number; readonly providers: readonly MirrorUsageProvider[] };
+
+const row = (label: string, window: UsageWindow | null | undefined): MirrorUsageRow[] => (window ? [{ label, window }] : []);
+
+/** Claude, Antigravity (Gemini) and Codex, always all three, in that order. */
+export function mirrorUsageFrom(claude: ClaudeUsage | null, agy: AgyUsage | null, codex: CodexUsage | null, at: number): MirrorUsage {
+	const modelRows = (claude?.models ?? []).map((m): MirrorUsageRow => ({ label: `${m.name} week`, window: { pct: m.pct, resetsAt: m.resetsAt } }));
+	return {
+		at,
+		providers: [
+			{
+				id: "claude",
+				name: "Claude",
+				fiveHour: claude?.fiveHour ?? null,
+				weekly: claude?.weekly ?? null,
+				extra: [...row("Opus week", claude?.weeklyOpus), ...row("Sonnet week", claude?.weeklySonnet), ...modelRows],
+			},
+			{
+				id: "agy",
+				name: "Antigravity (Gemini)",
+				fiveHour: agy?.geminiFiveHour ?? null,
+				weekly: agy?.geminiWeekly ?? null,
+				extra: [...row("Argon week", agy?.argonWeekly), ...row("Claude & GPT 5-hour", agy?.thirdPartyFiveHour), ...row("Claude & GPT week", agy?.thirdPartyWeekly)],
+			},
+			{ id: "codex", name: "Codex", fiveHour: codex?.fiveHour ?? null, weekly: codex?.weekly ?? null, extra: [] },
+		],
+	};
+}
+
+function parseWindow(raw: unknown): UsageWindow | null {
+	if (!isBag(raw)) return null;
+	const pct = raw["pct"];
+	const resetsAt = raw["resetsAt"];
+	if (typeof pct !== "number" || !Number.isFinite(pct)) return null;
+	return { pct: Math.min(100, Math.max(0, pct)), resetsAt: typeof resetsAt === "number" && Number.isFinite(resetsAt) ? resetsAt : null };
+}
+
+/** Usage from the PC, checked field by field; null when it is not usage at all. */
+export function parseMirrorUsage(raw: unknown): MirrorUsage | null {
+	if (!isBag(raw) || typeof raw["at"] !== "number" || !Number.isFinite(raw["at"]) || !Array.isArray(raw["providers"])) return null;
+	const providers: MirrorUsageProvider[] = [];
+	for (const item of raw["providers"].slice(0, 6)) {
+		if (!isBag(item)) continue;
+		const id = AGENTS.find((a) => a === item["id"]);
+		const name = text(item["name"], 60);
+		if (!id || !name || providers.some((p) => p.id === id)) continue;
+		const extra = Array.isArray(item["extra"])
+			? item["extra"].slice(0, 12).flatMap((entry): MirrorUsageRow[] => {
+					if (!isBag(entry)) return [];
+					const label = text(entry["label"], 80);
+					return label ? [{ label, window: parseWindow(entry["window"]) }] : [];
+				})
+			: [];
+		providers.push({ id, name, fiveHour: parseWindow(item["fiveHour"]), weekly: parseWindow(item["weekly"]), extra });
+	}
+	return { at: raw["at"], providers };
 }
 
 /**
@@ -278,9 +382,14 @@ export type MirrorAgentNode = {
 	readonly chatId: string | null;
 	/** The chat waits on an approval or a question (roots only). */
 	readonly waiting: boolean;
+	/** A chat's Orchestrator role (since 1.1.2): a worker sits under its Lead. */
+	readonly role?: MirrorRole | null;
+	/** The agent this node runs on (since 1.1.2), for a model id that does not say. */
+	readonly agent?: MirrorAgent;
 };
 
-export type MirrorAgents = { readonly connected: boolean; readonly now: number; readonly nodes: readonly MirrorAgentNode[] };
+/** `usage`: the plan limits the PC last sent (since 1.1.2); null before it has. */
+export type MirrorAgents = { readonly connected: boolean; readonly now: number; readonly nodes: readonly MirrorAgentNode[]; readonly usage?: MirrorUsage | null };
 
 /** Most nodes one answer carries; the newest roots come first. */
 export const MIRROR_MAX_AGENT_NODES = 300;

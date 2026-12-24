@@ -1,4 +1,4 @@
-import { chooseEngine, type VoiceSettings } from "../../shared/voice.ts";
+import { chooseEngine, DEFAULT_VOICE, type VoiceSettings } from "../../shared/voice.ts";
 import { useChats, type Chat } from "../state/chats.ts";
 import { useSettings } from "../state/settings.ts";
 import { useUi } from "../state/ui.ts";
@@ -193,15 +193,7 @@ class TalkSession {
 }
 
 function voiceSettings(): VoiceSettings {
-	return useSettings.getState().settings?.modules.chat.voice ?? {
-		speakReplies: false,
-		engine: "system",
-		systemVoice: "",
-		elevenVoiceId: "",
-		kokoroVoice: "",
-		rate: 1,
-		summarizeLong: true,
-	};
+	return useSettings.getState().settings?.modules.chat.voice ?? DEFAULT_VOICE;
 }
 
 let session: TalkSession | null = null;

@@ -88,7 +88,7 @@ export function App(): ReactNode {
 					<Feed active={route.tab === "feed"} />
 				</div>
 				<div className={`${show("server")} absolute inset-0 flex-col`}>
-					<Server active={route.tab === "server"} />
+					<Server active={route.tab === "server"} routeId={route.tab === "server" ? route.id : null} onRoute={(id) => go({ tab: "server", id })} />
 				</div>
 				<div className={`${show("agents")} absolute inset-0 flex-col`}>
 					<Agents

@@ -72,7 +72,7 @@ export class RunsWatcher {
 		if (!failed && !(run.status === "ok" && this.#deps.startedByPhone.has(run.id))) return;
 		const body = failed ? firstLine(run.error) || `Ended with ${run.status}.` : firstLine(run.result) || "Done.";
 		try {
-			await this.#deps.push.notify({ title: `${run.jobName} ${failed ? "failed" : "finished"}`, body, url: `/agents/${run.id}`, tag: `run-${run.id}` });
+			await this.#deps.push.notify({ title: `${run.jobName} ${failed ? "failed" : "finished"}`, body, url: `/server/${run.id}`, tag: `run-${run.id}` });
 		} catch (error) {
 			console.error("phone: run push failed", error);
 		}

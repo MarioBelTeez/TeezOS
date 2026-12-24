@@ -342,6 +342,56 @@ describe("MirrorHub agents (the phone's Agents tab)", () => {
 		expect(other.agents().nodes[0]?.status).toBe("done");
 	});
 
+	it("nests each Orchestrator worker under its Lead, with role and model; plain chats stay on their own", () => {
+		let now = 1000;
+		const hub = new MirrorHub({ now: () => now });
+		hub.sync([
+			snapshot("lead", { title: "ship 1.1.2", model: "opus", role: "lead" }),
+			snapshot("w1", { title: "fix tests", agent: "codex", model: "gpt-5.5-codex", role: "worker" }),
+			snapshot("plain", { title: "question", model: "sonnet" }),
+		]);
+		hub.apply([ev("lead", { kind: "session-ready", sessionId: "s", model: "claude-opus-5-6", permissionMode: "auto", toolCount: 1, cwd: "", slashCommands: [] })]);
+		hub.apply([ev("lead", { kind: "text-delta", sessionId: "s", text: "plan" })]);
+		now = 2000;
+		hub.apply([ev("lead", { kind: "tool-start", toolUseId: "t1", name: "Task", input: { description: "read the code" } })]);
+		now = 3000;
+		hub.apply([ev("w1", { kind: "text-delta", sessionId: "s2", text: "on it" })]);
+		now = 4000;
+		hub.apply([ev("plain", { kind: "text-delta", sessionId: "s3", text: "hi" })]);
+		// The worker learns its Lead just after it opened.
+		hub.apply([{ type: "info", chatId: "w1", model: "gpt-5.5-codex", role: "worker", leadId: "lead" }]);
+
+		const { nodes } = hub.agents();
+		expect(nodes.map((n) => [n.id, n.depth, n.parentId, n.role ?? null])).toEqual([
+			["chat:plain", 0, null, null],
+			["chat:lead", 0, null, "lead"],
+			["tool:t1", 1, "chat:lead", null],
+			["chat:w1", 1, "chat:lead", "worker"],
+		]);
+		// The session said which Opus the alias runs; a subagent naming no model runs on its parent's.
+		expect(nodes.find((n) => n.id === "chat:lead")).toMatchObject({ model: "claude-opus-5-6", agent: "claude" });
+		expect(nodes.find((n) => n.id === "tool:t1")).toMatchObject({ model: "claude-opus-5-6", agent: "claude" });
+		expect(nodes.find((n) => n.id === "chat:w1")).toMatchObject({ model: "gpt-5.5-codex", agent: "codex", chatId: "w1" });
+	});
+
+	it("a worker whose Lead is not in view stands alone; switching a model forgets what the old session said", () => {
+		const hub = new MirrorHub();
+		hub.sync([snapshot("w1", { role: "worker", leadId: "gone" })]);
+		hub.apply([ev("w1", { kind: "session-ready", sessionId: "s", model: "claude-opus-5-6", permissionMode: "auto", toolCount: 1, cwd: "", slashCommands: [] })]);
+		hub.apply([ev("w1", { kind: "text-delta", sessionId: "s", text: "x" })]);
+		expect(hub.agents().nodes).toMatchObject([{ id: "chat:w1", depth: 0, role: "worker", model: "claude-opus-5-6" }]);
+		hub.apply([{ type: "info", chatId: "w1", model: "sonnet", role: "worker" }]);
+		expect(hub.agents().nodes[0]?.model).toBe("sonnet");
+	});
+
+	it("carries the plan limits the PC last sent; null before any", () => {
+		const hub = new MirrorHub();
+		expect(hub.agents().usage).toBeNull();
+		const usage = { at: 5, providers: [{ id: "claude" as const, name: "Claude", fiveHour: { pct: 40, resetsAt: 99 }, weekly: null, extra: [] }] };
+		hub.apply([{ type: "usage", usage }]);
+		expect(hub.agents().usage).toEqual(usage);
+	});
+
 	it("leaves out chats that never worked, and the PC's own notices", () => {
 		const hub = new MirrorHub();
 		hub.sync([snapshot("a")]);

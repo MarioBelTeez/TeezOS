@@ -10,6 +10,34 @@ export type ChangelogEntry = { readonly version: string; readonly date: string; 
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
 	{
+		version: "1.1.2",
+		date: "2026-12-24",
+		sections: [
+			{
+				title: "Voice",
+				items: [
+					"Kokoro is now the default voice: free, natural-sounding and running on your PC. If you never picked a voice, you now get Kokoro; a voice you chose yourself is kept.",
+					"The first time you press a voice button, a short note explains it and the voice downloads with a progress bar (about 330 MB with a graphics card, 97 MB without). Until it is ready, Windows' voice speaks.",
+					"Download or remove Kokoro voices one by one or a whole language at a time (English, Italian, French) in Settings → Chat → Voice. The model is shared; each voice is a small extra file.",
+				],
+			},
+			{
+				title: "Chat",
+				items: [
+					"Plan limits no longer take a line under the message box on wide screens: they sit inside the box's bottom bar when there is room, beside it on very wide windows, and in one compact line only on narrow ones.",
+				],
+			},
+			{
+				title: "Phone",
+				items: [
+					"Agents tab: each Orchestrator with its workers nested under it, plain chats on their own, and the model every agent runs on (Opus 5.6, GPT-5.5 Codex…).",
+					"Below the agents, every plan limit the PC knows: 5-hour and weekly for Claude, Antigravity and Codex, with % used and reset time (no data is shown as such).",
+					"Automations moved to the Server tab, folded away under Automations, with Run now and each run's log.",
+				],
+			},
+		],
+	},
+	{
 		version: "1.1.1",
 		date: "2026-12-22",
 		sections: [
