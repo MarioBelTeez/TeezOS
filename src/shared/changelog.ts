@@ -10,6 +10,29 @@ export type ChangelogEntry = { readonly version: string; readonly date: string; 
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
 	{
+		version: "1.2.0",
+		date: "2026-12-24",
+		sections: [
+			{
+				title: "Your own models",
+				items: [
+					"Settings → Local & API models: chat with models on your own PC (Ollama, LM Studio, llama.cpp, vLLM, Jan) or behind your own API key (OpenRouter, Gemini, Groq, OpenAI, DeepSeek, Mistral, xAI, Together, Fireworks, or any similar server). They sit in the same model menu and can edit files and run commands. Codex has to be installed; no ChatGPT login is needed.",
+					"This part is new and has not been tried with every provider yet. If a model answers but its tools do not work, try Compatibility mode in its card.",
+					"Teez Orchestrator can start workers on them. Only free local models are allowed until you also allow paid ones in Settings → Chat.",
+				],
+			},
+			{
+				title: "Chat",
+				items: [
+					"Closing and reopening TeezOS brings your chat tabs back as they were: same order, models and modes, with the same one in front.",
+					"Past sessions now lists Codex chats too.",
+					"The / menu no longer opens twice when the Helper is open.",
+				],
+			},
+			{ title: "Voice", items: ["Removing a downloaded voice asks first."] },
+		],
+	},
+	{
 		version: "1.1.2",
 		date: "2026-12-24",
 		sections: [

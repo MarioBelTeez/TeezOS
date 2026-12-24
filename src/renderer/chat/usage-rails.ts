@@ -206,7 +206,8 @@ export function usageColumns(
 			{ label: "Week", window: codexUsage?.weekly ?? null },
 		],
 		extra: ["Codex does not report its usage"],
-		active: agent === "codex",
+		// A local or API model runs through Codex but uses none of the plan.
+		active: agent === "codex" && !model.startsWith("api:"),
 	};
 	return [claude, gemini, codex];
 }

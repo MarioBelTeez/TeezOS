@@ -7,6 +7,7 @@ import type { ChatSpawned } from "../../shared/orchestrator.ts";
 import { splitDataUrl } from "../../shared/images.ts";
 import { useUi } from "./ui.ts";
 import { chatToEvict, moveTab } from "../chat/tab-order.ts";
+import { readSavedTabs, tabsToSave, writeSavedTabs } from "../chat/open-tabs.ts";
 import type { PastedImage } from "../chat/pasted-images.ts";
 import {
 	EMPTY_CHAT,
@@ -15,6 +16,7 @@ import {
 	addNotice,
 	addUserMessage,
 	decideApproval,
+	foldHistory,
 	reduceChat,
 	type Card,
 	type ChatView,
@@ -41,6 +43,8 @@ export type Chat = ChatView & {
 	readonly leadChatId?: string;
 	/** A Teez Orchestrator chat: it can start workers with the `teezos` command. */
 	readonly lead?: boolean;
+	/** Brought back after a restart; its conversation is read when the tab is first shown. */
+	readonly unread?: boolean;
 };
 
 export type OpenChatOptions = {
@@ -65,7 +69,7 @@ export type OpenChatOptions = {
 type ChatsState = {
 	readonly chats: Readonly<Record<string, Chat>>;
 	readonly activeByWorkspace: Readonly<Record<string, string>>;
-	/** Tab order per workspace: new chats at the end, rearranged by dragging. Not saved, like the chats. */
+	/** Tab order per workspace: new chats at the end, rearranged by dragging. */
 	readonly orderByWorkspace: Readonly<Record<string, readonly string[]>>;
 	/** The TeezAI Helper's current chat, if one is open. */
 	readonly helperChatId: string | null;
@@ -75,6 +79,12 @@ type ChatsState = {
 	readonly handleClosed: (chatId: string) => void;
 	readonly openChat: (workspaceId: string, options?: OpenChatOptions) => Promise<string | null>;
 	readonly ensureChat: (workspaceId: string) => Promise<string | null>;
+	/** Brings back the tabs open when TeezOS was last closed. Once per workspace; later calls wait for the first. */
+	readonly restoreTabs: (workspaceId: string) => Promise<void>;
+	/** Reads the conversation of a tab that was brought back. */
+	readonly loadHistory: (chatId: string) => Promise<void>;
+	/** Remembers the open tabs for the next start. */
+	readonly saveTabs: () => void;
 	readonly activate: (workspaceId: string, chatId: string) => void;
 	/** Moves a tab before (or `after`) another tab of the same workspace. */
 	readonly reorder: (workspaceId: string, moved: string, target: string, after: boolean) => void;
@@ -97,6 +107,9 @@ type ChatsState = {
 
 /** Requests in flight, so two components asking at once get one chat. */
 const opening = new Map<string, Promise<string | null>>();
+const restoring = new Map<string, Promise<void>>();
+/** Workspaces whose saved tabs are back: only then may what is open replace what was saved. */
+const restored = new Set<string>();
 /** Chats closed here: a late event from their dying session must not revive them. */
 const closed = new Set<string>();
 /**
@@ -113,6 +126,46 @@ export const useChats = create<ChatsState>((set, get) => {
 		set({ chats: { ...get().chats, [chatId]: change(chat) } });
 	};
 
+	const restore = async (workspaceId: string): Promise<void> => {
+		const saved = readSavedTabs(workspaceId);
+		if (!saved) return;
+		// A session deleted since (or by another program) gets no tab.
+		const alive = await Promise.all(saved.tabs.map((t) => t.sessionId === "" || window.teez.sessions.transcriptFile(workspaceId, t.sessionId, t.agent).then(Boolean, () => false)));
+		const made: Record<string, Chat> = {};
+		let front: string | undefined;
+		for (const [i, tab] of saved.tabs.entries()) {
+			if (!alive[i]) continue;
+			const { agent, model, permission, effort, title, sessionId } = tab;
+			// No AI starts here: that happens with the first message.
+			const chatId = await window.teez.chat.create({ workspaceId, agent, model, permission, effort, ...(sessionId ? { resume: sessionId } : {}), ...(tab.lead ? { role: "lead" as const } : {}) });
+			if (!chatId) continue;
+			made[chatId] = {
+				...(get().chats[chatId] ?? EMPTY_CHAT),
+				sessionId,
+				chatId,
+				workspaceId,
+				agent,
+				model,
+				permission,
+				effort,
+				title,
+				createdAt: Date.now(),
+				...(tab.lead ? { lead: true } : {}),
+				...(tab.worker ? { byLead: true } : {}),
+				...(sessionId ? { unread: true } : {}),
+			};
+			if (i === saved.active) front = chatId;
+		}
+		const ids = Object.keys(made);
+		if (ids.length === 0) return;
+		const active = get().activeByWorkspace[workspaceId] ?? front ?? ids.at(-1);
+		set({
+			chats: { ...get().chats, ...made },
+			orderByWorkspace: { ...get().orderByWorkspace, [workspaceId]: [...ids, ...(get().orderByWorkspace[workspaceId] ?? [])] },
+			...(active ? { activeByWorkspace: { ...get().activeByWorkspace, [workspaceId]: active } } : {}),
+		});
+	};
+
 	return {
 		chats: {},
 		activeByWorkspace: {},
@@ -120,6 +173,7 @@ export const useChats = create<ChatsState>((set, get) => {
 		helperChatId: null,
 
 		openChat: async (workspaceId, options = {}) => {
+			if (!options.helper) await get().restoreTabs(workspaceId);
 			// The chat in front of you now is never the one closed to make room:
 			// switching agents opens a new chat next to it, not instead of it.
 			const previous = get().activeByWorkspace[workspaceId];
@@ -204,10 +258,46 @@ export const useChats = create<ChatsState>((set, get) => {
 			const inFlight = opening.get(workspaceId);
 			if (inFlight) return inFlight;
 			const promise = get()
-				.openChat(workspaceId)
+				.restoreTabs(workspaceId)
+				.then(() => {
+					const back = get().activeByWorkspace[workspaceId];
+					return back && get().chats[back] ? back : get().openChat(workspaceId);
+				})
 				.finally(() => opening.delete(workspaceId));
 			opening.set(workspaceId, promise);
 			return promise;
+		},
+
+		restoreTabs: (workspaceId) => {
+			const known = restoring.get(workspaceId);
+			if (known) return known;
+			const promise = restore(workspaceId)
+				.catch(() => useUi.getState().toast("Could not reopen your last chats. They are in Past sessions.", "error"))
+				.then(() => {
+					restored.add(workspaceId);
+					get().saveTabs();
+				});
+			restoring.set(workspaceId, promise);
+			return promise;
+		},
+
+		loadHistory: async (chatId) => {
+			const chat = get().chats[chatId];
+			if (!chat?.unread) return;
+			const { unread: _, ...read } = chat;
+			set({ chats: { ...get().chats, [chatId]: read } });
+			try {
+				const past = foldHistory(await window.teez.sessions.transcript(chat.workspaceId, chat.sessionId, chat.agent)).cards;
+				// Before anything that happened meanwhile, with ids of their own.
+				update(chatId, (c) => ({ ...c, cards: [...past.map((card) => ({ ...card, id: `past-${card.id}` })), ...c.cards] }));
+			} catch {
+				useUi.getState().toast("Could not read that chat's earlier messages. The AI still has them.", "error");
+			}
+		},
+
+		saveTabs: () => {
+			const { chats, orderByWorkspace, activeByWorkspace } = get();
+			for (const id of restored) writeSavedTabs(id, tabsToSave(chats, orderByWorkspace[id] ?? [], activeByWorkspace[id]));
 		},
 
 		activate: (workspaceId, chatId) =>
@@ -378,6 +468,8 @@ export const useChats = create<ChatsState>((set, get) => {
 				// A workspace with no chat open shows the worker; otherwise the open chat stays in front.
 				...(get().activeByWorkspace[spawned.workspaceId] ? {} : { activeByWorkspace: { ...get().activeByWorkspace, [spawned.workspaceId]: spawned.chatId } }),
 			});
+			// A worker in a project not looked at yet: its own tabs come back beside it.
+			void get().restoreTabs(spawned.workspaceId);
 		},
 
 		handleApproval: ({ chatId, request }) => {

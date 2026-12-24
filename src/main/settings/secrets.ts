@@ -8,7 +8,7 @@ import { safeStorage } from "electron";
  * secret exists.
  */
 
-export type SecretName = "proxmox" | "runner" | "update" | "groq" | "gemini" | "elevenlabs" | "mirror" | `connection:${string}`;
+export type SecretName = "proxmox" | "runner" | "update" | "groq" | "gemini" | "elevenlabs" | "mirror" | `connection:${string}` | `provider:${string}`;
 
 export class SecretStore {
 	constructor(readonly file: string) {}

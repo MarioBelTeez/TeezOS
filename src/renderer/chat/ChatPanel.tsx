@@ -1,3 +1,4 @@
+import { modelLabelOf } from "../../shared/models.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { Pause } from "lucide-react";
 import type { Workspace } from "../../main/settings/store.ts";
@@ -36,6 +37,10 @@ export function ChatPanel({
 	useEffect(() => {
 		void ensureChat(workspace.id);
 	}, [workspace.id, chatId, ensureChat]);
+
+	useEffect(() => {
+		if (chat?.unread) void useChats.getState().loadHistory(chat.chatId);
+	}, [chat?.unread, chat?.chatId]);
 
 	// Ctrl+= / Ctrl+- / Ctrl+0 resize the chat's text while focus is in the
 	// panel; the panel takes focus on click (tabIndex -1) so reading counts.
@@ -204,7 +209,12 @@ export function ChatBody({ chat, workspace }: { readonly chat: Chat; readonly wo
 				const last = [...cards].reverse().find((c) => c.kind === "user");
 				if (last && last.kind === "user") useChats.getState().send(chat.chatId, last.text);
 			},
+			...(chat.model.startsWith("api:") ? { loginLabel: "Model settings" } : {}),
 			onLogin: () => {
+				if (chat.model.startsWith("api:")) {
+					useUi.getState().openSettings("models");
+					return;
+				}
 				void (async () => {
 					useUi.getState().toast("Opening browser sign-in…", "info");
 					const res = await window.teez.agents.login(chat.agent);
@@ -218,7 +228,7 @@ export function ChatBody({ chat, workspace }: { readonly chat: Chat; readonly wo
 				})();
 			},
 		}),
-		[approve, chat.chatId, chat.agent, workspace.id, workspace.path],
+		[approve, chat.chatId, chat.agent, chat.model, workspace.id, workspace.path],
 	);
 
 	return (
@@ -258,7 +268,7 @@ export function ChatBody({ chat, workspace }: { readonly chat: Chat; readonly wo
 						</p>
 						<p className="mt-2 font-mono text-[length:var(--chat-meta)] text-muted">
 							Runs in <span className="text-text">{workspace.name}</span>
-							{chat.lead ? ` on ${agentName(chat.agent)}, and hands parts of the job to your other AIs: each worker opens as its own tab.` : AGENT_STYLE[chat.agent].tagline}
+							{chat.lead ? ` on ${agentName(chat.agent)}, and hands parts of the job to your other AIs: each worker opens as its own tab.` : chat.model.startsWith("api:") ? ` on ${modelLabelOf(chat.model, [])}, your own model, with Codex's tools.` : AGENT_STYLE[chat.agent].tagline}
 						</p>
 						<p className="mt-1 font-mono text-[length:var(--chat-meta)] text-muted/70">Type @ to mention a file · Enter to send</p>
 					</div>

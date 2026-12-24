@@ -272,4 +272,14 @@ describe("Orchestrator", () => {
 		expect(closedChats).toEqual(["chat-2"]);
 		expect((await orchestrator.spawn("lead", { agent: "claude", task: "now fits" })).ok).toBe(true);
 	});
+
+	it("starts workers on the user's own models only when they are allowed, whatever the Codex setting", async () => {
+		const own = [{ id: "api:ollama:q", label: "q", local: true }];
+		const { orchestrator, announced } = setup({ allowed: () => ({ claude: true, codex: false, agy: true }), ownModels: () => own });
+		expect(await orchestrator.spawn("lead", { agent: "codex", task: "x", model: "api:groq:l" })).toMatchObject({ ok: false, status: 403 });
+		expect(await orchestrator.spawn("lead", { agent: "codex", task: "x" })).toMatchObject({ ok: false, status: 403 });
+		expect((await orchestrator.spawn("lead", { agent: "codex", task: "x", model: "api:ollama:q" })).ok).toBe(true);
+		expect(announced.map((a) => a.model)).toEqual(["api:ollama:q"]);
+		expect((await orchestrator.status("lead")).ownModels).toEqual(own);
+	});
 });

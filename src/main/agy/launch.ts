@@ -23,8 +23,8 @@ export type AgyLaunch = {
  * backslash: inside quotes, `\"` would escape the closing quote.
  */
 const SAFE_WINDOWS_PATH = /^[A-Za-z]:\\[^"&|<>^%\r\n]*[^"&|<>^%\r\n\\]$/;
-/** Words only: a flag (`-p=` included), a subcommand, a model id or a slash command. */
-const SAFE_WORD = /^[A-Za-z0-9/._=-]+$/;
+/** Words only: a flag (`-p=` included), a subcommand, a model id, a slash command, or a Codex setting (`a.b=http://host:1/v1`, `x=['Y']`). */
+const SAFE_WORD = /^[A-Za-z0-9/._=:[\]'-]+$/;
 
 /** A word as it is, a path in quotes; null when the argument cannot go through cmd.exe safely. */
 function quoteArg(arg: string): string | null {

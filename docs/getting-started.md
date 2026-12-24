@@ -41,6 +41,16 @@ Codex has three modes, chosen next to the model:
 | **Auto-edit** | Changes files inside your project folder without asking; commands still ask. |
 | **Full access** | Never asks. Only in a folder you could afford to lose. |
 
+### 2c. Or use your own model (experimental)
+
+TeezOS can also chat with a model running on your own computer (Ollama, LM Studio and similar), or with one you reach through an API key. This is new, so expect rough edges.
+
+1. Install Codex as in step 2b. Your own models run through it, but you don't need to sign in to ChatGPT.
+2. Open **Settings → Local & API models**, and add your server or service. Paste a key if it needs one.
+3. Click **Test**, then tick the models you want. They show up in the chat's **model** menu.
+
+A local model needs to support tool calling, and a long context window helps a lot. With an API key, the service bills you, not TeezOS.
+
 ### 3. Open your first project
 
 1. Click **Pin a folder** and choose a folder: a project, a school assignment, anything with files in it.

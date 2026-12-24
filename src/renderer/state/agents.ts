@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { create } from "zustand";
-import { CLAUDE_CHOICES, modelChoices, modelLabelOf, type ModelChoice } from "../../shared/models.ts";
+import type { ModelProvider } from "../../shared/model-providers.ts";
+import { CLAUDE_CHOICES, modelChoices, modelLabelOf, providerChoices, type ModelChoice } from "../../shared/models.ts";
 
 /**
  * What the agents on this machine can do: whether Antigravity is installed
@@ -28,6 +29,9 @@ type AgentsState = {
 	readonly codexModels: readonly AgyModel[];
 	/** From Claude Code itself once it has answered; the built-in fallback until then. */
 	readonly claudeModels: readonly ModelChoice[];
+	/** Local and API providers (Settings → Local & API models). */
+	readonly providers: readonly ModelProvider[];
+	readonly setProviders: (providers: readonly ModelProvider[]) => void;
 	readonly load: () => Promise<void>;
 };
 
@@ -40,7 +44,13 @@ export const useAgents = create<AgentsState>((set) => ({
 	codexReason: null,
 	codexModels: [],
 	claudeModels: CLAUDE_CHOICES,
+	providers: [],
+	setProviders: (providers) => set({ providers }),
 	load: async () => {
+		void window.teez.agents
+			.providers?.()
+			.then((state) => set({ providers: state.providers }))
+			.catch(() => undefined);
 		// Claude's list comes on its own: it can take a few seconds and must not hold up the others.
 		void window.teez.agents
 			.claudeModels?.()
@@ -71,7 +81,8 @@ export function useModelChoices(): readonly ModelChoice[] {
 	const agyModels = useAgents((s) => s.agyModels);
 	const codexModels = useAgents((s) => s.codexModels);
 	const claudeModels = useAgents((s) => s.claudeModels);
-	return useMemo(() => modelChoices(agyModels, codexModels, claudeModels), [agyModels, codexModels, claudeModels]);
+	const providers = useAgents((s) => s.providers);
+	return useMemo(() => [...modelChoices(agyModels, codexModels, claudeModels), ...providerChoices(providers)], [agyModels, codexModels, claudeModels, providers]);
 }
 
 /** A model id as people read it: "Opus 5.5", "Gemini 3.8 Flash", or the id itself when unknown. */

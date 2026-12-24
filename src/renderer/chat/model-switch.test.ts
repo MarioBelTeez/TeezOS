@@ -10,6 +10,14 @@ const [opus, sonnet, , , pro, flash] = modelChoices([
 const chat = (agent: "claude" | "agy", running = false, cards: readonly Card[] = []) => ({ agent, running, cards, title: "t" });
 
 describe("planModelSwitch", () => {
+	test("a Codex chat stays in place within one provider and opens a new chat for another", () => {
+		const local = { id: "api:ollama:b", label: "b", agent: "codex" as const, provider: "Ollama" };
+		const from = (model: string) => ({ agent: "codex" as const, model, running: false, cards: [], title: "t" });
+		expect(planModelSwitch(from("api:ollama:a"), local, local.id).kind).toBe("in-place");
+		expect(planModelSwitch(from("gpt-5.5"), local, local.id).kind).toBe("new-chat");
+		expect(planModelSwitch(from("api:ollama:a"), { id: "gpt-5.5", label: "GPT", agent: "codex" }, "gpt-5.5").kind).toBe("new-chat");
+	});
+
 	test("same agent switches in place, even mid-turn", () => {
 		expect(planModelSwitch(chat("claude", true), sonnet!, "sonnet")).toEqual({ kind: "in-place", model: "sonnet" });
 	});

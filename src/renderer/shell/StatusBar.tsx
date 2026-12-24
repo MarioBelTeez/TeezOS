@@ -1,3 +1,4 @@
+import { modelLabelOf } from "../../shared/models.ts";
 import { Bot, GitBranch, Star, TerminalSquare } from "lucide-react";
 import { useUi } from "../state/ui.ts";
 import { agentName } from "../chat/agent-options.ts";
@@ -42,7 +43,7 @@ export function StatusBar(): React.JSX.Element {
 					<span className="flex items-center gap-1" title="Agent in this workspace">
 						{chat.running ? <span className="pulse-dot mx-0.5 h-1.5 w-1.5 rounded-full bg-red-hot shadow-[0_0_8px_var(--color-glow)]" /> : <Bot size={11} />}
 						{agentName(chat.agent)}
-						{chat.sessionModel || chat.model ? ` · ${chat.sessionModel || chat.model}` : ""}
+						{chat.sessionModel || chat.model ? ` · ${modelLabelOf(chat.sessionModel || chat.model, [])}` : ""}
 						{chat.totalCostUsd > 0 ? ` · $${chat.totalCostUsd.toFixed(3)}` : ""}
 					</span>
 				) : null}

@@ -1,4 +1,5 @@
 import type { AgentKind } from "../../main/agents/registry.ts";
+import { parseApiModel } from "../../shared/model-providers.ts";
 import { CLAUDE_CHOICES, choiceOf, type ModelChoice } from "../../shared/models.ts";
 
 /** What the composer row's role and model pickers read. Pure, so it can be tested. */
@@ -19,5 +20,5 @@ export function roleLabel(chat: { readonly lead?: boolean } | null): string {
 export function modelLabel(chat: { readonly agent: AgentKind; readonly model: string; readonly lead?: boolean } | null, choices: readonly ModelChoice[] = CLAUDE_CHOICES): string {
 	if (!chat) return CLAUDE_CHOICES[0]?.label ?? "";
 	const choice = choiceOf(chat.agent, chat.model, choices);
-	return choice ? choice.label : chat.model || "Default";
+	return choice ? choice.label : parseApiModel(chat.model)?.model ?? (chat.model || "Default");
 }

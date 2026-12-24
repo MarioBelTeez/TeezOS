@@ -122,6 +122,17 @@ export function ChatPage(): React.JSX.Element | null {
 						/>
 					</Row>
 				))}
+				<Row label="Workers with your own models" hint="The models ticked in Settings → Local & API models. Local ones are free; a paid API is billed for everything a worker does.">
+					<Segmented
+						value={chat.leadApiModels}
+						options={[
+							{ id: "off", label: "Off" },
+							{ id: "local", label: "Local only" },
+							{ id: "all", label: "Local and paid" },
+						]}
+						onChange={(id) => setModules({ chat: { leadApiModels: id === "off" ? "off" : id === "all" ? "all" : "local" } })}
+					/>
+				</Row>
 				<Row
 					label="Keep part of each plan"
 					hint="New workers are refused on a plan past this, and the Orchestrator is told why. It also hears when any plan passes 80%, 90% and 100%. Its own chat is never stopped."

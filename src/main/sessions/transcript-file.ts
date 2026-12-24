@@ -26,24 +26,32 @@ async function newestFirst(dir: string): Promise<string[]> {
 	}
 }
 
-/** Codex keeps one folder per day; a hand-over is about a recent chat, so 60 days is plenty. */
-async function findCodexRollout(root: string, sessionId: string): Promise<string | null> {
-	const suffix = `${sessionId.toLowerCase()}.jsonl`;
+/** Codex keeps one folder per day; this many days with chats are looked through. */
+const MAX_DAYS = 200;
+
+/** Every Codex session file, newest day first. */
+export async function* codexRollouts(root: string): AsyncGenerator<string> {
 	let days = 0;
 	for (const year of await newestFirst(root)) {
 		for (const month of await newestFirst(join(root, year))) {
 			for (const day of await newestFirst(join(root, year, month))) {
-				if (++days > 60) return null;
+				if (++days > MAX_DAYS) return;
 				const dir = join(root, year, month, day);
+				let names: string[];
 				try {
-					const hit = (await readdir(dir)).find((name) => name.toLowerCase().endsWith(suffix));
-					if (hit) return join(dir, hit);
+					names = await readdir(dir);
 				} catch {
-					// unreadable day: keep looking
+					continue; // unreadable day: keep looking
 				}
+				for (const name of names.sort().reverse()) if (/^rollout-.*\.jsonl$/i.test(name)) yield join(dir, name);
 			}
 		}
 	}
+}
+
+async function findCodexRollout(root: string, sessionId: string): Promise<string | null> {
+	const suffix = `${sessionId.toLowerCase()}.jsonl`;
+	for await (const file of codexRollouts(root)) if (file.toLowerCase().endsWith(suffix)) return file;
 	return null;
 }
 

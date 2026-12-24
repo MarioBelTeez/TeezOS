@@ -20,9 +20,10 @@ const RELEASE_MS = 300;
  */
 export async function openPastSession(
 	workspaceId: string,
-	session: Pick<SessionSummary, "id" | "title"> & { readonly agent?: SessionAgent; readonly role?: SessionSummary["role"] },
+	session: Pick<SessionSummary, "id" | "title"> & { readonly agent?: SessionAgent; readonly role?: SessionSummary["role"]; readonly model?: string },
 ): Promise<void> {
 	const agent: SessionAgent = session.agent ?? "claude";
+	await useChats.getState().restoreTabs(workspaceId);
 	const chats = useChats.getState();
 	const existing = sessionOwner(Object.values(chats.chats), workspaceId, session.id, agent);
 	if (existing) {
@@ -32,7 +33,7 @@ export async function openPastSession(
 	}
 	const items = await window.teez.sessions.transcript(workspaceId, session.id, agent);
 	const settings = useSettings.getState().settings;
-	const model = settings ? (agent === "agy" ? settings.agent.agyModel : settings.agent.claudeModel) : undefined;
+	const model = agent === "codex" ? (session.model ?? "") : settings ? (agent === "agy" ? settings.agent.agyModel : settings.agent.claudeModel) : undefined;
 	await useChats.getState().openChat(workspaceId, {
 		agent,
 		resume: session.id,
@@ -68,7 +69,7 @@ export async function deletePastSession(
 	}
 	const result = await window.teez.sessions.remove(workspaceId, sessionId, agent);
 	if (result === "busy") {
-		ui.toast("That session file is still open in a Claude process (a terminal or VS Code?). Close it there, then delete again.", "error");
+		ui.toast("That session file is still open in another program (a terminal or VS Code?). Close it there, then delete again.", "error");
 		return false;
 	}
 	if (result === "missing") {

@@ -7,7 +7,7 @@ import { IconButton } from "../shell/IconButton.tsx";
 import { SESSIONS_CHANGED, copyText, deletePastSession, openPastSession } from "../chat/session-actions.ts";
 
 /**
- * Every Claude session run in this folder, wherever it was started. Opening
+ * Every Claude, Antigravity and Codex session run in this folder, wherever it was started. Opening
  * one shows the conversation and continues it — the agent picks up with the
  * full context, as `claude --resume` would.
  */
@@ -62,7 +62,7 @@ export function SessionsPanel({ workspace }: { readonly workspace: Workspace }):
 			{
 				label: "Copy resume command",
 				onSelect: () =>
-					copyText(session.agent === "agy" ? `agy --conversation ${session.id}` : `claude --resume ${session.id}`, "Resume command"),
+					copyText(session.agent === "agy" ? `agy --conversation ${session.id}` : session.agent === "codex" ? `codex resume ${session.id}` : `claude --resume ${session.id}`, "Resume command"),
 			},
 			{ separator: true },
 			{ label: "Refresh list", onSelect: load },

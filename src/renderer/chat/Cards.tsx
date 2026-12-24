@@ -180,6 +180,8 @@ export type CardActions = {
 	readonly onOpenFile: (path: string) => void;
 	readonly onRetry: () => void;
 	readonly onLogin: () => void;
+	/** The login button's text, when it does something else (a local or API model has no login). */
+	readonly loginLabel?: string;
 	readonly onSend?: (text: string) => void;
 };
 
@@ -392,12 +394,12 @@ function ErrorCard({
 				<AlertTriangle size={13} />
 				{reason.replace(/[_-]/g, " ")}
 			</p>
-			{help ? <p className="mt-1">{help}</p> : null}
+			{help && !(login && actions.loginLabel) ? <p className="mt-1">{help}</p> : null}
 			<pre className="mt-1 max-h-40 overflow-auto font-mono text-[length:var(--chat-code)] whitespace-pre-wrap text-muted">{text}</pre>
 			<div className="mt-2 flex gap-2">
 				{login ? (
 					<button type="button" onClick={actions.onLogin} className="cut-corner bg-red px-3 py-0.5 font-condensed text-[11px] uppercase tracking-wider">
-						Log in
+						{actions.loginLabel ?? "Log in"}
 					</button>
 				) : null}
 				{canRetry ? (

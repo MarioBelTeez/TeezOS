@@ -1,4 +1,5 @@
 import type { AgentKind } from "../main/agents/registry.ts";
+import { apiModelId, parseApiModel, type ModelProvider } from "./model-providers.ts";
 
 /**
  * The models the composer offers, in one place. Claude uses Claude Code's
@@ -10,7 +11,7 @@ import type { AgentKind } from "../main/agents/registry.ts";
  */
 
 export type Effort = "low" | "medium" | "high" | "xhigh";
-export type ModelChoice = { readonly id: string; readonly label: string; readonly agent: AgentKind };
+export type ModelChoice = { readonly id: string; readonly label: string; readonly agent: AgentKind; /** The local or API provider it comes from; none for a plan's own model. */ readonly provider?: string };
 /** A model as `agy models` lists it. */
 export type ListedModel = { readonly id: string; readonly label: string };
 
@@ -123,6 +124,11 @@ export function choiceOf(agent: AgentKind, model: string, choices: readonly Mode
 	return choices.find((c) => c.agent === "agy" && c.id === family);
 }
 
+/** The pinned models of the user's local and API providers. They run on the codex agent. */
+export function providerChoices(providers: readonly ModelProvider[]): ModelChoice[] {
+	return providers.flatMap((p) => p.models.map((m) => ({ id: apiModelId(p.id, m.id), label: m.label, agent: "codex" as const, provider: p.name })));
+}
+
 export function modelForChoice(choice: ModelChoice, effort: Effort, available: readonly string[]): string | null {
 	return choice.agent === "agy" ? agyModelId(choice.id, effort, available) : choice.id;
 }
@@ -130,7 +136,7 @@ export function modelForChoice(choice: ModelChoice, effort: Effort, available: r
 /** "opus" → "Opus 5.5", "gemini-3.8-flash-high" → "Gemini 3.8 Flash"; anything else as it came. */
 export function modelLabelOf(model: string, choices: readonly ModelChoice[]): string {
 	const choice = choices.find((c) => (c.agent === "agy" ? geminiFamily(model) === c.id : model === c.id));
-	return choice?.label ?? model;
+	return choice?.label ?? parseApiModel(model)?.model ?? model;
 }
 
 /** A select's options, plus the saved value as itself when it is no longer among them. */

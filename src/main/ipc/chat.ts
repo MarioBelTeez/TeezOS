@@ -20,10 +20,13 @@ import { codexStatus, probeCodex, readCodexUsage, readCodexVersion } from "../co
 import { execFileSync } from "node:child_process";
 import type { ClaudeUsage, CodexUsage } from "../../shared/usage.ts";
 import { capUsedPct, isModelOverCap, planWindows, usageNotice, type PlanAgent, type PlanUsage } from "../../shared/plan-headroom.ts";
+import { listCodexSessions, readCodexTranscript } from "../sessions/codex-history.ts";
 import { findTranscriptFile } from "../sessions/transcript-file.ts";
 import { validateImages } from "../../shared/images.ts";
 import { isEffort } from "../../shared/effort.ts";
 import { agentDefaults } from "../../shared/agent-defaults.ts";
+import { apiModelId, isLocalProvider, isModelId, sameProvider } from "../../shared/model-providers.ts";
+import type { ProviderManager } from "../providers/manager.ts";
 import { attentionForApproval, attentionForEvent, type Attention, type AttentionContext } from "../agents/attention.ts";
 import { UsageProbe } from "../claude/usage-probe.ts";
 import { AutoContinue } from "../agents/auto-continue.ts";
@@ -133,6 +136,7 @@ export function registerChatIpc(
 	presence?: ChatPresence,
 	mirror?: MirrorBridge,
 	connections?: ConnectionManager,
+	providers?: ProviderManager,
 ): ChatRegistry {
 	const track = (changed: boolean | undefined): void => {
 		if (changed) presence?.changed();
@@ -199,6 +203,10 @@ export function registerChatIpc(
 		if (!codexPath) return { error: "Codex was not found.", reason: "codex-not-found" };
 		const version = codexVersionOnce(codexPath);
 		if (!version || !isSupportedCodex(version)) return { error: `Codex ${version ?? "(unknown version)"} is not supported.`, reason: "codex-unsupported" };
+		// A local or API model: this chat's Codex process talks to that provider instead of the ChatGPT plan.
+		const launch = providers?.launch(options.model) ?? null;
+		if (launch && "error" in launch) return { error: launch.error, reason: "provider-missing" };
+		const env = { ...options.env, ...launch?.env };
 		return new CodexSession({
 			codexPath,
 			cwd: options.cwd,
@@ -210,7 +218,8 @@ export function registerChatIpc(
 			onApproval: callbacks.onApproval,
 			clientVersion: app.getVersion(),
 			context: contextFor("codex", options.role, Boolean(options.env)),
-			...(options.env ? { env: options.env } : {}),
+			...(Object.keys(env).length > 0 ? { env } : {}),
+			...(launch ? { providerArgs: launch.args } : {}),
 		});
 	};
 
@@ -365,29 +374,35 @@ export function registerChatIpc(
 
 	const projectsRoot = join(homedir(), ".claude", "projects");
 	const agyRoot = join(homedir(), ".gemini", "antigravity-cli");
+	const transcriptRoots = { claude: projectsRoot, agy: agyRoot, codex: join(process.env["CODEX_HOME"] || join(homedir(), ".codex"), "sessions") };
 
 	ipcMain.handle("sessions:list", async (_event, workspaceId: unknown) => {
 		const workspace = store.get().workspaces.find((w) => w.id === workspaceId);
 		if (!workspace) return [];
-		const [claude, agy] = await Promise.all([
+		const [claude, agy, codex] = await Promise.all([
 			listSessions(projectsRoot, workspace.path),
 			listAgySessions(agyRoot, workspace.path),
+			listCodexSessions(transcriptRoots.codex, workspace.path, (provider, model) => providers?.modelOf(provider, model) ?? model),
 		]);
 		// The Helper's and Orchestrator workers' sessions are left out; an Orchestrator's is tagged, to reopen as one.
-		return withRoles([...claude, ...agy], (id) => sessionRoles.get(id)).sort((a, b) => b.modified - a.modified);
+		return withRoles([...claude, ...agy, ...codex], (id) => sessionRoles.get(id)).sort((a, b) => b.modified - a.modified);
 	});
 
 	// Where a chat's transcript is, for "picking up from" in a chat with another AI.
 	ipcMain.handle("sessions:transcript-file", async (_event, workspaceId: unknown, sessionId: unknown, agent: unknown): Promise<string | null> => {
 		const workspace = store.get().workspaces.find((w) => w.id === workspaceId);
 		if (!workspace || !isText(sessionId) || !isText(agent)) return null;
-		return findTranscriptFile(agent, sessionId, workspace.path, { claude: projectsRoot, agy: agyRoot, codex: join(homedir(), ".codex", "sessions") });
+		return findTranscriptFile(agent, sessionId, workspace.path, transcriptRoots);
 	});
 
 	ipcMain.handle("sessions:transcript", async (_event, workspaceId: unknown, sessionId: unknown, agent?: unknown) => {
 		const workspace = store.get().workspaces.find((w) => w.id === workspaceId);
 		if (!workspace || !isText(sessionId)) return [];
 		if (agent === "agy") return readAgyTranscript(agyRoot, sessionId);
+		if (agent === "codex") {
+			const file = await findTranscriptFile(agent, sessionId, workspace.path, transcriptRoots);
+			return file ? readCodexTranscript(file) : [];
+		}
 		if (agent === "claude") return readTranscript(projectsRoot, workspace.path, sessionId);
 		const claude = await readTranscript(projectsRoot, workspace.path, sessionId);
 		return claude.length > 0 ? claude : readAgyTranscript(agyRoot, sessionId);
@@ -399,7 +414,7 @@ export function registerChatIpc(
 	ipcMain.handle("sessions:delete", async (_event, workspaceId: unknown, sessionId: unknown, agent?: unknown): Promise<SessionDeleteResult> => {
 		const workspace = store.get().workspaces.find((w) => w.id === workspaceId);
 		if (!workspace || !isText(sessionId)) return "missing";
-		const target: SessionAgent = agent === "agy" ? "agy" : "claude";
+		const target: SessionAgent = agent === "agy" || agent === "codex" ? agent : "claude";
 		if (target === "agy") {
 			try {
 				return (await deleteAgySession(agyRoot, sessionId, (path) => shell.trashItem(path))) ? "deleted" : "missing";
@@ -409,6 +424,12 @@ export function registerChatIpc(
 		}
 		for (let attempt = 1; ; attempt += 1) {
 			try {
+				if (target === "codex") {
+					const file = await findTranscriptFile(target, sessionId, workspace.path, transcriptRoots);
+					if (!file) return "missing";
+					await shell.trashItem(file);
+					return "deleted";
+				}
 				return (await deleteSession(projectsRoot, workspace.path, sessionId, (path) => shell.trashItem(path))) ? "deleted" : "missing";
 			} catch {
 				if (attempt >= DELETE_ATTEMPTS) return "busy";
@@ -422,7 +443,6 @@ export function registerChatIpc(
 		agy: ["ask", "plan", "accept-edits", "full-auto"],
 		codex: CODEX_PERMISSION_MODES,
 	};
-	const MODEL = /^(?:[A-Za-z0-9][\w.:-]{0,79})?$/;
 	const SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 	/** Opens a chat from checked input; anything missing or invalid takes the user's defaults. */
@@ -435,7 +455,7 @@ export function registerChatIpc(
 		const defaults = store.get().agent;
 		const agent: AgentKind = r["agent"] === "agy" || r["agent"] === "claude" || r["agent"] === "codex" ? r["agent"] : defaults.defaultAgent;
 		const fallback = agentDefaults(agent, defaults);
-		const model = isText(r["model"]) && MODEL.test(r["model"]) ? r["model"] : fallback.model;
+		const model = isText(r["model"]) && isModelId(r["model"]) && (agent === "codex" || !r["model"].startsWith("api:")) ? r["model"] : fallback.model;
 		const allowPermission = extra.allowPermission ?? true;
 		const permission = allowPermission && isText(r["permission"]) && PERMISSIONS[agent].includes(r["permission"]) ? r["permission"] : fallback.permission;
 		const effort = isEffort(agent, r["effort"]) ? r["effort"] : fallback.effort;
@@ -537,10 +557,23 @@ export function registerChatIpc(
 	/** Per Lead chat: the band each plan window was last announced at. */
 	const announcedBands = new Map<string, Map<string, number>>();
 
+	const workerModels = (): NonNullable<Manifest["ownModels"]> => {
+		const which = store.get().modules.chat.leadApiModels;
+		if (which === "off" || !locateCodex()) return [];
+		return (providers?.list() ?? [])
+			.map((p) => ({ provider: p, local: isLocalProvider(p) }))
+			.filter((p) => p.local || which === "all")
+			.flatMap(({ provider, local }) => provider.models.map((m) => ({ id: apiModelId(provider.id, m.id), label: `${m.label}, ${provider.name}`, local })));
+	};
+
 	const orchestrator = new Orchestrator({
 		create: async (options: WorkerCreate) => {
 			const fallback = agentDefaults(options.agent, store.get().agent);
 			const effectiveModel = options.model || fallback.model;
+			// Codex's default can be one of the user's own models: the same rule as naming it.
+			if (effectiveModel.startsWith("api:") && !workerModels().some((m) => m.id === effectiveModel)) {
+				return { error: `Codex's default model here is ${effectiveModel}, which workers may not use. Name another with --model (teezos status).` };
+			}
 			const capError = await checkWorkerCap(options.agent, effectiveModel);
 			if (capError) return { error: capError };
 			// Workers get the stricter of their Lead's current mode and the user's default for that agent.
@@ -576,6 +609,7 @@ export function registerChatIpc(
 		workspaceOf: (chatId) => registry.options(chatId)?.workspaceId,
 		providers: readProviders,
 		allowed: () => store.get().modules.chat.leadWorkers,
+		ownModels: workerModels,
 		usage: async () => {
 			const u = await leadUsage();
 			planSnapshot = u;
@@ -757,8 +791,11 @@ export function registerChatIpc(
 	});
 
 	ipcMain.handle("chat:set-model", (_event, chatId: unknown, model: unknown) => {
-		if (isText(chatId) && isText(model) && /^[\w.:-]{0,80}$/.test(model)) return registry.setModel(chatId, model);
-		return undefined;
+		if (!isText(chatId) || !isText(model) || !isModelId(model)) return undefined;
+		// A Codex thread stays with the provider it started on: another one needs a new chat.
+		const current = registry.options(chatId)?.model;
+		if (current !== undefined && !sameProvider(current, model)) throw new Error("That model needs a new chat.");
+		return registry.setModel(chatId, model);
 	});
 
 	// Checked against the chat's own agent: Antigravity has no "max", Claude no bare "".

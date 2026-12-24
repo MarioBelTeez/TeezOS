@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AGY_CALL, capWorkerPermission, formatWorker, lastReply, leadContext, parseSpawn, workerState } from "./orchestrator.ts";
+import { AGY_CALL, capWorkerPermission, formatManifest, formatWorker, lastReply, leadContext, parseSpawn, workerState } from "./orchestrator.ts";
 import type { Card } from "../renderer/chat/reduce.ts";
 
 describe("parseSpawn", () => {
@@ -89,5 +89,22 @@ describe("argsToCall", () => {
 		expect(argsToCall(["close", "w1"])).toEqual({ method: "POST", path: "/workers/w1/close" });
 		expect(argsToCall(["close"])).toEqual({ error: "close needs a worker id: teezos close w1" });
 		expect(argsToCall(["rm"])).toHaveProperty("error");
+	});
+});
+
+describe("the user's own models", () => {
+	const manifest = { providers: [], claudeUsage: null, agyUsage: null, workspaces: [], leadWorkspace: "", workers: [] };
+
+	it("may be named for a codex worker only", () => {
+		expect(parseSpawn({ agent: "codex", task: "x", model: "api:openrouter:org/model:free" })?.model).toBe("api:openrouter:org/model:free");
+		expect(parseSpawn({ agent: "claude", task: "x", model: "api:ollama:qwen3:8b" })).toBeNull();
+		expect(parseSpawn({ agent: "codex", task: "x", model: "api:ollama:" })).toBeNull();
+	});
+
+	it("are listed in status, free and paid apart", () => {
+		const text = formatManifest({ ...manifest, ownModels: [{ id: "api:ollama:q", label: "q, Ollama", local: true }, { id: "api:groq:l", label: "l, Groq", local: false }] });
+		expect(text).toMatch(/free.*api:ollama:q \(q, Ollama\)$/m);
+		expect(text).toMatch(/paid.*api:groq:l \(l, Groq\)$/m);
+		expect(formatManifest(manifest)).not.toContain("own models");
 	});
 });

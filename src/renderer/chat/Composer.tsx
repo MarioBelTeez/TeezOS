@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import type { Workspace } from "../../main/settings/store.ts";
 import { useChats, type Chat } from "../state/chats.ts";
-import { useUi } from "../state/ui.ts";
+import { useUi, type ComposerMenu } from "../state/ui.ts";
 import { MAX_IMAGES } from "../../shared/images.ts";
 import { IMAGE_TYPES, prepareImage, type PastedImage } from "./pasted-images.ts";
 import { agentName } from "./agent-options.ts";
@@ -55,7 +55,18 @@ export function Composer({
 	const insert = useUi((s) => s.composerInsert);
 	const imageInsert = useUi((s) => s.composerImageInsert);
 	const menu = useUi((s) => s.composerMenu);
-	const setMenu = useUi((s) => s.setComposerMenu);
+	const setSharedMenu = useUi((s) => s.setComposerMenu);
+	// The open menu is app-wide state, but several composers can be mounted (the
+	// Chat panel, the Brain's chat tab, one of them hidden): only the one that
+	// opened it draws it. A hidden one would put a copy in the bottom-left corner.
+	const [ownsMenu, setOwnsMenu] = useState(false);
+	const setMenu = useCallback(
+		(next: ComposerMenu | null) => {
+			setOwnsMenu(next !== null);
+			setSharedMenu(next);
+		},
+		[setSharedMenu],
+	);
 	// Typed: the box's text after "/" is the menu's filter. Button: it has a field of its own.
 	const [menuSource, setMenuSource] = useState<"typed" | "button">("typed");
 	// "/btw <question>" hands its question to the popover, which asks at once.
@@ -256,11 +267,11 @@ export function Composer({
 			{railLayout ? <UsageRails layout={railLayout} chat={chat} onCompact={compact} /> : null}
 			{/* On a wide screen the composer keeps the conversation's width rather than running edge to edge. */}
 			<div ref={box} className="relative mx-auto w-full max-w-[var(--chat-column)]">
-			{chat && menu === "commands" ? (
+			{chat && ownsMenu && menu === "commands" ? (
 				<CommandMenu chat={chat} query={slashQuery} anchor={box} handleRef={menuHandle} onPick={pickCommand} onClose={closeMenu} />
 			) : null}
-			{chat && menu === "btw" ? <BtwPopover key={`${chat.chatId}-${btwRound}`} chat={chat} anchor={box} initialQuestion={btwSeed} onClose={closeMenu} /> : null}
-			{chat && menu === "context" ? (
+			{chat && ownsMenu && menu === "btw" ? <BtwPopover key={`${chat.chatId}-${btwRound}`} chat={chat} anchor={box} initialQuestion={btwSeed} onClose={closeMenu} /> : null}
+			{chat && ownsMenu && menu === "context" ? (
 				<ContextPopover
 					chat={chat}
 					anchor={box}

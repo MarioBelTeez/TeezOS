@@ -1,6 +1,7 @@
 import type { AgentKind } from "../main/agents/registry.ts";
 import type { AgyUsage, ClaudeUsage, CodexUsage, UsageWindow } from "./usage.ts";
 import type { Card } from "../renderer/chat/reduce.ts";
+import { isModelId } from "./model-providers.ts";
 
 /**
  * Teez Orchestrator: a chat (set with the role picker) that can start and steer other chats
@@ -69,8 +70,12 @@ export type ProviderLine = {
 	readonly models: readonly { readonly id: string; readonly label: string }[];
 };
 
+/** One of the user's own models (Settings → Local & API models) workers may run on. */
+export type OwnModel = { readonly id: string; readonly label: string; readonly local: boolean };
+
 export type Manifest = {
 	readonly providers: readonly ProviderLine[];
+	readonly ownModels?: readonly OwnModel[];
 	readonly claudeUsage: ClaudeUsage | null;
 	readonly agyUsage: AgyUsage | null;
 	/** Missing in older callers and tests: reads as unknown. */
@@ -83,7 +88,6 @@ export type Manifest = {
 const AGENT_NAME: Readonly<Record<AgentKind, string>> = { claude: "Claude Code", codex: "Codex (ChatGPT)", agy: "Antigravity (Gemini)" };
 
 const isText = (value: unknown): value is string => typeof value === "string";
-const MODEL = /^(?:[A-Za-z0-9][\w.:-]{0,79})?$/;
 
 /** A `spawn` body, checked; null when it is not one. */
 export function parseSpawn(body: unknown): SpawnRequest | null {
@@ -95,7 +99,7 @@ export function parseSpawn(body: unknown): SpawnRequest | null {
 	if (!isText(task) || !task.trim() || task.length > MAX_TASK) return null;
 	const out: { -readonly [K in keyof SpawnRequest]: SpawnRequest[K] } = { agent, task: task.trim() };
 	if (b["model"] !== undefined) {
-		if (!isText(b["model"]) || !MODEL.test(b["model"])) return null;
+		if (!isText(b["model"]) || !isModelId(b["model"]) || (b["model"].startsWith("api:") && agent !== "codex")) return null;
 		out.model = b["model"];
 	}
 	if (b["effort"] !== undefined) {
@@ -177,6 +181,13 @@ export function formatManifest(m: Manifest): string {
 						: [];
 		const shown = usage.filter((x): x is string => x !== null);
 		if (p.ready) lines.push(`  usage: ${shown.length > 0 ? shown.join("; ") : "unknown"}`);
+	}
+	const own = m.ownModels ?? [];
+	if (own.length > 0) {
+		const names = (local: boolean): string => own.filter((x) => x.local === local).map((x) => (x.label !== x.id ? `${x.id} (${x.label})` : x.id)).join(", ");
+		lines.push("- the user's own models, started with --agent codex --model ID (they use no plan):");
+		if (names(true)) lines.push(`  on their PC or network, free but usually weaker and slower; run one at a time, on small self-contained tasks: ${names(true)}`);
+		if (names(false)) lines.push(`  paid per use through an API, so use them only when it is worth the cost: ${names(false)}`);
 	}
 	lines.push("", `Workspaces: ${m.workspaces.join(", ") || "none"} (yours: ${m.leadWorkspace})`);
 	lines.push("", m.workers.length > 0 ? formatWorkers(m.workers) : "Workers: none open.");

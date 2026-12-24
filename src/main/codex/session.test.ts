@@ -105,6 +105,17 @@ describe("codexPolicy", () => {
 });
 
 describe("CodexSession", () => {
+	test("a provider's model: its settings reach Codex, the server's own model name is sent, and no thinking level", async () => {
+		const { session, spawn, child, events } = setup({ model: "api:ollama:qwen3:8b", providerArgs: ["-c", "model_provider=teez_ollama"] });
+		session.send("hi");
+		await flush();
+		expect(spawn.mock.calls[0]![1]).toEqual(["app-server", "-c", "model_provider=teez_ollama"]);
+		expect(child().requests("thread/start")[0]!.params).toMatchObject({ model: "qwen3:8b" });
+		expect(child().requests("turn/start")[0]!.params).toMatchObject({ model: "qwen3:8b" });
+		expect(child().requests("turn/start")[0]!.params).not.toHaveProperty("effort");
+		expect(events.find((e) => e.kind === "session-ready")).toMatchObject({ model: "api:ollama:qwen3:8b" });
+	});
+
 	test("a new thread carries the TeezOS note as developer instructions; a resumed one keeps its own", async () => {
 		const fresh = setup({ context: "You are in TeezOS." });
 		fresh.session.send("hi");

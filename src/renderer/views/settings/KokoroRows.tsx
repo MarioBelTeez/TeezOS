@@ -107,6 +107,7 @@ export function KokoroRows({ voice, onVoice }: { readonly voice: string; readonl
 				<Button
 					tone="danger"
 					onClick={() => {
+						if (!window.confirm("Remove the Kokoro model and all downloaded voices from this PC?")) return;
 						unloadKokoro();
 						void window.teez.voice.kokoroRemove().then(() => reconfigureVoice());
 					}}
@@ -150,6 +151,9 @@ function VoicePacks({ voice }: { readonly voice: string }): React.JSX.Element {
 	};
 	const remove = async (ids: readonly string[]): Promise<void> => {
 		if (ids.length === 0) return;
+		const name = kokoroVoiceOptions().find((o) => o.id === ids[0])?.label.split(" · ")[0] ?? ids[0];
+		const what = ids.length === 1 ? `the voice “${name}”` : `these ${ids.length} voices`;
+		if (!window.confirm(`Remove ${what} from this PC? You can download it again later.`)) return;
 		setBusy(true);
 		const done = await window.teez.voice.kokoroVoicesRemove(ids);
 		setBusy(false);
