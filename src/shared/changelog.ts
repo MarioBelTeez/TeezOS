@@ -10,6 +10,20 @@ export type ChangelogEntry = { readonly version: string; readonly date: string; 
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
 	{
+		version: "1.2.1",
+		date: "2026-12-25",
+		sections: [
+			{
+				title: "Setup guide",
+				items: [
+					"Everything Claude Code (ECC) installs again. Before, the button always failed with a line like \"de-DE - uk-UA - pl\". Its automatic hooks are left off.",
+					"The video tools have 20 minutes to download instead of 3, and tools you already have no longer count as an error.",
+					"When an install fails, you see the real reason.",
+				],
+			},
+		],
+	},
+	{
 		version: "1.2.0",
 		date: "2026-12-24",
 		sections: [
