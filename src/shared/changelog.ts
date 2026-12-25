@@ -10,6 +10,23 @@ export type ChangelogEntry = { readonly version: string; readonly date: string; 
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
 	{
+		version: "1.2.2",
+		date: "2026-12-25",
+		sections: [
+			{
+				title: "Updates",
+				items: ["Settings → Updates has a new switch, Get pre-releases: turn it on to receive test versions automatically, before everyone else."],
+			},
+			{
+				title: "Teez Orchestrator",
+				items: [
+					"It uses less of your Claude limit: Claude workers run on Sonnet at most unless it picks another model, instead of all on your chat's model.",
+					"It is told to start workers on all your AIs (Claude, Codex, Antigravity) instead of Claude's own hidden subagents, and to pick a model for each job.",
+				],
+			},
+		],
+	},
+	{
 		version: "1.2.1",
 		date: "2026-12-25",
 		sections: [

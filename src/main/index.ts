@@ -435,7 +435,7 @@ if (gotSingleInstanceLock) void app.whenReady().then(() => {
 		if (presence.tracker.prune((chatId) => chats.has(chatId))) presence.changed();
 		terminals.killWorkspace(workspaceId);
 	});
-	const stopUpdates = registerUpdateIpc(currentWindow, secrets);
+	const stopUpdates = registerUpdateIpc(currentWindow, secrets, store);
 	registerVoiceIpc({ secrets, kokoro: new KokoroModel(app.getPath("userData")), getWindow: currentWindow });
 	registerAgentsIpc();
 	// Ask gh who it is signed in as once startup has settled, so the first chat's context already knows.

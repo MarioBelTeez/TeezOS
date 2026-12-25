@@ -9,6 +9,7 @@ import {
 	type UpdateConfig,
 } from "./update-config.ts";
 import { explainUpdateError, retryDelayMs } from "./update-error.ts";
+import { checkReleases } from "./prereleases.ts";
 
 /**
  * Keep the installed app current without anyone remembering to.
@@ -36,6 +37,9 @@ const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 /** After waking from sleep, give the network a moment before checking. */
 const AFTER_RESUME_MS = 15_000;
 
+/** The version waiting for a restart was fetched as a pre-release. */
+let prereleaseWaiting = false;
+
 /** Set while updates run: checks right away (the Updates page's "Check now"). */
 let checkNow: (() => void) | null = null;
 
@@ -61,7 +65,7 @@ export function currentUpdateConfig(readStoredToken: () => string | null): Updat
 }
 
 /** Start checking; the returned function stops, so a newly saved token can restart it. */
-export function startUpdates(report: (status: UpdateStatus) => void, readStoredToken: () => string | null): () => void {
+export function startUpdates(report: (status: UpdateStatus) => void, readStoredToken: () => string | null, prereleases: boolean): () => void {
 	const config = currentUpdateConfig(readStoredToken);
 	if (!config.enabled) {
 		report({ state: "disabled", reason: config.reason });
@@ -73,7 +77,7 @@ export function startUpdates(report: (status: UpdateStatus) => void, readStoredT
 		let stopInner: (() => void) | null = null;
 		void checkReleaseAccess(config.token).then((access) => {
 			if (cancelled) return;
-			stopInner = startWithToken(access.ok ? config.token : "", report);
+			stopInner = startWithToken(access.ok ? config.token : "", report, prereleases);
 		});
 		return () => {
 			cancelled = true;
@@ -81,10 +85,10 @@ export function startUpdates(report: (status: UpdateStatus) => void, readStoredT
 		};
 	}
 
-	return startWithToken(config.token, report);
+	return startWithToken(config.token, report, prereleases);
 }
 
-function startWithToken(token: string, report: (status: UpdateStatus) => void): () => void {
+function startWithToken(token: string, report: (status: UpdateStatus) => void, prereleases: boolean): () => void {
 	const { autoUpdater } = electronUpdater;
 	// The token goes straight to the library. It used to be set as GH_TOKEN in
 	// process.env, which every terminal, git call and agent then inherited —
@@ -94,19 +98,27 @@ function startWithToken(token: string, report: (status: UpdateStatus) => void): 
 	// Download when one is found, but never restart under the user: a session
 	// mid-turn should not vanish because a release landed.
 	autoUpdater.autoDownload = true;
-	autoUpdater.autoInstallOnAppQuit = true;
+	// A pre-release already downloaded is not installed once the user has turned them off.
+	autoUpdater.autoInstallOnAppQuit = prereleases || !prereleaseWaiting;
 
 	const onChecking = (): void => report({ state: "checking" });
-	const onCurrent = (info: { version: string }): void => {
+	const onCurrent = (): void => {
+		// More to look at: the normal releases come after the pre-releases.
+		if (autoUpdater.allowPrerelease) return;
 		succeeded();
-		report({ state: "current", version: String(info.version) });
+		// This PC's version, which on a pre-release is newer than the last normal release.
+		report({ state: "current", version: app.getVersion() });
 	};
 	const onAvailable = (info: { version: string }): void => {
 		succeeded();
 		report({ state: "available", version: String(info.version) });
 	};
 	const onProgress = (progress: { percent: number }): void => report({ state: "downloading", percent: Math.round(progress.percent) });
-	const onReady = (info: { version: string }): void => report({ state: "ready", version: String(info.version) });
+	const onReady = (info: { version: string }): void => {
+		prereleaseWaiting = autoUpdater.allowPrerelease;
+		autoUpdater.autoInstallOnAppQuit = prereleases || !prereleaseWaiting;
+		report({ state: "ready", version: String(info.version) });
+	};
 	// A failed check caused by sleep or a dropped connection is tried again
 	// soon (1, 2, 4 … minutes) instead of waiting six hours; anything else waits.
 	let retryTimer: NodeJS.Timeout | null = null;
@@ -143,7 +155,7 @@ function startWithToken(token: string, report: (status: UpdateStatus) => void): 
 			clearTimeout(retryTimer);
 			retryTimer = null;
 		}
-		void autoUpdater.checkForUpdates().catch((error: unknown) => fail(error instanceof Error ? error.message : String(error)));
+		void checkReleases(autoUpdater, prereleases).catch((error: unknown) => fail(error instanceof Error ? error.message : String(error)));
 	};
 
 	check();

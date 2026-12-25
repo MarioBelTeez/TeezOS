@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { UiEvent } from "../main/claude/events.ts";
 import type { ApprovalRequest } from "../main/claude/service.ts";
 import type { UpdateStatus } from "../main/update/updater.ts";
-import type { Settings, Workspace, LayoutSettings, AgentSettings } from "../main/settings/store.ts";
+import type { Settings, Workspace, LayoutSettings, AgentSettings, UpdateSettings } from "../main/settings/store.ts";
 import type { ModulesPatch, ShellChoice } from "../shared/modules.ts";
 import type { Preset } from "../shared/presets.ts";
 import type { FileContent, ListResult, WriteResult } from "../main/workspace/files.ts";
@@ -149,6 +149,7 @@ const teez = {
 			readonly agent?: Partial<AgentSettings>;
 			readonly modules?: ModulesPatch;
 			readonly presets?: readonly Preset[];
+			readonly updates?: Partial<UpdateSettings>;
 		}): Promise<Settings> => ipcRenderer.invoke("settings:update", patch),
 		onChange: (handler: (settings: Settings) => void) => on("settings:changed", handler),
 	},

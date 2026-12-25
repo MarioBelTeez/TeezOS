@@ -41,7 +41,7 @@ import { formatPeek } from "../../shared/peek.ts";
 import { installCli, leadEnv, type CliPaths } from "../orchestrator/cli.ts";
 import { CLAUDE_CHOICES, claudeChoicesFrom, type ModelChoice } from "../../shared/models.ts";
 import { listClaudeModels, type ModelsQueryFn } from "../claude/models.ts";
-import { AGY_CALL, capWorkerPermission, helperContext, leadContext, type Manifest } from "../../shared/orchestrator.ts";
+import { AGY_CALL, capWorkerPermission, helperContext, leadContext, workerModel, type Manifest } from "../../shared/orchestrator.ts";
 import { connectionsContext } from "../../shared/connections.ts";
 import type { ConnectionManager } from "../connections/manager.ts";
 import { checkClaude } from "../agents/setup.ts";
@@ -569,7 +569,7 @@ export function registerChatIpc(
 	const orchestrator = new Orchestrator({
 		create: async (options: WorkerCreate) => {
 			const fallback = agentDefaults(options.agent, store.get().agent);
-			const effectiveModel = options.model || fallback.model;
+			const effectiveModel = workerModel(options.agent, options.model, fallback.model);
 			// Codex's default can be one of the user's own models: the same rule as naming it.
 			if (effectiveModel.startsWith("api:") && !workerModels().some((m) => m.id === effectiveModel)) {
 				return { error: `Codex's default model here is ${effectiveModel}, which workers may not use. Name another with --model (teezos status).` };
@@ -584,7 +584,7 @@ export function registerChatIpc(
 			// A worker can use the connections too (the server is running: its Lead opened it).
 			const token = serverUrl && cli && (connections?.enabled().length ?? 0) > 0 ? orchestrator.newToken(false) : null;
 			const env = token && serverUrl && cli ? leadEnv(process.env, serverUrl, token, cli.dir, delimiter) : undefined;
-			const made = openChat({ ...options, permission }, { role: "worker", allowPermission: true, ...(env ? { env } : {}) });
+			const made = openChat({ ...options, ...(effectiveModel ? { model: effectiveModel } : {}), permission }, { role: "worker", allowPermission: true, ...(env ? { env } : {}) });
 			if (made && token) orchestrator.bindLead(token, made.chatId);
 			// The Orchestrator registers the worker once this returns: tell the phone its Lead right after.
 			if (made) setTimeout(() => mirror?.refresh(made.chatId), 0);

@@ -2,6 +2,7 @@ import { ipcMain, type BrowserWindow } from "electron";
 import { checkForUpdatesNow, startUpdates, installUpdateNow, type UpdateStatus } from "../update/updater.ts";
 import { checkReleaseAccess, isGithubToken } from "../update/update-config.ts";
 import type { SecretStore } from "../settings/secrets.ts";
+import type { SettingsStore } from "../settings/store.ts";
 
 /**
  * Update status flows the same way chat events do: the main process watches,
@@ -11,7 +12,7 @@ import type { SecretStore } from "../settings/secrets.ts";
  * The window can hand over a token once (it is checked against GitHub, then
  * stored encrypted) and learn whether one is saved — never read it back.
  */
-export function registerUpdateIpc(getWindow: () => BrowserWindow | null, secrets: SecretStore): () => void {
+export function registerUpdateIpc(getWindow: () => BrowserWindow | null, secrets: SecretStore, store: SettingsStore): () => void {
 	let latest: UpdateStatus = { state: "checking" };
 
 	const report = (status: UpdateStatus): void => {
@@ -21,12 +22,20 @@ export function registerUpdateIpc(getWindow: () => BrowserWindow | null, secrets
 			window.webContents.send("update:status", status);
 		}
 	};
-	const start = (): (() => void) => startUpdates(report, () => secrets.get("update"));
+	let prereleases = store.get().updates.prereleases;
+	const start = (): (() => void) => startUpdates(report, () => secrets.get("update"), prereleases);
 	let stop = start();
 	const restart = (): void => {
 		stop();
 		stop = start();
 	};
+
+	// Turned on or off in Settings → Updates: look again at once.
+	const offSettings = store.onChange((settings) => {
+		if (settings.updates.prereleases === prereleases) return;
+		prereleases = settings.updates.prereleases;
+		restart();
+	});
 
 	ipcMain.handle("update:status", () => latest);
 	ipcMain.on("update:install", () => installUpdateNow());
@@ -50,5 +59,8 @@ export function registerUpdateIpc(getWindow: () => BrowserWindow | null, secrets
 		restart();
 	});
 
-	return () => stop();
+	return () => {
+		offSettings();
+		stop();
+	};
 }

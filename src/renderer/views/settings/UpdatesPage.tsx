@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { UpdateStatus } from "../../../main/update/updater.ts";
-import { Row, Section } from "./controls.tsx";
+import { Row, Section, Toggle } from "./controls.tsx";
+import { useSettings } from "../../state/settings.ts";
 import { openWhatsNew } from "../../shell/WhatsNew.tsx";
 
 /**
@@ -8,6 +9,7 @@ import { openWhatsNew } from "../../shell/WhatsNew.tsx";
  * repository, so automatic updates work without any GitHub token.
  */
 export function UpdatesPage(): React.JSX.Element {
+	const prereleases = useSettings((state) => state.settings?.updates.prereleases ?? false);
 	const [status, setStatus] = useState<UpdateStatus | null>(null);
 	const [version, setVersion] = useState<string | null>(null);
 
@@ -38,6 +40,9 @@ export function UpdatesPage(): React.JSX.Element {
 						check now
 					</button>
 				) : null}
+			</Row>
+			<Row label="Get pre-releases" hint="Test versions, before everyone else gets them. They may have bugs. Turning this off keeps the version you have until a newer normal one is out.">
+				<Toggle value={prereleases} onChange={(value) => useSettings.getState().setUpdates({ prereleases: value })} label="Get pre-releases" />
 			</Row>
 		</Section>
 	);

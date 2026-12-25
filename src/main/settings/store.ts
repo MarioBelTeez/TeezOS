@@ -102,6 +102,11 @@ export type RunnerSettings = {
 	readonly vmid: number;
 };
 
+export type UpdateSettings = {
+	/** Also take pre-releases: test versions, before everyone gets them. */
+	readonly prereleases: boolean;
+};
+
 export type Settings = {
 	readonly version: 1;
 	readonly onboardingCompleted: boolean;
@@ -112,6 +117,7 @@ export type Settings = {
 	readonly layout: LayoutSettings;
 	readonly modules: Modules;
 	readonly presets: readonly Preset[];
+	readonly updates: UpdateSettings;
 	readonly proxmox: ProxmoxSettings | null;
 	readonly runner: RunnerSettings | null;
 };
@@ -153,6 +159,7 @@ export const DEFAULT_SETTINGS: Settings = {
 	},
 	modules: DEFAULT_MODULES,
 	presets: [],
+	updates: { prereleases: false },
 	proxmox: null,
 	runner: null,
 };
@@ -256,6 +263,7 @@ export function normalizeSettings(raw: unknown): Settings {
 		},
 		modules: normalizeModules(raw["modules"], views.hidden),
 		presets: normalizePresets(raw["presets"]),
+		updates: { prereleases: bool(isBag(raw["updates"]) ? raw["updates"]["prereleases"] : undefined, d.updates.prereleases) },
 		proxmox: normalizeProxmox(raw["proxmox"]),
 		runner,
 	};

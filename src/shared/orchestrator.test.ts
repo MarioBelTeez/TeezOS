@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AGY_CALL, capWorkerPermission, formatManifest, formatWorker, lastReply, leadContext, parseSpawn, workerState } from "./orchestrator.ts";
+import { AGY_CALL, capWorkerPermission, formatManifest, formatWorker, lastReply, leadContext, parseSpawn, workerModel, workerState } from "./orchestrator.ts";
 import type { Card } from "../renderer/chat/reduce.ts";
 
 describe("parseSpawn", () => {
@@ -106,5 +106,26 @@ describe("the user's own models", () => {
 		expect(text).toMatch(/free.*api:ollama:q \(q, Ollama\)$/m);
 		expect(text).toMatch(/paid.*api:groq:l \(l, Groq\)$/m);
 		expect(formatManifest(manifest)).not.toContain("own models");
+	});
+});
+
+it("the lead is told to use the user's other AIs, not its own subagents", () => {
+	const text = leadContext({ cli: "teezos" });
+	expect(text).toContain("not with your own built-in subagents");
+	expect(text).toContain("spread them over the AIs");
+});
+
+describe("workerModel", () => {
+	it("keeps workers off Claude's strongest unless the Lead asks for it", () => {
+		expect(workerModel("claude", undefined, "opus")).toBe("sonnet");
+		expect(workerModel("claude", undefined, "fable")).toBe("sonnet");
+		expect(workerModel("claude", undefined, "")).toBe("sonnet");
+		expect(workerModel("claude", undefined, "haiku")).toBe("haiku");
+		expect(workerModel("claude", "opus", "haiku")).toBe("opus");
+	});
+
+	it("leaves the other AIs on the user's default", () => {
+		expect(workerModel("agy", undefined, "gemini-4-carbon-medium")).toBe("gemini-4-carbon-medium");
+		expect(workerModel("codex", undefined, "")).toBe("");
 	});
 });
