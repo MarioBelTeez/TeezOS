@@ -9,7 +9,7 @@ export type LabelMode = "always" | "zoom" | "never";
 export type ShellChoice = "auto" | "powershell" | "gitbash" | "cmd";
 export type BrowserPin = { readonly title: string; readonly url: string };
 export type Modules = {
-	readonly chat: { readonly enabled: true; readonly textSize: TextSize; readonly handover: boolean; readonly autoContinue: boolean; readonly phoneMirror: boolean; /** The phone server the PC dials ("" until set). */ readonly phoneUrl: string; /** SSH host for one-click setup ("" = set up by hand). */ readonly phoneSsh: string; /** Proxmox container running the phone server. */ readonly phoneCt: number; readonly leadWorkers: LeadWorkers; /** % of each plan the Orchestrator's workers must leave; 0 is no cap. */ readonly planKeep: number; readonly voice: VoiceSettings };
+	readonly chat: { readonly enabled: true; readonly textSize: TextSize; readonly handover: boolean; readonly autoContinue: boolean; readonly phoneMirror: boolean; /** The phone server the PC dials ("" until set). */ readonly phoneUrl: string; /** SSH host for one-click setup ("" = set up by hand). */ readonly phoneSsh: string; /** Proxmox container running the phone server. */ readonly phoneCt: number; readonly leadWorkers: LeadWorkers; /** Which of the user's own models workers may run on: none, those on this PC or network, or paid APIs too. */ readonly leadApiModels: LeadApiModels; /** % of each plan the Orchestrator's workers must leave; 0 is no cap. */ readonly planKeep: number; readonly voice: VoiceSettings };
 	readonly editor: { readonly enabled: true; readonly fontSize: number; readonly wordWrap: boolean; readonly minimap: boolean; readonly tabSize: 2 | 4 };
 	readonly terminal: { readonly enabled: boolean; readonly fontSize: number; readonly shell: ShellChoice; readonly cursorBlink: boolean };
 	readonly brain: { readonly enabled: boolean; readonly repel: number; readonly linkDistance: number; readonly gravity: number; readonly labels: LabelMode; readonly colorByFolder: boolean };
@@ -22,10 +22,11 @@ export type Modules = {
 };
 
 /** Which AIs the TeezAI Lead may start workers with. */
+export type LeadApiModels = "off" | "local" | "all";
 export type LeadWorkers = { readonly claude: boolean; readonly codex: boolean; readonly agy: boolean };
 
 export const DEFAULT_MODULES: Modules = {
-	chat: { enabled: true, textSize: "m", handover: true, autoContinue: true, phoneMirror: false, phoneUrl: PHONE_DEFAULT_URL, phoneSsh: PHONE_DEFAULT_SSH, phoneCt: PHONE_DEFAULT_CT, leadWorkers: { claude: true, codex: true, agy: true }, planKeep: 0, voice: DEFAULT_VOICE },
+	chat: { enabled: true, textSize: "m", handover: true, autoContinue: true, phoneMirror: false, phoneUrl: PHONE_DEFAULT_URL, phoneSsh: PHONE_DEFAULT_SSH, phoneCt: PHONE_DEFAULT_CT, leadWorkers: { claude: true, codex: true, agy: true }, leadApiModels: "local", planKeep: 0, voice: DEFAULT_VOICE },
 	editor: { enabled: true, fontSize: 13, wordWrap: false, minimap: true, tabSize: 2 },
 	terminal: { enabled: true, fontSize: 12.5, shell: "auto", cursorBlink: true },
 	brain: { enabled: true, repel: 190, linkDistance: 70, gravity: 0.05, labels: "zoom", colorByFolder: true },
@@ -98,6 +99,7 @@ export function normalizeModules(raw: unknown, legacyHiddenViews: readonly strin
 			phoneSsh: chat["phoneSsh"] === "" ? "" : isSshAlias(chat["phoneSsh"]) ? chat["phoneSsh"] : DEFAULT_MODULES.chat.phoneSsh,
 			phoneCt: isContainerId(chat["phoneCt"]) ? chat["phoneCt"] : DEFAULT_MODULES.chat.phoneCt,
 			leadWorkers: readLeadWorkers(chat["leadWorkers"]),
+			leadApiModels: pick(chat["leadApiModels"], ["off", "local", "all"], DEFAULT_MODULES.chat.leadApiModels),
 			planKeep: clamp(chat["planKeep"], 0, 50, DEFAULT_MODULES.chat.planKeep),
 			voice: normalizeVoice(chat["voice"]),
 		},

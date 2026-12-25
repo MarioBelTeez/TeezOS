@@ -17,6 +17,7 @@ import { useUi, type ComposerMenu, type MenuItem } from "../state/ui.ts";
 import { useAgents, useModelChoices } from "../state/agents.ts";
 import { AGY_PERMISSIONS, CLAUDE_PERMISSIONS, CODEX_PERMISSIONS, emptyModelsItem } from "./agent-options.ts";
 import { planModelSwitch } from "./model-switch.ts";
+import { parseApiModel } from "../../shared/model-providers.ts";
 import { handoverFor } from "./handover.ts";
 import { agentName } from "./agent-options.ts";
 
@@ -60,7 +61,7 @@ export function ComposerBar({
 			<RolePicker workspace={workspace} chat={chat} />
 			<ModelPicker workspace={workspace} chat={chat} />
 			{chat ? <ModePicker chat={chat} /> : null}
-			{chat ? <EffortPicker chat={chat} /> : null}
+			{chat && !parseApiModel(chat.model) ? <EffortPicker chat={chat} /> : null}
 			{middle ?? <div className="flex-1" />}
 			{chat ? <SpeakButton chatId={chat.chatId} /> : null}
 			{chat ? <TalkButton chatId={chat.chatId} /> : null}
@@ -199,7 +200,8 @@ function useOpenOnRequest(which: ComposerMenu, open: (rect: DOMRect) => void): R
 	const latest = useRef(open);
 	latest.current = open;
 	useEffect(() => {
-		if (!requested) return;
+		// A composer that is not on screen leaves the request to the one that is.
+		if (!requested || !button.current?.getClientRects().length) return;
 		useUi.getState().setComposerMenu(null);
 		const rect = button.current?.getBoundingClientRect();
 		if (rect) latest.current(rect);
@@ -257,7 +259,7 @@ export function useOrchestrate(workspace: Workspace, chat: Chat | null): (on: bo
 		}
 		if (!from || Boolean(from.lead) === on) return;
 		const handover = settings?.modules.chat.handover ?? true;
-		const blank = from.cards.length === 0 && !from.running;
+		const blank = from.cards.length === 0 && !from.running && !from.sessionId;
 		// Same conversation, new role: resume the session under the new role and drop the old process.
 		if (!blank && !from.running && from.sessionId) {
 			const resumed = await useChats.getState().openChat(workspace.id, {
@@ -328,7 +330,7 @@ function ModelPicker({ workspace, chat }: { readonly workspace: Workspace; reado
 		// With the hand-over turned off in Settings, the new chat starts blank.
 		const handover = settings?.modules.chat.handover ?? true;
 		const plan = planModelSwitch(
-			from ? { agent: from.agent, running: from.running, cards: handover ? from.cards : [], title: from.title } : null,
+			from ? { agent: from.agent, model: from.model, running: from.running, cards: handover ? from.cards : [], title: from.title } : null,
 			choice,
 			model,
 		);
@@ -368,9 +370,9 @@ function ModelPicker({ workspace, chat }: { readonly workspace: Workspace; reado
 			items.push({ separator: true, label: group.label });
 			// A model no longer offered stays listed as the current one, by its id; picking it changes nothing.
 			if (chat && chat.agent === group.agent && chat.model && !current) {
-				items.push({ label: `● ${chat.model}`, hint: "no longer listed", onSelect: () => undefined });
+				items.push({ label: `● ${modelLabel(chat, choices)}`, hint: "no longer listed", onSelect: () => undefined });
 			}
-			const offered = choices.filter((c) => c.agent === group.agent);
+			const offered = choices.filter((c) => c.agent === group.agent && !c.provider);
 			if (offered.length === 0) items.push({ ...emptyModelsItem(group.agent, codexReason), disabled: true, onSelect: () => undefined });
 			for (const choice of offered) {
 				const model = modelForChoice(choice, effort, available);
@@ -383,6 +385,16 @@ function ModelPicker({ workspace, chat }: { readonly workspace: Workspace; reado
 				});
 			}
 		}
+		// Local and API models: a group per provider.
+		let provider = "";
+		for (const choice of choices) {
+			if (!choice.provider) continue;
+			if (choice.provider !== provider) items.push({ separator: true, label: choice.provider });
+			provider = choice.provider;
+			items.push({ label: `${choice === current ? "● " : "  "}${choice.label}`, onSelect: () => void pick(choice, choice.id) });
+		}
+		items.push({ separator: true, label: "Your own" });
+		items.push({ label: "  Local & API models…", hint: "Ollama, LM Studio, OpenRouter", onSelect: () => useUi.getState().openSettings("models") });
 		useUi.getState().openMenu(rect.left, rect.bottom + 2, items, rect.top - 2);
 	};
 

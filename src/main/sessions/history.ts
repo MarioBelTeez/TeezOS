@@ -12,7 +12,7 @@ import { EventConverter, type UiEvent } from "../claude/events.ts";
  * before resuming it.
  */
 
-export type SessionAgent = "claude" | "agy";
+export type SessionAgent = "claude" | "agy" | "codex";
 
 export type SessionSummary = {
 	readonly id: string;
@@ -22,6 +22,8 @@ export type SessionSummary = {
 	readonly size: number;
 	/** "lead": a Teez Orchestrator chat, reopened as one (see sessions/roles.ts). */
 	readonly role?: "lead";
+	/** Codex only: the model it ran on. Its provider can never change, so it reopens on the same one. */
+	readonly model?: string;
 };
 
 export type HistoryItem = { readonly kind: "user"; readonly text: string } | UiEvent;

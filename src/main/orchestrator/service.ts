@@ -57,6 +57,8 @@ export type OrchestratorDeps = {
 	readonly providers: () => Promise<Manifest["providers"]>;
 	/** Which AIs the user lets the Lead start workers with; all when absent. */
 	readonly allowed?: () => Readonly<Record<AgentKind, boolean>>;
+	/** The user's own models workers may run on. */
+	readonly ownModels?: () => NonNullable<Manifest["ownModels"]>;
 	readonly usage: () => Promise<Pick<Manifest, "claudeUsage" | "agyUsage" | "codexUsage">>;
 	/** Tells the window a worker opened, so it gets a tab. */
 	readonly announce: (spawned: ChatSpawned) => void;
@@ -192,6 +194,7 @@ export class Orchestrator {
 		const all = this.#deps.workspaces();
 		return {
 			providers,
+			ownModels: this.#deps.ownModels?.() ?? [],
 			...usage,
 			workspaces: all.map((w) => w.name),
 			leadWorkspace: all.find((w) => w.id === workspaceId)?.name ?? "",
@@ -206,7 +209,10 @@ export class Orchestrator {
 	}
 
 	async spawn(lead: string, request: SpawnRequest): Promise<Result<WorkerInfo>> {
-		if (this.#deps.allowed?.()[request.agent] === false) return fail(403, `The user turned off ${request.agent} workers in Settings → Chat. Use another AI, or ask them.`);
+		// The user's own models run on the codex agent but have their own setting: no plan is used.
+		if (request.model?.startsWith("api:")) {
+			if (!this.#deps.ownModels?.().some((m) => m.id === request.model)) return fail(403, `${request.model} is not one of the user's models workers may use (teezos status lists them; Settings → Chat decides).`);
+		} else if (this.#deps.allowed?.()[request.agent] === false) return fail(403, `The user turned off ${request.agent} workers in Settings → Chat. Use another AI, or ask them.`);
 		const open = [...this.#workers.values()].filter((w) => w.lead === lead && !w.closed);
 		const inFlight = this.#spawning.get(lead) ?? 0;
 		if (open.length + inFlight >= MAX_WORKERS) return fail(429, `${MAX_WORKERS} workers are already open. Close one (teezos close ID) or let the user close its tab.`);

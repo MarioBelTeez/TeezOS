@@ -8,6 +8,7 @@ one chat per AI on the same project and let them work in parallel, with the edit
 and your notes around them, so you stop switching windows.
 
 - **Several AIs at once.** Claude Code, Codex (works on a free ChatGPT account) and the Antigravity CLI, each in its own chat, with approvals, diffs and usage in one view.
+- **Your own models (new, experimental).** Connect a model running on your PC (Ollama, LM Studio and others) or an API key, and use it in a normal chat. It runs through Codex, so Codex has to be installed.
 - **They know where they are.** Every AI is told it runs inside TeezOS: what the panels do, how you see its replies, and where your notes live.
 - **Feed the Brain.** Paste a video, article or PDF link and it becomes linked notes in your vault, so the AIs can use it later.
 - **Canvas.** Sketch a layout and send it to the chat; anything an AI draws as SVG or HTML opens there to view, mark up and send back.
@@ -28,7 +29,7 @@ Free and open source (MIT). Windows first, Linux from source. If it helps you, [
 | **Feed** | Drop a video, article or PDF link; a model turns it into source and concept notes in your vault |
 | **Canvas** | A sketchpad to draw a wireframe and send it straight into the chat, and a viewer for the SVG, HTML and Markdown an agent produces, which you can annotate and send back |
 | **Brain** | A Markdown vault (Obsidian-style) as a reader: wikilinks, callouts, backlinks, search, a link graph, and a chat bound to the vault |
-| **Code** | Pinned folders, a live file tree with git badges, a Monaco editor (tabs, save, diff against HEAD), quick open (`Ctrl+P`), commands (`Ctrl+K`), search in files, source control that commits only the files you tick, past Claude sessions of the folder |
+| **Code** | Pinned folders, a live file tree with git badges, a Monaco editor (tabs, save, diff against HEAD), quick open (`Ctrl+P`), commands (`Ctrl+K`), search in files, source control that commits only the files you tick, past Claude and Codex sessions of the folder |
 | **Terminal** | Real shells (node-pty + xterm.js): PowerShell, SSH hosts, `claude`, `agy` |
 | **Agents** | Every running chat, task and sub-agent in one live tree, with what each is doing right now |
 | **Browser** | A built-in browser with pinned tabs: links from a chat open here on left click, in your own browser on middle click |

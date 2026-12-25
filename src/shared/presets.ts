@@ -145,7 +145,7 @@ function normalizePresetChat(value: unknown): Preset["chat"] {
 	const permission = str(value["permission"]);
 	if (value["agent"] !== agent || model === null || permission === null) return null;
 	const effort = isEffort(agent, value["effort"]) ? { effort: value["effort"] } : {};
-	return { agent, model: model.slice(0, 80), permission: permission.slice(0, 40), ...effort };
+	return { agent, model: model.slice(0, 240), permission: permission.slice(0, 40), ...effort };
 }
 
 /** User presets only: built-ins live in code, so a stored one (or one claiming to be) is ignored. */

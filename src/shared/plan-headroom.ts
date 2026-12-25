@@ -52,6 +52,8 @@ export function planWindows(u: PlanUsage, now = Date.now()): PlanWindow[] {
  */
 export function windowsForModel(u: PlanUsage, agent: PlanAgent, model = "", now = Date.now()): PlanWindow[] {
 	const rows: [string, string, UsageWindow | null | undefined][] = [];
+	// A local or API model runs on no plan.
+	if (model.startsWith("api:")) return [];
 	if (agent === "claude") {
 		rows.push(["claude-5h", "Claude 5-hour", u.claudeUsage?.fiveHour]);
 		rows.push(["claude-week", "Claude week", u.claudeUsage?.weekly]);

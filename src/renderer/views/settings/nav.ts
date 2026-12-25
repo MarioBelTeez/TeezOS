@@ -5,6 +5,7 @@ import type { ModuleId } from "../../../shared/modules.ts";
 export const SETTINGS_PAGES = [
 	"general",
 	"chat",
+	"models",
 	"connections",
 	"editor",
 	"terminal",
@@ -26,6 +27,7 @@ export type SettingsPageId = (typeof SETTINGS_PAGES)[number];
 export const SETTINGS_LABEL: Readonly<Record<SettingsPageId, string>> = {
 	general: "General",
 	chat: "Chat",
+	models: "Local & API models",
 	connections: "Connections",
 	editor: "Editor",
 	terminal: "Terminal",

@@ -4,6 +4,7 @@ import type { AgentSession, SlashCommandInfo } from "../agents/registry.ts";
 import type { UiEvent } from "../claude/events.ts";
 import type { ApprovalDecision, ApprovalRequest } from "../claude/service.ts";
 import type { ChatImage } from "../../shared/images.ts";
+import { parseApiModel } from "../../shared/model-providers.ts";
 import { CodexEventConverter, fileChangeInput } from "./events.ts";
 import { CodexRpc } from "./rpc.ts";
 
@@ -35,6 +36,8 @@ export type CodexSessionDeps = {
 	readonly context?: string;
 	/** Added to the process environment: the Lead's `teezos` command finds TeezOS through it. */
 	readonly env?: Readonly<Record<string, string>>;
+	/** Codex settings (`-c key=value`) that point this process at a local or API model provider. */
+	readonly providerArgs?: readonly string[];
 	readonly log?: (line: string) => void;
 };
 
@@ -108,6 +111,11 @@ export class CodexSession implements AgentSession {
 		this.#converter = new CodexEventConverter(() => this.#threadId);
 	}
 
+	/** The model as the server knows it; the chat keeps the `api:<provider>:` form. */
+	get #wireModel(): string {
+		return parseApiModel(this.#model)?.model ?? this.#model;
+	}
+
 	get sessionId(): string {
 		return this.#threadId;
 	}
@@ -178,8 +186,9 @@ export class CodexSession implements AgentSession {
 			const result = await this.#rpc.request<{ turn?: { id?: string } }>("turn/start", {
 				threadId: this.#threadId,
 				input: [{ type: "text", text, text_elements: [] }],
-				...(this.#model ? { model: this.#model } : {}),
-				effort: this.#effort,
+				...(this.#model ? { model: this.#wireModel } : {}),
+				// Many local models refuse a thinking level, so a provider's model gets none.
+				...(parseApiModel(this.#model) ? {} : { effort: this.#effort }),
 				approvalPolicy: policy.approvalPolicy,
 				sandboxPolicy:
 					policy.sandbox === "danger-full-access"
@@ -206,7 +215,7 @@ export class CodexSession implements AgentSession {
 	}
 
 	async #start(): Promise<boolean> {
-		const child = (this.#deps.spawn ?? defaultSpawn)(this.#deps.codexPath, ["app-server"], { cwd: this.#deps.cwd, ...(this.#deps.env ? { env: this.#deps.env } : {}) });
+		const child = (this.#deps.spawn ?? defaultSpawn)(this.#deps.codexPath, ["app-server", ...(this.#deps.providerArgs ?? [])], { cwd: this.#deps.cwd, ...(this.#deps.env ? { env: this.#deps.env } : {}) });
 		this.#child = child;
 		const rpc = new CodexRpc(
 			child,
@@ -226,7 +235,7 @@ export class CodexSession implements AgentSession {
 				? await rpc.request<{ thread?: { id?: string } }>("thread/resume", { threadId: this.#threadId, cwd: this.#deps.cwd, approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox })
 				: await rpc.request<{ thread?: { id?: string } }>("thread/start", {
 						cwd: this.#deps.cwd,
-						...(this.#model ? { model: this.#model } : {}),
+						...(this.#model ? { model: this.#wireModel } : {}),
 						...(this.#deps.context ? { developerInstructions: this.#deps.context } : {}),
 						approvalPolicy: policy.approvalPolicy,
 						sandbox: policy.sandbox,

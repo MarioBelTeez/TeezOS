@@ -204,6 +204,7 @@ function Shell(): React.JSX.Element {
 			window.teez.chat.focus(id);
 		};
 		const offFocusChats = useChats.subscribe(reportFocus);
+		const offSaveTabs = useChats.subscribe((state) => state.saveTabs());
 		const offFocusSettings = useSettings.subscribe(reportFocus);
 		const offPause = window.teez.chat.onPause((change) => useChats.getState().handlePause(change));
 		const offFs = window.teez.files.onChange((change) => {
@@ -241,6 +242,7 @@ function Shell(): React.JSX.Element {
 			offSpawned();
 			offClosed();
 			offFocusChats();
+			offSaveTabs();
 			offFocusSettings();
 			offPause();
 			offFs();

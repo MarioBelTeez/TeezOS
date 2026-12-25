@@ -12,6 +12,8 @@ import { registerAgentsIpc } from "./ipc/agents.ts";
 import { ghStatus } from "./github/gh.ts";
 import { connectionSecrets, registerConnectionsIpc } from "./ipc/connections.ts";
 import { ConnectionManager } from "./connections/manager.ts";
+import { providerKeys, registerProvidersIpc } from "./ipc/providers.ts";
+import { ProviderManager } from "./providers/manager.ts";
 import { registerMirrorIpc } from "./ipc/mirror.ts";
 import { MirrorBridge } from "./mirror/bridge.ts";
 import { registerBtwIpc } from "./ipc/btw.ts";
@@ -416,8 +418,11 @@ if (gotSingleInstanceLock) void app.whenReady().then(() => {
 	// Outside services every chat can call through `teezos`; their keys stay in the encrypted store.
 	const connections = new ConnectionManager(join(app.getPath("userData"), "connections.json"), connectionSecrets(new SecretStore(join(app.getPath("userData"), "secrets.json"))));
 	registerConnectionsIpc(connections);
+	const providers = new ProviderManager(join(app.getPath("userData"), "providers.json"), providerKeys(new SecretStore(join(app.getPath("userData"), "secrets.json"))));
+	registerProvidersIpc(providers);
+	app.on("will-quit", () => providers.close());
 	app.on("will-quit", () => void connections.closeAll());
-	const chats = registerChatIpc(store, currentWindow, {}, presence, mirror, connections);
+	const chats = registerChatIpc(store, currentWindow, {}, presence, mirror, connections, providers);
 	const stopBtw = registerBtwIpc(store, chats, currentWindow);
 	const terminals = registerTerminalIpc(store, currentWindow);
 	registerBrainIpc(store, currentWindow);
@@ -430,7 +435,7 @@ if (gotSingleInstanceLock) void app.whenReady().then(() => {
 		if (presence.tracker.prune((chatId) => chats.has(chatId))) presence.changed();
 		terminals.killWorkspace(workspaceId);
 	});
-	const stopUpdates = registerUpdateIpc(currentWindow, secrets);
+	const stopUpdates = registerUpdateIpc(currentWindow, secrets, store);
 	registerVoiceIpc({ secrets, kokoro: new KokoroModel(app.getPath("userData")), getWindow: currentWindow });
 	registerAgentsIpc();
 	// Ask gh who it is signed in as once startup has settled, so the first chat's context already knows.

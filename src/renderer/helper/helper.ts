@@ -1,3 +1,4 @@
+import { isModelId } from "../../shared/model-providers.ts";
 import { create } from "zustand";
 import type { AgentKind } from "../../main/agents/registry.ts";
 import type { ModelChoice } from "../../shared/models.ts";
@@ -49,7 +50,7 @@ export function parsePick(raw: string | null): HelperPick | null {
 		const value = JSON.parse(raw) as Record<string, unknown>;
 		const agent = value["agent"];
 		const model = value["model"];
-		if ((agent === "claude" || agent === "codex" || agent === "agy") && typeof model === "string" && /^[\w.:-]{0,80}$/.test(model)) return { agent, model };
+		if ((agent === "claude" || agent === "codex" || agent === "agy") && typeof model === "string" && isModelId(model)) return { agent, model };
 	} catch {
 		// A broken value is no pick.
 	}

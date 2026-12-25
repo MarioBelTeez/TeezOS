@@ -31,6 +31,9 @@ export function registerSettingsIpc(
 			if (typeof p["modules"] === "object" && p["modules"] !== null) {
 				next["modules"] = mergeModules(current.modules, p["modules"]);
 			}
+			if (typeof p["updates"] === "object" && p["updates"] !== null) {
+				next["updates"] = { ...current.updates, ...(p["updates"] as object) };
+			}
 			if (Array.isArray(p["presets"])) next["presets"] = p["presets"];
 			// The store normalizes: unknown keys and bad values fall away there.
 			return next as Settings;

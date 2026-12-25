@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { UiEvent } from "../main/claude/events.ts";
 import type { ApprovalRequest } from "../main/claude/service.ts";
 import type { UpdateStatus } from "../main/update/updater.ts";
-import type { Settings, Workspace, LayoutSettings, AgentSettings } from "../main/settings/store.ts";
+import type { Settings, Workspace, LayoutSettings, AgentSettings, UpdateSettings } from "../main/settings/store.ts";
 import type { ModulesPatch, ShellChoice } from "../shared/modules.ts";
 import type { Preset } from "../shared/presets.ts";
 import type { FileContent, ListResult, WriteResult } from "../main/workspace/files.ts";
@@ -23,6 +23,8 @@ import type { ModelChoices } from "../main/ipc/feed.ts";
 import type { AgyUsage, ClaudeUsage } from "../shared/usage.ts";
 import type { ChatSpawned } from "../shared/orchestrator.ts";
 import type { ConnectionsState } from "../main/ipc/connections.ts";
+import type { ProvidersState } from "../main/ipc/providers.ts";
+import type { ProviderTest } from "../main/providers/manager.ts";
 import type { ExtrasStatus, InstallResult, LoginResult, ProviderId, ProviderState } from "../main/agents/setup.ts";
 import type { DraftPreview, SkillResult } from "../main/feed/skills.ts";
 import type { HistoryItem, SessionSummary } from "../main/sessions/history.ts";
@@ -147,6 +149,7 @@ const teez = {
 			readonly agent?: Partial<AgentSettings>;
 			readonly modules?: ModulesPatch;
 			readonly presets?: readonly Preset[];
+			readonly updates?: Partial<UpdateSettings>;
 		}): Promise<Settings> => ipcRenderer.invoke("settings:update", patch),
 		onChange: (handler: (settings: Settings) => void) => on("settings:changed", handler),
 	},
@@ -431,6 +434,11 @@ const teez = {
 			ipcRenderer.invoke("connections:save", connection, secrets),
 		removeConnection: (id: string): Promise<ConnectionsState> => ipcRenderer.invoke("connections:remove", id),
 		testConnection: (id: string): Promise<{ text: string; failed: boolean }> => ipcRenderer.invoke("connections:test", id),
+		/** Settings → Local & API models. A key is sent to be saved, never read back. */
+		providers: (): Promise<ProvidersState> => ipcRenderer.invoke("providers:list"),
+		saveProvider: (provider: unknown, key?: string): Promise<{ ok: boolean; error?: string; state: ProvidersState }> => ipcRenderer.invoke("providers:save", provider, key),
+		removeProvider: (id: string): Promise<ProvidersState> => ipcRenderer.invoke("providers:remove", id),
+		testProvider: (id: string): Promise<ProviderTest> => ipcRenderer.invoke("providers:test", id),
 		login: (id: ProviderId): Promise<LoginResult> => ipcRenderer.invoke("agents:setup-login", id),
 		install: (id: ProviderId): Promise<InstallResult> => ipcRenderer.invoke("agents:setup-install", id),
 		openExternal: (url: string): Promise<void> => ipcRenderer.invoke("agents:open-external", url),
@@ -445,7 +453,7 @@ const teez = {
 	},
 	sessions: {
 		list: (workspaceId: string): Promise<SessionSummary[]> => ipcRenderer.invoke("sessions:list", workspaceId),
-		transcript: (workspaceId: string, sessionId: string, agent?: SessionSummary["agent"]): Promise<HistoryItem[]> =>
+		transcript: (workspaceId: string, sessionId: string, agent?: AgentKind): Promise<HistoryItem[]> =>
 			ipcRenderer.invoke("sessions:transcript", workspaceId, sessionId, agent),
 		/** The transcript file itself, for a chat with another AI to pick up from; null when not found. */
 		transcriptFile: (workspaceId: string, sessionId: string, agent: string): Promise<string | null> =>
