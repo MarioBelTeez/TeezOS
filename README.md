@@ -74,6 +74,10 @@ Windows may show a SmartScreen warning for an unsigned app (**More info → Run 
 **Auto-update** checks this repository's releases, so a new version is offered
 when one is published here.
 
+## Contributing
+
+Themes, fixes and ideas are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Build from source
 
 ```
