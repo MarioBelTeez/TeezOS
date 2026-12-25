@@ -79,6 +79,49 @@ export type ExtrasStatus = {
 const HTTPS_URL = /https:\/\/[^\s"'<>]+/i;
 const LOGIN_TIMEOUT_MS = 3 * 60_000;
 const INSTALL_TIMEOUT_MS = 3 * 60_000;
+/** winget and brew bring dependencies along: yt-dlp alone is about 250 MB with its ffmpeg and Deno. */
+const PACKAGE_TIMEOUT_MS = 20 * 60_000;
+
+/** winget exit codes that mean the package is already there: no newer version, already installed (two forms). */
+const WINGET_ALREADY_INSTALLED = new Set([0x8a15002b, 0x8a150061, 0x8a15010d]);
+
+export function wingetAlreadyInstalled(code: unknown): boolean {
+	return typeof code === "number" && WINGET_ALREADY_INSTALLED.has(code >>> 0);
+}
+
+type CommandError = { readonly message: string; readonly code?: unknown; readonly killed?: boolean };
+
+/**
+ * What to show when an install command fails. winget reports its errors on stdout, between
+ * progress bars, so both streams are read and the drawing is dropped.
+ */
+export function describeCommandError(error: CommandError, stdout: string, stderr: string, timeoutMs: number): string {
+	if (error.killed) {
+		return `It was still running after ${Math.round(timeoutMs / 60_000)} minutes, so it was stopped. Check your connection and try again.`;
+	}
+	for (const output of [stderr, stdout]) {
+		const lines = output
+			.split(/[\r\n]+/)
+			.map((line) => line.trim())
+			.filter((line) => /[\p{L}\p{N}]{2}/u.test(line) && !/[\u2580-\u259f]/.test(line));
+		if (lines.length === 0) continue;
+		return (lines.find((line) => /^error\b/i.test(line)) ?? lines.slice(-3).join(" ")).slice(0, 400);
+	}
+	return typeof error.code === "number" ? `It failed with code 0x${(error.code >>> 0).toString(16)}.` : error.message;
+}
+
+/** Adds the entries of `latest` that `current` lacks, keeping the current order. Windows paths ignore case. */
+export function mergeWindowsPath(current: string, latest: string): string {
+	const key = (entry: string): string => entry.replace(/[\\/]+$/, "").toLowerCase();
+	const entries = current.split(";").filter(Boolean);
+	const seen = new Set(entries.map(key));
+	for (const entry of latest.split(";").map((e) => e.trim()).filter(Boolean)) {
+		if (seen.has(key(entry))) continue;
+		seen.add(key(entry));
+		entries.push(entry);
+	}
+	return entries.join(";");
+}
 
 /** Extracts the first HTTPS OAuth URL printed by a CLI login command. */
 export function extractAuthUrl(text: string): string | null {
@@ -263,14 +306,20 @@ export async function readExtrasStatus(): Promise<ExtrasStatus> {
 	};
 }
 
+/**
+ * ECC's installer needs a profile (without one it only prints its help) and a yes or no on
+ * hooks. Hooks run on every Claude Code tool call, so they stay off here.
+ */
+export const ECC_INSTALL_ARGS = ["-y", "ecc-universal@2.2.3", "install", "--target", "claude", "--profile", "developer", "--no-hooks"] as const;
+
 export async function installEcc(): Promise<InstallResult> {
 	const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
 	return new Promise((resolve) => {
 		execFile(
 			npxCmd,
-			["-y", "ecc-universal@2.2.3", "install", "--target", "claude"],
+			[...ECC_INSTALL_ARGS],
 			{ windowsHide: true, timeout: INSTALL_TIMEOUT_MS, shell: process.platform === "win32" },
-			(error, _stdout, stderr) => {
+			(error, stdout, stderr) => {
 				if (!error) {
 					resolve({ ok: true });
 					return;
@@ -281,7 +330,7 @@ export async function installEcc(): Promise<InstallResult> {
 					resolve({ ok: false, error: "Node.js is required to install ECC. Opened nodejs.org in your browser." });
 					return;
 				}
-				resolve({ ok: false, error: msg.trim().split(/\r?\n/).slice(-3).join(" ") || "ECC install failed." });
+				resolve({ ok: false, error: `ECC: ${describeCommandError(error, String(stdout), String(stderr), INSTALL_TIMEOUT_MS)}` });
 			},
 		);
 	});
@@ -289,11 +338,44 @@ export async function installEcc(): Promise<InstallResult> {
 
 function runCommand(cmd: string, args: readonly string[]): Promise<InstallResult> {
 	return new Promise((resolve) => {
-		execFile(cmd, [...args], { windowsHide: true, timeout: INSTALL_TIMEOUT_MS }, (error, _stdout, stderr) => {
-			if (!error) resolve({ ok: true });
-			else resolve({ ok: false, error: String(stderr || error.message).trim().split(/\r?\n/).slice(-3).join(" ") || "Install failed." });
+		execFile(cmd, [...args], { windowsHide: true, timeout: PACKAGE_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+			if (!error || (cmd === "winget" && wingetAlreadyInstalled(error.code))) resolve({ ok: true });
+			else if (error.code === "ENOENT") resolve({ ok: false, error: `${cmd} was not found on this computer.` });
+			else resolve({ ok: false, error: describeCommandError(error, String(stdout), String(stderr), PACKAGE_TIMEOUT_MS) });
 		});
 	});
+}
+
+/** An installer changes the PATH saved in Windows, not the one this app started with: pick up the new entries. */
+function refreshWindowsPath(): Promise<void> {
+	const script =
+		"[Console]::OutputEncoding=[Text.Encoding]::UTF8; [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')";
+	return new Promise((resolve) => {
+		execFile(
+			"powershell.exe",
+			["-NoProfile", "-NonInteractive", "-Command", script],
+			{ windowsHide: true, timeout: 15_000, encoding: "utf8" },
+			(error, stdout) => {
+				if (!error) process.env["PATH"] = mergeWindowsPath(process.env["PATH"] ?? "", stdout.trim());
+				resolve();
+			},
+		);
+	});
+}
+
+async function wingetInstall(id: string): Promise<InstallResult> {
+	const res = await runCommand("winget", [
+		"install",
+		"--id",
+		id,
+		"-e",
+		"--accept-package-agreements",
+		"--accept-source-agreements",
+		"--disable-interactivity",
+		"--silent",
+	]);
+	await refreshWindowsPath();
+	return res;
 }
 
 export async function installFeedTools(): Promise<InstallResult> {
@@ -302,23 +384,26 @@ export async function installFeedTools(): Promise<InstallResult> {
 	if (python && ytdlp && ffmpeg) return { ok: true };
 
 	if (process.platform === "win32") {
-		const wingetIds: string[] = [];
-		if (!python) wingetIds.push("Python.Python.3.12");
-		if (!ytdlp) wingetIds.push("yt-dlp.yt-dlp");
-		if (!ffmpeg) wingetIds.push("Gyan.FFmpeg");
-		for (const id of wingetIds) {
-			const res = await runCommand("winget", [
-				"install",
-				"--id",
-				id,
-				"-e",
-				"--accept-package-agreements",
-				"--accept-source-agreements",
-				"--silent",
-			]);
-			if (!res.ok) return res;
+		const failures: string[] = [];
+		const install = async (name: string, id: string): Promise<void> => {
+			const res = await wingetInstall(id);
+			if (!res.ok) failures.push(`${name}: ${res.error ?? "install failed."}`);
+		};
+		// Installed earlier, but this app still has the PATH from before.
+		await refreshWindowsPath();
+		let tools = (await readExtrasStatus()).feedTools;
+		if (!tools.python) await install("Python", "Python.Python.3.12");
+		if (!tools.ytdlp) await install("yt-dlp", "yt-dlp.yt-dlp");
+		// yt-dlp's package brings its own ffmpeg, so look again before downloading another one.
+		tools = (await readExtrasStatus()).feedTools;
+		if (!tools.ffmpeg) {
+			await install("ffmpeg", "Gyan.FFmpeg");
+			tools = (await readExtrasStatus()).feedTools;
 		}
-		return { ok: true };
+		const missing = [!tools.python && "Python", !tools.ytdlp && "yt-dlp", !tools.ffmpeg && "ffmpeg"].filter(Boolean);
+		if (missing.length === 0) return { ok: true };
+		if (failures.length > 0) return { ok: false, error: failures.join(" ") };
+		return { ok: false, error: `Installed, but TeezOS can't see ${missing.join(", ")} yet. Close TeezOS, open it again and click Refresh.` };
 	}
 
 	if (process.platform === "darwin") {
@@ -335,7 +420,7 @@ export async function installFeedTools(): Promise<InstallResult> {
 /** GitHub CLI: winget on Windows, Homebrew on macOS, the same way as the other tools here. */
 export async function installGhCli(): Promise<InstallResult> {
 	if (process.platform === "win32") {
-		return runCommand("winget", ["install", "--id", "GitHub.cli", "-e", "--accept-package-agreements", "--accept-source-agreements", "--silent"]);
+		return wingetInstall("GitHub.cli");
 	}
 	if (process.platform === "darwin") return runCommand("brew", ["install", "gh"]);
 	await shell.openExternal("https://github.com/cli/cli#installation");
