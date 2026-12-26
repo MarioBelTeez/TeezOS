@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { EventConverter, type UiEvent } from "../../main/claude/events.ts";
 import { EMPTY_CHAT, reduceChat } from "../chat/reduce.ts";
-import { EMPTY_TREE, applyChatEvent, endChat, type AgentTree } from "./tree.ts";
+import { EMPTY_TREE, HIDE_AFTER_MS, applyChatEvent, endChat, visibleRoots, type AgentTree } from "./tree.ts";
 
 const meta = { chatId: "c1", title: "Chat", agent: "claude" as const, model: "opus" };
 const start = (toolUseId: string, name: string, input: Record<string, unknown>, parentToolUseId: string | null = null) =>
@@ -110,5 +110,12 @@ describe("agent tree: background agents", () => {
 	test("a finished chat is not marked running by a background task", () => {
 		const chat = reduceChat(EMPTY_CHAT, turnEnd);
 		expect(reduceChat(chat, task("A", "running"))).toBe(chat);
+	});
+
+	test("a finished chat stays in view while an agent under it still works", () => {
+		const t = play([...launched, turnEnd]);
+		const later = HIDE_AFTER_MS + 100;
+		expect(visibleRoots(t, later).map((n) => n.id)).toEqual(["chat:c1"]);
+		expect(visibleRoots(play([task("A", "done")], t, later), later)).toEqual([]);
 	});
 });

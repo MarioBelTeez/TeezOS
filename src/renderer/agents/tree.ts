@@ -347,12 +347,13 @@ export function applyRuns(tree: AgentTree, runs: readonly AgentRun[], now: numbe
 	return prune(next, now);
 }
 
-/** Roots to draw, newest first; finished ones leave after HIDE_AFTER_MS. */
+/** Roots to draw, newest first; finished ones leave after HIDE_AFTER_MS, unless an agent under them still works. */
 export function visibleRoots(tree: AgentTree, now: number): AgentNode[] {
 	const roots: AgentNode[] = [];
+	const worksUnder = (root: string): boolean => tree.order.some((id) => tree.nodes[id]?.status === "running" && isWithin(tree, id, root));
 	for (const id of tree.order) {
 		const node = tree.nodes[id];
-		if (node && node.parentId === null && (node.endedAt === null || now - node.endedAt <= HIDE_AFTER_MS)) roots.push(node);
+		if (node && node.parentId === null && (node.endedAt === null || now - node.endedAt <= HIDE_AFTER_MS || worksUnder(id))) roots.push(node);
 	}
 	return roots.sort((a, b) => b.startedAt - a.startedAt);
 }
