@@ -35,7 +35,7 @@ Free and open source (MIT). Windows first, Linux from source. If it helps you, [
 | **Browser** | A built-in browser with pinned tabs: links from a chat open here on left click, in your own browser on middle click |
 
 Every module can be turned off in Settings, and you can arrange the panels into desks, one per project.
-Eight themes ship with it, six dark and two light (Settings → General → Appearance).
+Twenty themes ship with it, fifteen dark and five light (Settings → General → Appearance).
 
 <table>
   <tr>
