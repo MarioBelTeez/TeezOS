@@ -48,6 +48,20 @@ describe("themes", () => {
 		expect(vars["--color-glass"]).toBe("rgb(36 42 54 / 0.72)");
 	});
 
+	test("every theme has its own name, and its accent is the same colour in both notations", () => {
+		expect(new Set(THEMES.map((t) => t.name)).size).toBe(THEMES.length);
+		for (const { id, tokens: t } of THEMES) {
+			const n = Number.parseInt(t.red.slice(1), 16);
+			expect(t.redRgb, id).toBe(`${(n >> 16) & 255} ${(n >> 8) & 255} ${n & 255}`);
+		}
+	});
+
+	test("the accent stands out from every theme's backgrounds", () => {
+		for (const { id, tokens: t } of THEMES) {
+			for (const ground of [t.bg, t.surface, t.surface2]) expect(contrast(t.red, ground), `${id} accent on ${ground}`).toBeGreaterThanOrEqual(3);
+		}
+	});
+
 	test("pastel accents get dark text on top, so solid buttons stay readable", () => {
 		for (const id of ["steam-blue", "catppuccin-mocha", "nord-frost", "clean-dark"] as const) {
 			expect(themeById(id).tokens.onRed).not.toBe("#ffffff");
@@ -57,7 +71,7 @@ describe("themes", () => {
 
 describe("light themes", () => {
 	test("there are light themes and they are flagged as such", () => {
-		expect(THEMES.filter((t) => t.scheme === "light").map((t) => t.id)).toEqual(["belteez-paper", "catppuccin-latte"]);
+		expect(THEMES.filter((t) => t.scheme === "light").map((t) => t.id)).toEqual(["belteez-paper", "catppuccin-latte", "solarized-light", "everforest-light", "rose-pine-dawn"]);
 		expect(themeById("belteez-crimson").scheme).toBe("dark");
 	});
 
