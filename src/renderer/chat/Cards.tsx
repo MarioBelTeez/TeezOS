@@ -11,6 +11,7 @@ import { summarize } from "./summarize.ts";
 import { needsLogin } from "./agent-options.ts";
 import { browserEnabled, openInBrowser } from "../browser/open.ts";
 import { parseQuestionInput, QuestionCard } from "./QuestionCard.tsx";
+import { turnDuration } from "./turn-duration.ts";
 
 /**
  * How each card looks. Replies render as markdown (tables, code, links);
@@ -338,7 +339,7 @@ export const CardView = memo(function CardView({
 		case "cancelled":
 			// You asked it to stop; that is not a failure, so it does not get
 			// the red treatment.
-			return <p className="font-mono text-[length:var(--chat-meta)] text-muted">stopped · {(card.durationMs / 1000).toFixed(1)}s</p>;
+			return <p className="font-mono text-[length:var(--chat-meta)] text-muted">stopped · {turnDuration(card.durationMs)}</p>;
 
 		case "error":
 			return <ErrorCard reason={card.reason} text={card.text} actions={actions} />;
@@ -347,7 +348,7 @@ export const CardView = memo(function CardView({
 			return (
 				<p className="flex items-center gap-1.5 font-mono text-[length:var(--chat-meta)] text-muted">
 					<CircleDot size={9} />
-					{(card.durationMs / 1000).toFixed(1)}s
+					{turnDuration(card.durationMs)}
 					{card.costUsd > 0 ? ` · $${card.costUsd.toFixed(4)}` : ""}
 				</p>
 			);
