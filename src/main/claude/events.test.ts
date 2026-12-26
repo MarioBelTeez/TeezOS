@@ -417,6 +417,11 @@ describe("EventConverter — background tasks", () => {
 		expect(events.find((e) => e.kind === "tool-end")).toMatchObject({ launched: true });
 	});
 
+	test("a terminal update wins over a repeated background flag", () => {
+		const events = convert([started("t", "A", true), updated("t", { status: "completed", is_backgrounded: true }), notified("t", "A", "completed")]);
+		expect(events.map(e => e.kind === "task-state" && e.state)).toEqual(["running", "done"]);
+	});
+
 	test("the receipt may come before task_started, or without it", () => {
 		const receipt = result("A", { status: "async_launched", agentId: "t" });
 		expect(convert([receipt])[0]).toMatchObject({ kind: "tool-end", launched: true });

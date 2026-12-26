@@ -29,6 +29,8 @@ export type AgentNode = {
 	readonly steps: readonly AgentStep[];
 	/** It works on after its launch, so its parent's end does not end it. */
 	readonly background?: boolean;
+	readonly activeTools?: Readonly<Record<string, string>>;
+	readonly durationMs?: number | undefined;
 };
 export type AgentTree = { readonly nodes: Readonly<Record<string, AgentNode>>; readonly order: readonly string[] };
 export type ChatMeta = { readonly chatId: string; readonly title: string; readonly agent: "claude" | "agy" | "codex"; readonly model: string };
@@ -149,7 +151,7 @@ function closeSubtree(tree: AgentTree, id: string, status: AgentStatus, now: num
 		if (!node || node.status !== "running" || !isWithin(tree, nodeId, id)) continue;
 		if (preserveBackground && nodeId !== id && isWithinBackground(tree, nodeId, id)) continue;
 		nodes ??= { ...tree.nodes };
-		nodes[nodeId] = { ...node, status, endedAt: now };
+		nodes[nodeId] = { ...node, status, endedAt: now, activeTools: {} };
 	}
 	return nodes ? { nodes, order: tree.order } : tree;
 }
@@ -174,11 +176,12 @@ export function prune(tree: AgentTree, now: number): AgentTree {
 	};
 	const isStale = (node: AgentNode): boolean => node.endedAt !== null && now - node.endedAt > HIDE_AFTER_MS;
 
+	const recent = recentAncestors(tree, now);
 	const drop = new Set<string>();
 	for (const id of tree.order) {
 		const root = tree.nodes[id];
 		if (!root || root.parentId !== null) continue;
-		if (isStale(root) && !runsWithin(id)) {
+		if (isStale(root) && !recent.has(id)) {
 			drop.add(id);
 			continue;
 		}
@@ -193,7 +196,7 @@ export function prune(tree: AgentTree, now: number): AgentTree {
 		}
 		finished.sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0));
 		finished.forEach((node, index) => {
-			if ((isStale(node) || index >= MAX_FINISHED_PER_ROOT) && !runsWithin(node.id)) drop.add(node.id);
+			if (((isStale(node) && !recent.has(node.id)) || index >= MAX_FINISHED_PER_ROOT) && !runsWithin(node.id)) drop.add(node.id);
 		});
 	}
 	if (drop.size === 0) return tree;
@@ -225,7 +228,7 @@ function ensureRunning(tree: AgentTree, meta: ChatMeta, now: number): AgentTree 
 		return put(tree, { ...root, title: meta.title, model: meta.model });
 	}
 	// A new turn of a chat that finished one.
-	return put(tree, { ...root, title: meta.title, model: meta.model, status: "running", startedAt: now, endedAt: null, current: "" });
+	return put(tree, { ...root, durationMs: undefined, title: meta.title, model: meta.model, status: "running", startedAt: now, endedAt: null, current: "" });
 }
 
 function toolStart(tree: AgentTree, meta: ChatMeta, event: Extract<UiEvent, { kind: "tool-start" }>, now: number): AgentTree {
@@ -258,7 +261,8 @@ function toolStart(tree: AgentTree, meta: ChatMeta, event: Extract<UiEvent, { ki
 		return put(next, newNode(id, parentId, "antigravity", title, model, now));
 	}
 	const summary = oneLine(summarize(input));
-	return put(next, withStep(parent, summary ? `${event.name}: ${summary}` : event.name, now));
+	const logged = withStep(parent, summary ? `${event.name}: ${summary}` : event.name, now);
+	return put(next, { ...logged, activeTools: { ...parent.activeTools, [id]: event.name } });
 }
 
 export function applyChatEvent(tree: AgentTree, meta: ChatMeta, event: UiEvent, now: number): AgentTree {
@@ -268,6 +272,12 @@ export function applyChatEvent(tree: AgentTree, meta: ChatMeta, event: UiEvent, 
 		case "tool-start":
 			return toolStart(tree, meta, event, now);
 		case "tool-end": {
+			const owner = tree.nodes[event.parentToolUseId ? toolId(event.parentToolUseId) : chatRootId(meta.chatId)];
+			if (owner?.activeTools?.[toolId(event.toolUseId)]) {
+				const activeTools = { ...owner.activeTools };
+				delete activeTools[toolId(event.toolUseId)];
+				return put(tree, { ...owner, activeTools });
+			}
 			const node = tree.nodes[toolId(event.toolUseId)];
 			if (!node || (node.kind !== "subagent" && node.kind !== "antigravity")) return tree;
 			// Only a launch receipt: the agent works on until its task-state says otherwise.
@@ -277,10 +287,15 @@ export function applyChatEvent(tree: AgentTree, meta: ChatMeta, event: UiEvent, 
 		case "task-state": {
 			const node = tree.nodes[toolId(event.toolUseId)];
 			if (!node || (node.kind !== "subagent" && node.kind !== "antigravity")) return tree;
-			if (event.state !== "running") return endAgent(tree, meta, node.id, event.state, now);
+			if (event.state !== "running") {
+				const closed = endAgent(tree, meta, node.id, event.state, now);
+				const finished = closed.nodes[node.id];
+				return finished && node.status === "running" && event.durationMs !== undefined
+					? put(closed, { ...finished, durationMs: event.durationMs }) : closed;
+			}
 			if (node.status === "running") return node.background ? tree : put(tree, { ...node, background: true });
 			// An agent resumed after it finished.
-			return put(tree, { ...node, background: true, status: "running", startedAt: now, endedAt: null, current: "" });
+			return put(tree, { ...node, background: true, durationMs: undefined, status: "running", startedAt: now, endedAt: null, current: "" });
 		}
 		case "subagent-text": {
 			const node = tree.nodes[toolId(event.parentToolUseId)];
@@ -289,11 +304,11 @@ export function applyChatEvent(tree: AgentTree, meta: ChatMeta, event: UiEvent, 
 		}
 		// A turn's end is a natural moment to let go of what finished long ago.
 		case "turn-end":
-			return endTurn(tree, meta.chatId, "done", now);
+			return endTurn(tree, meta.chatId, "done", now, event.durationMs);
 		case "run-error":
 			return endTurn(tree, meta.chatId, "failed", now);
 		case "turn-cancelled":
-			return endTurn(tree, meta.chatId, "cancelled", now);
+			return endTurn(tree, meta.chatId, "cancelled", now, event.durationMs);
 		default:
 			return tree;
 	}
@@ -304,8 +319,14 @@ function endAgent(tree: AgentTree, meta: ChatMeta, id: string, status: AgentStat
 	return closeSubtree(tree, id, status, now, meta.agent === "claude" && status === "done");
 }
 
-function endTurn(tree: AgentTree, chatId: string, status: AgentStatus, now: number): AgentTree {
-	const closed = closeSubtree(tree, chatRootId(chatId), status, now, status === "done");
+function endTurn(tree: AgentTree, chatId: string, status: AgentStatus, now: number, durationMs?: number): AgentTree {
+	const id = chatRootId(chatId);
+	let closed = closeSubtree(tree, id, status, now, status === "done");
+	const root = closed.nodes[id];
+	// Chat and Tree use the same reported turn duration. Keep receipt time for map exits and pruning.
+	if (root && tree.nodes[id]?.status === "running" && durationMs !== undefined && durationMs > 0) {
+		closed = put(closed, { ...root, durationMs });
+	}
 	return closed === tree ? tree : prune(closed, now);
 }
 
@@ -347,13 +368,28 @@ export function applyRuns(tree: AgentTree, runs: readonly AgentRun[], now: numbe
 	return prune(next, now);
 }
 
+/** A long background job keeps its branch available for a full history window after its own finish. */
+function recentAncestors(tree: AgentTree, now: number): Set<string> {
+	const recent = new Set<string>();
+	for (const id of tree.order) {
+		const node = tree.nodes[id];
+		if (!node || (node.endedAt !== null && now - node.endedAt > HIDE_AFTER_MS)) continue;
+		let parent = node.parentId;
+		while (parent && !recent.has(parent)) {
+			recent.add(parent);
+			parent = tree.nodes[parent]?.parentId ?? null;
+		}
+	}
+	return recent;
+}
+
 /** Roots to draw, newest first; finished ones leave after HIDE_AFTER_MS, unless an agent under them still works. */
 export function visibleRoots(tree: AgentTree, now: number): AgentNode[] {
 	const roots: AgentNode[] = [];
-	const worksUnder = (root: string): boolean => tree.order.some((id) => tree.nodes[id]?.status === "running" && isWithin(tree, id, root));
+	const recent = recentAncestors(tree, now);
 	for (const id of tree.order) {
 		const node = tree.nodes[id];
-		if (node && node.parentId === null && (node.endedAt === null || now - node.endedAt <= HIDE_AFTER_MS || worksUnder(id))) roots.push(node);
+		if (node && node.parentId === null && (node.endedAt === null || now - node.endedAt <= HIDE_AFTER_MS || recent.has(id))) roots.push(node);
 	}
 	return roots.sort((a, b) => b.startedAt - a.startedAt);
 }

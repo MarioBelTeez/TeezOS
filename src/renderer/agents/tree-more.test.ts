@@ -22,7 +22,9 @@ describe("agent tree: chat root", () => {
 		expect(applyChatEvent(EMPTY_TREE, meta, turnEnd, 1)).toBe(EMPTY_TREE);
 		expect(applyChatEvent(EMPTY_TREE, meta, { kind: "text", sessionId: "s", text: "x" }, 1)).toBe(EMPTY_TREE);
 		const t = applyChatEvent(EMPTY_TREE, meta, start("R", "Read", { file_path: "a" }), 1);
-		expect(applyChatEvent(t, meta, end("R"), 2)).toBe(t);
+		const finished = applyChatEvent(t, meta, end("R"), 2);
+		expect(finished.nodes["chat:c1"]?.activeTools).toEqual({});
+		expect(applyChatEvent(finished, meta, end("R"), 3)).toBe(finished);
 	});
 	test("a new turn restarts a finished root", () => {
 		let t = applyChatEvent(EMPTY_TREE, meta, delta, 1);

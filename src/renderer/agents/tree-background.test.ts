@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { EventConverter, type UiEvent } from "../../main/claude/events.ts";
+import { CodexEventConverter } from "../../main/codex/events.ts";
 import { EMPTY_CHAT, reduceChat } from "../chat/reduce.ts";
 import { EMPTY_TREE, HIDE_AFTER_MS, applyChatEvent, endChat, visibleRoots, type AgentTree } from "./tree.ts";
 
@@ -102,9 +103,11 @@ describe("agent tree: background agents", () => {
 		expect(play([task("G", "done")], t, 9).nodes["tool:G"]).toMatchObject({ status: "done", endedAt: 9 });
 	});
 
-	test("a background task that is not an agent leaves the tree as it is", () => {
+	test("a background shell launch frees its caller without creating an agent", () => {
 		const t = play([start("B", "Bash", { command: "npm run dev" })]);
-		expect(play([task("B", "running"), receipt("B"), task("B", "done")], t)).toBe(t);
+		const next = play([task("B", "running"), receipt("B"), task("B", "done")], t);
+		expect(next.order).toEqual(t.order);
+		expect(next.nodes["chat:c1"]?.activeTools).toEqual({});
 	});
 
 	test("a finished chat is not marked running by a background task", () => {
@@ -116,6 +119,62 @@ describe("agent tree: background agents", () => {
 		const t = play([...launched, turnEnd]);
 		const later = HIDE_AFTER_MS + 100;
 		expect(visibleRoots(t, later).map((n) => n.id)).toEqual(["chat:c1"]);
-		expect(visibleRoots(play([task("A", "done")], t, later), later)).toEqual([]);
+		const finished = play([task("A", "done")], t, later);
+		expect(visibleRoots(finished, later)).toHaveLength(1);
+		expect(visibleRoots(finished, later + HIDE_AFTER_MS + 1)).toEqual([]);
 	});
+});
+
+test("the chat card stays active through the launch receipt and parent turn", () => {
+	const chat = [...launched, turnEnd].reduce(reduceChat, EMPTY_CHAT);
+	expect(chat.cards[0]).toMatchObject({ status: "running" });
+	expect(reduceChat(chat, task("A", "done")).cards[0]).toMatchObject({ status: "done" });
+});
+
+test("two staggered Codex workers outlive a parent, keep independent clocks and ignore duplicate endings", () => {
+	const c = new CodexEventConverter(() => "main");
+	let tree = EMPTY_TREE;
+	const send = (at: number, method: string, params: object) => {
+		for (const event of c.convert(method, params)) tree = applyChatEvent(tree, { ...meta, agent: "codex" }, event, at);
+	};
+	const spawn = (at: number, id: string) => send(at, "item/completed", { item: { type: "subAgentActivity", id, agentThreadId: id, kind: "started" } });
+	spawn(0, "a");
+	spawn(4876, "b");
+	send(5000, "turn/completed", { threadId: "main", turn: { status: "completed", durationMs: 6100 } });
+	expect(tree.nodes["chat:c1"]?.durationMs).toBe(6100);
+	const finish = (at: number, threadId: string, durationMs: number) => send(at, "turn/completed", { threadId, turn: { status: "completed", durationMs } });
+	finish(77000, "a", 76626);
+	expect(tree.nodes["tool:codex:a"]).toMatchObject({ status: "done", durationMs: 76626, endedAt: 77000 });
+	expect(tree.nodes["tool:codex:b"]?.status).toBe("running");
+	finish(83089, "b", 78211);
+	const before = tree;
+	finish(99000, "b", 99999);
+	expect(tree).toBe(before);
+	expect(tree.nodes["tool:codex:b"]).toMatchObject({ status: "done", durationMs: 78211 });
+});
+
+test.each(["failed", "interrupted"] as const)("a child %s does not end its parent and a retry gets a clean clock", status => {
+	const c = new CodexEventConverter(() => "main");
+	const spawn = (id: string) => c.convert("item/completed", { item: { type: "subAgentActivity", kind: "started", id, agentThreadId: "a" } });
+	const t = play([...spawn("first"), ...c.convert("turn/completed", { threadId: "a", turn: { status, durationMs: 4321 } })]);
+	expect(t.nodes["chat:c1"]?.status).toBe("running");
+	expect(t.nodes["tool:codex:a"]?.status).toBe(status === "failed" ? "failed" : "cancelled");
+	const retry = play(spawn("retry"), t, 9000).nodes["tool:codex:a"];
+	expect(retry).toMatchObject({ status: "running", startedAt: 9000, endedAt: null });
+	expect(retry?.durationMs).toBeUndefined();
+});
+
+test("Codex child sleep and parallel tool events belong to the child only", () => {
+	const c = new CodexEventConverter(() => "main");
+	const start = c.convert("item/completed", { item: { type: "subAgentActivity", kind: "started", agentThreadId: "a" } });
+	const sleep = { type: "sleep", id: "nap", durationMs: 60000 };
+	const command = { type: "commandExecution", id: "cmd", command: "pwd", status: "completed" };
+	const emit = (method: string, item: object) => c.convert(method, { threadId: "a", item });
+	const t = play([...start, ...emit("item/started", sleep), ...emit("item/started", command)]);
+	expect(t.nodes["tool:codex:a"]?.activeTools).toEqual({ "tool:nap": "Sleep", "tool:cmd": "Bash" });
+	expect(t.nodes["chat:c1"]?.activeTools).toBeUndefined();
+	const sleeping = play(emit("item/completed", command), t, 3000);
+	expect(sleeping.nodes["tool:codex:a"]?.activeTools).toEqual({ "tool:nap": "Sleep" });
+	const awake = play(emit("item/completed", sleep), sleeping, 60000);
+	expect(awake.nodes["tool:codex:a"]).toMatchObject({ activeTools: {}, status: "running" });
 });

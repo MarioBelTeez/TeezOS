@@ -255,6 +255,11 @@ export class CodexSession implements AgentSession {
 
 	#onNotification(method: string, params: unknown): void {
 		if (this.#disposed) return;
+		// A child can report its turn before the parent receives the spawn receipt.
+		if (isBag(params) && params["threadId"] && params["threadId"] !== this.#threadId) {
+			for (const event of this.#converter.convert(method, params)) this.#emit(event);
+			return;
+		}
 		if (method === "item/started" && isBag(params) && isBag(params["item"]) && params["item"]["type"] === "fileChange") {
 			this.#changes.set(String(params["item"]["id"]), params["item"]["changes"]);
 		}

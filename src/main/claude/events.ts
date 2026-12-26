@@ -78,6 +78,7 @@ export type UiEvent =
 			/** The call that first started the task; its subagent's messages keep naming that one after a resume. */
 			readonly toolUseId: string;
 			readonly state: "running" | TaskEnd;
+			readonly durationMs?: number;
 	  }
 	| {
 			readonly kind: "turn-end";
@@ -254,7 +255,7 @@ export class EventConverter {
 		if (!toolUseId) return [];
 		const patch = message["patch"];
 		const change = isBag(patch) ? patch : message;
-		if (change["is_backgrounded"] === true) {
+		if (change["is_backgrounded"] === true && !taskEnd(change["status"])) {
 			this.#background.add(toolUseId);
 			return [{ kind: "task-state", sessionId, toolUseId, state: "running" }];
 		}

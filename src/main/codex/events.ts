@@ -50,10 +50,81 @@ export class CodexEventConverter {
 		this.#now = now;
 	}
 
+	// A collaboration call can finish long before the thread it spawned.
+	readonly #earlyEnds = new Map<string, Bag>();
+	readonly #starts = new Map<string, string>();
+	readonly #workers = new Map<string, "running" | "done" | "failed" | "cancelled">();
+
+	#worker(id: string, status: string, item: Bag, sessionId: string): UiEvent[] {
+		if (!id || id === sessionId) return [];
+		const state = status === "started" || status === "pendingInit" || status === "running" ? "running"
+			: status === "completed" ? "done"
+			: status === "interrupted" || status === "shutdown" ? "cancelled"
+			: status === "errored" || status === "failed" || status === "notFound" ? "failed" : null;
+		const previous = this.#workers.get(id);
+		if (state === "running" && previous) {
+			// Poll snapshots can lag behind a terminal notification. Only a new start can reopen it.
+			if (status !== "started" || !str(item["id"]) || this.#starts.get(id) === item["id"]) return [];
+		}
+		if (status === "started") this.#starts.set(id, str(item["id"]));
+		if (!state || previous === state || (previous !== "running" && state !== "running")) return [];
+		this.#workers.set(id, state);
+		const toolUseId = "codex:" + id;
+		const events: UiEvent[] = [];
+		if (!previous) {
+			const description = str(item["agentPath"]) || str(item["prompt"]).slice(0, 100) || "Codex agent";
+			events.push({ kind: "tool-start", sessionId, toolUseId, name: "Agent", input: { description, model: str(item["model"]) }, parentToolUseId: null });
+		}
+		const durationMs = num(item["durationMs"]);
+		events.push({ kind: "task-state", sessionId, toolUseId, state, ...(durationMs !== null && durationMs >= 0 ? { durationMs } : {}) });
+		const early = this.#earlyEnds.get(id);
+		if (early && state === "running") {
+			this.#earlyEnds.delete(id);
+			events.push(...this.#worker(id, str(early["status"]), early, sessionId));
+		}
+		return events;
+	}
+
 	/** Zero or more chat events for one notification; unknown methods give []. */
 	convert(method: string, params: unknown): UiEvent[] {
 		if (!isBag(params)) return [];
 		const sessionId = this.#sessionId();
+		const thread = str(params["threadId"]);
+		if (thread && thread !== sessionId) {
+			if (!this.#workers.has(thread)) {
+				if (method === "turn/completed" && isBag(params["turn"])) {
+					const turn = params["turn"];
+					if (this.#earlyEnds.size >= 64) this.#earlyEnds.delete(this.#earlyEnds.keys().next().value!);
+					this.#earlyEnds.set(thread, { status: turn["status"], durationMs: turn["durationMs"] });
+				}
+				return [];
+			}
+			if (method === "item/started" || method === "item/completed") {
+				const steps = method === "item/started" ? this.#itemStarted(params["item"], sessionId)
+					: isBag(params["item"]) && params["item"]["type"] !== "agentMessage" ? this.#itemCompleted(params["item"], sessionId) : [];
+				return steps.flatMap(e => e.kind === "tool-start" || e.kind === "tool-end" ? [{ ...e, parentToolUseId: "codex:" + thread }] : []);
+			}
+			const turn = params["turn"];
+			return method === "turn/completed" && isBag(turn) ? this.#worker(thread, str(turn["status"]), turn, sessionId) : [];
+		}
+		const item = params["item"];
+		if (isBag(item) && (method === "item/started" || method === "item/completed")) {
+			if (item["type"] === "subAgentActivity") {
+				return this.#worker(str(item["agentThreadId"]), str(item["kind"]), item, sessionId);
+			}
+			if (item["type"] === "collabAgentToolCall" && method === "item/completed") {
+				const events: UiEvent[] = [];
+				const ids = item["receiverThreadIds"];
+				if (item["tool"] === "spawnAgent" && item["status"] === "completed" && Array.isArray(ids)) {
+					for (const id of ids) if (!this.#workers.has(str(id))) events.push(...this.#worker(str(id), "started", item, sessionId));
+				}
+				const states = item["agentsStates"];
+				if (isBag(states)) for (const [id, value] of Object.entries(states)) {
+					if (isBag(value)) events.push(...this.#worker(id, str(value["status"]), item, sessionId));
+				}
+				return events;
+			}
+		}
 		switch (method) {
 			case "turn/started":
 				this.#turnStartedAt = this.#now();
@@ -96,6 +167,9 @@ export class CodexEventConverter {
 		if (!isBag(item)) return [];
 		const id = str(item["id"]);
 		if (!id) return [];
+		if (item["type"] === "sleep") {
+			return [{ kind: "tool-start", sessionId, toolUseId: id, name: "Sleep", input: { durationMs: item["durationMs"] }, parentToolUseId: null }];
+		}
 		if (item["type"] === "commandExecution") {
 			return [{ kind: "tool-start", sessionId, toolUseId: id, name: "Bash", input: { command: str(item["command"]), cwd: str(item["cwd"]) }, parentToolUseId: null }];
 		}
@@ -116,6 +190,7 @@ export class CodexEventConverter {
 			this.#lastText = text;
 			return streamed ? [] : [{ kind: "text", sessionId, text }];
 		}
+		if (id && item["type"] === "sleep") return [{ kind: "tool-end", sessionId, toolUseId: id, isError: false, content: "", parentToolUseId: null }];
 		if (!id || (item["type"] !== "commandExecution" && item["type"] !== "fileChange")) return [];
 		const status = str(item["status"]);
 		const isError = status !== "completed";
