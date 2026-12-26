@@ -27,6 +27,7 @@ export type AgentNode = {
 	readonly endedAt: number | null;
 	readonly current: string;
 	readonly steps: readonly AgentStep[];
+	/** It works on after its launch, so its parent's end does not end it. */
 	readonly background?: boolean;
 };
 export type AgentTree = { readonly nodes: Readonly<Record<string, AgentNode>>; readonly order: readonly string[] };
@@ -269,7 +270,17 @@ export function applyChatEvent(tree: AgentTree, meta: ChatMeta, event: UiEvent, 
 		case "tool-end": {
 			const node = tree.nodes[toolId(event.toolUseId)];
 			if (!node || (node.kind !== "subagent" && node.kind !== "antigravity")) return tree;
-			return closeSubtree(tree, node.id, event.isError ? "failed" : "done", now);
+			// Only a launch receipt: the agent works on until its task-state says otherwise.
+			if (event.launched) return node.status === "running" && !node.background ? put(tree, { ...node, background: true }) : tree;
+			return endAgent(tree, meta, node.id, event.isError ? "failed" : "done", now);
+		}
+		case "task-state": {
+			const node = tree.nodes[toolId(event.toolUseId)];
+			if (!node || (node.kind !== "subagent" && node.kind !== "antigravity")) return tree;
+			if (event.state !== "running") return endAgent(tree, meta, node.id, event.state, now);
+			if (node.status === "running") return node.background ? tree : put(tree, { ...node, background: true });
+			// An agent resumed after it finished.
+			return put(tree, { ...node, background: true, status: "running", startedAt: now, endedAt: null, current: "" });
 		}
 		case "subagent-text": {
 			const node = tree.nodes[toolId(event.parentToolUseId)];
@@ -286,6 +297,11 @@ export function applyChatEvent(tree: AgentTree, meta: ChatMeta, event: UiEvent, 
 		default:
 			return tree;
 	}
+}
+
+/** Ends an agent. A background agent that a Claude agent started works on, and reports its own end. */
+function endAgent(tree: AgentTree, meta: ChatMeta, id: string, status: AgentStatus, now: number): AgentTree {
+	return closeSubtree(tree, id, status, now, meta.agent === "claude" && status === "done");
 }
 
 function endTurn(tree: AgentTree, chatId: string, status: AgentStatus, now: number): AgentTree {

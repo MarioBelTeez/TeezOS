@@ -1,0 +1,18 @@
+{"type":"system","subtype":"session_state_changed","state":"running","session_id":"session-1"}
+{"type":"assistant","parent_tool_use_id":null,"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_agent","name":"Agent","input":{"description":"Run sleep and echo command","prompt":"Run the Bash command: sleep 5; echo hi. Then reply done.","subagent_type":"general-purpose","model":"haiku"}}]},"session_id":"session-1"}
+{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"task-agent","task_type":"local_agent","description":"Run sleep and echo command"}],"session_id":"session-1"}
+{"type":"system","subtype":"task_started","task_id":"task-agent","tool_use_id":"toolu_agent","description":"Run sleep and echo command","subagent_type":"general-purpose","is_backgrounded":true,"spawn_depth":1,"task_type":"local_agent","session_id":"session-1"}
+{"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_agent","content":[{"type":"text","text":"Async agent launched successfully."}]}]},"tool_use_result":{"isAsync":true,"status":"async_launched","agentId":"task-agent","description":"Run sleep and echo command"},"session_id":"session-1"}
+{"type":"assistant","parent_tool_use_id":null,"message":{"role":"assistant","content":[{"type":"text","text":"launched"}]},"session_id":"session-1"}
+{"type":"assistant","parent_tool_use_id":"toolu_agent","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_step","name":"Bash","input":{"command":"sleep 5; echo hi","description":"Sleep 5 seconds then echo hi"}}]},"session_id":"session-1"}
+{"type":"system","subtype":"task_started","task_id":"task-bash","tool_use_id":"toolu_step","owned_by_subagent":true,"description":"Sleep 5 seconds then echo hi","is_backgrounded":false,"parent_task_id":"task-agent","task_type":"local_bash","session_id":"session-1"}
+{"type":"system","subtype":"task_notification","task_id":"task-bash","tool_use_id":"toolu_step","owned_by_subagent":true,"status":"completed","summary":"Sleep 5 seconds then echo hi","output_file":"","session_id":"session-1"}
+{"type":"user","parent_tool_use_id":"toolu_agent","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_step","content":"hi"}]},"session_id":"session-1"}
+{"type":"assistant","parent_tool_use_id":"toolu_agent","message":{"role":"assistant","content":[{"type":"text","text":"done"}]},"session_id":"session-1"}
+{"type":"system","subtype":"task_updated","task_id":"task-agent","patch":{"status":"completed","end_time":1798243682679},"session_id":"session-1"}
+{"type":"system","subtype":"task_notification","task_id":"task-agent","tool_use_id":"toolu_agent","status":"completed","summary":"done","output_file":"","session_id":"session-1"}
+{"type":"system","subtype":"background_tasks_changed","tasks":[],"session_id":"session-1"}
+{"type":"assistant","parent_tool_use_id":null,"message":{"role":"assistant","content":[{"type":"text","text":"ok"}]},"session_id":"session-1"}
+{"type":"result","subtype":"success","is_error":false,"duration_ms":2641,"num_turns":2,"result":"launched","total_cost_usd":0.011363354999999999,"session_id":"session-1"}
+{"type":"result","subtype":"success","is_error":false,"duration_ms":580,"num_turns":1,"result":"ok","total_cost_usd":0.011363354999999999,"session_id":"session-1"}
+{"type":"system","subtype":"session_state_changed","state":"idle","session_id":"session-1"}

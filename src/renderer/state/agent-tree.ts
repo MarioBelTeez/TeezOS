@@ -64,7 +64,7 @@ export const useAgentTree = create<AgentTreeState>((set, get) => {
 });
 
 /** Only these events can change the tree; a text delta only while its chat is not yet marked running. */
-const TREE_EVENTS: ReadonlySet<UiEvent["kind"]> = new Set(["tool-start", "tool-end", "subagent-text", "turn-end", "turn-cancelled", "run-error"]);
+const TREE_EVENTS: ReadonlySet<UiEvent["kind"]> = new Set(["tool-start", "tool-end", "task-state", "subagent-text", "turn-end", "turn-cancelled", "run-error"]);
 
 /**
  * Whether an event for this chat needs the tree at all. Called per token, so

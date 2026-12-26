@@ -22,10 +22,16 @@
  * with `parent_tool_use_id` (the Task's `tool_use` id). Its tool calls keep
  * that parent so the window can nest them; its prose is not the answer to the
  * user, so it becomes `subagent-text` rather than `text`.
+ *
+ * **Background tasks.** A subagent (or shell command) in the background answers
+ * its call at once with a launch receipt and works on. That `tool-end` is marked
+ * `launched`, and the real end comes as a `task-state`.
  */
 
 /** Tokens in the model's context at the last top-level call, out of its window. */
 export type ContextUse = { readonly used: number; readonly window: number };
+
+type TaskEnd = "done" | "failed" | "cancelled";
 
 export type UiEvent =
 	| {
@@ -62,6 +68,16 @@ export type UiEvent =
 			readonly isError: boolean;
 			readonly content: string;
 			readonly parentToolUseId: string | null;
+			/** The call moved to the background: this is only its launch receipt, and `task-state` tells its end. */
+			readonly launched?: true;
+	  }
+	| {
+			/** A background task started (or was resumed) or ended. A foreground one sends none: its `tool-end` is its end. */
+			readonly kind: "task-state";
+			readonly sessionId: string;
+			/** The call that first started the task; its subagent's messages keep naming that one after a resume. */
+			readonly toolUseId: string;
+			readonly state: "running" | TaskEnd;
 	  }
 	| {
 			readonly kind: "turn-end";
@@ -124,6 +140,24 @@ function num(value: unknown, fallback = 0): number {
 	return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
+/** How a task ended, in `task_notification` ("stopped") or `task_updated` ("killed") words; null while it has not. */
+function taskEnd(status: unknown): TaskEnd | null {
+	if (status === "completed") return "done";
+	if (status === "failed") return "failed";
+	return status === "stopped" || status === "killed" ? "cancelled" : null;
+}
+
+/**
+ * The task a structured tool output says it launched: an agent
+ * (`async_launched`, `remote_launched`) or a shell command. Null for a result
+ * that is the call's real end.
+ */
+function launchedTask(output: unknown): string | null {
+	if (!isBag(output)) return null;
+	if (output["status"] === "async_launched" || output["status"] === "remote_launched") return str(output["agentId"]) || str(output["taskId"]);
+	return str(output["backgroundTaskId"]) || null;
+}
+
 /** Tool results arrive as a string or as content blocks; the card wants text. */
 function flattenContent(value: unknown): string {
 	if (typeof value === "string") return value;
@@ -151,6 +185,12 @@ export class EventConverter {
 
 	/** Context tokens at the last top-level call; 0 until one reports usage. */
 	#lastContext = 0;
+
+	/** The call that first started each task: `task_updated` carries only a task id, and a resume names the call that woke it. */
+	readonly #taskCalls = new Map<string, string>();
+
+	/** Calls whose task works in the background and has not ended. */
+	readonly #background = new Set<string>();
 
 	push(message: unknown): UiEvent[] {
 		if (!isBag(message)) return [];
@@ -185,6 +225,7 @@ export class EventConverter {
 			const state = str(message["state"]);
 			return state === "idle" || state === "running" ? [{ kind: "session-state", sessionId, state }] : [];
 		}
+		if (subtype === "task_started" || subtype === "task_updated" || subtype === "task_notification") return this.#task(message, sessionId);
 		// hook_started / hook_response / status carry nothing the UI draws.
 		if (subtype !== "init") return [];
 
@@ -202,6 +243,32 @@ export class EventConverter {
 				slashCommands: Array.isArray(commands) ? commands.filter((c): c is string => typeof c === "string") : [],
 			},
 		];
+	}
+
+	/**
+	 * A background task's start and end. The end is told twice, by
+	 * `task_updated` and then `task_notification`; the first one counts.
+	 */
+	#task(message: Bag, sessionId: string): UiEvent[] {
+		const toolUseId = this.#taskCall(str(message["task_id"]), str(message["tool_use_id"]));
+		if (!toolUseId) return [];
+		const patch = message["patch"];
+		const change = isBag(patch) ? patch : message;
+		if (change["is_backgrounded"] === true) {
+			this.#background.add(toolUseId);
+			return [{ kind: "task-state", sessionId, toolUseId, state: "running" }];
+		}
+		const state = taskEnd(change["status"]);
+		if (!state || !this.#background.delete(toolUseId)) return [];
+		return [{ kind: "task-state", sessionId, toolUseId, state }];
+	}
+
+	/** The call a task belongs to: the first one seen with it. Empty when none was. */
+	#taskCall(taskId: string, toolUseId: string): string {
+		const known = this.#taskCalls.get(taskId);
+		if (known) return known;
+		if (taskId && toolUseId) this.#taskCalls.set(taskId, toolUseId);
+		return toolUseId;
 	}
 
 	#compacted(message: Bag, sessionId: string): UiEvent[] {
@@ -318,16 +385,26 @@ export class EventConverter {
 		const content = isBag(inner) ? inner["content"] : undefined;
 		if (!Array.isArray(content)) return [];
 
+		const launched = launchedTask(message["tool_use_result"]);
 		const events: UiEvent[] = [];
 		for (const block of content) {
 			if (!isBag(block) || block["type"] !== "tool_result") continue;
+			const toolUseId = str(block["tool_use_id"]);
+			const isError = block["is_error"] === true;
+			if (launched !== null && !isError) {
+				this.#taskCall(launched, toolUseId);
+				this.#background.add(toolUseId);
+			}
 			events.push({
 				kind: "tool-end",
 				sessionId,
-				toolUseId: str(block["tool_use_id"]),
-				isError: block["is_error"] === true,
+				toolUseId,
+				isError,
 				content: flattenContent(block["content"]),
 				parentToolUseId,
+				// A subagent's own results come without the structured output, so
+				// what task_started said counts as well.
+				...(!isError && this.#background.has(toolUseId) ? { launched: true as const } : {}),
 			});
 		}
 		return events;

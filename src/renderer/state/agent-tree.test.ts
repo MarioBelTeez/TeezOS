@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { EMPTY_TREE, HIDE_AFTER_MS } from "../agents/tree.ts";
-import { useAgentTree } from "./agent-tree.ts";
+import { treeWants, useAgentTree } from "./agent-tree.ts";
 
 const meta = (chatId: string) => ({ chatId, title: chatId, agent: "claude" as const, model: "opus" });
 const start = (toolUseId: string, name = "Read", input: Record<string, unknown> = { file_path: "x" }) =>
@@ -45,5 +45,9 @@ describe("agent tree store", () => {
 		const before = useAgentTree.getState().tree;
 		store.apply(meta("c"), { kind: "text-delta", sessionId: "s", text: "x" });
 		expect(useAgentTree.getState().tree).toBe(before);
+	});
+
+	test("the tree is told when a background task starts and ends", () => {
+		expect(treeWants("c", { kind: "task-state", sessionId: "s", toolUseId: "a", state: "done" })).toBe(true);
 	});
 });
