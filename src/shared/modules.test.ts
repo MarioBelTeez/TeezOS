@@ -85,3 +85,17 @@ describe("chat.autoContinue", () => {
 		expect(normalizeModules({ chat: { autoContinue: "no" } }, []).chat.autoContinue).toBe(true);
 	});
 });
+
+describe("agents.layout", () => {
+	test("is the tree by default, keeps the map, and falls back from anything else", () => {
+		expect(normalizeModules({}, []).agents.layout).toBe("tree");
+		expect(normalizeModules({ agents: { enabled: true } }, []).agents.layout).toBe("tree");
+		expect(normalizeModules({ agents: { layout: "map" } }, []).agents.layout).toBe("map");
+		expect(normalizeModules({ agents: { layout: "graph" } }, []).agents.layout).toBe("tree");
+	});
+	test("picking the map leaves the switch alone, and turning the view off keeps the choice", () => {
+		const map = mergeModules(normalizeModules({ agents: { enabled: false } }, []), { agents: { layout: "map" } });
+		expect(map.agents).toEqual({ enabled: false, layout: "map" });
+		expect(mergeModules(map, { agents: { enabled: true } }).agents).toEqual({ enabled: true, layout: "map" });
+	});
+});

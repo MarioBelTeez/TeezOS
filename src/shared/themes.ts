@@ -232,6 +232,7 @@ export function themeVars(theme: Theme): Readonly<Record<string, string>> {
 		"--color-white": theme.scheme === "light" ? t.text : "#ffffff",
 		"--color-inset": theme.scheme === "light" ? t.border : "#000000",
 		"--color-inset-rgb": theme.scheme === "light" ? hexToRgb(t.border) : "0 0 0",
+		"--color-done": theme.scheme === "light" ? "#23744a" : "#73c991",
 		"color-scheme": theme.scheme,
 	};
 }

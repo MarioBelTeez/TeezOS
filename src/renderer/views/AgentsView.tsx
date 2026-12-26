@@ -3,12 +3,16 @@ import { useAgentTree } from "../state/agent-tree.ts";
 import { useSettings } from "../state/settings.ts";
 import { AgentCard } from "../agents/AgentCard.tsx";
 import { AgentDrawer } from "../agents/AgentDrawer.tsx";
+import { AgentMap } from "../agents/AgentMap.tsx";
+import { anyReporting } from "../agents/map-scenes.ts";
 import { childrenOf, visibleRoots, type AgentNode, type AgentTree } from "../agents/tree.ts";
+import type { AgentsLayout } from "../../shared/modules.ts";
 
 /**
  * Every agent at work, newest first: each chat, the subagents and
  * Antigravity runs it started (nested as they nest), and the server's
  * automation runs. Running edges flow; a card opens its log on the right.
+ * The header switches between that tree and a live map of the same agents.
  */
 
 /** The elapsed clocks tick each second while something runs; otherwise often enough to dim and drop old cards. */
@@ -43,8 +47,10 @@ function useOnScreen(ref: React.RefObject<HTMLElement | null>): boolean {
 	return inView && pageVisible;
 }
 
-function useNow(active: boolean, intervalMs: number): number {
+/** The time, read again every `every(now)` ms while the view is on screen. */
+function useNow(active: boolean, every: (now: number) => number): number {
 	const [now, setNow] = useState(() => Date.now());
+	const intervalMs = every(now);
 	useEffect(() => {
 		if (!active) return;
 		setNow(Date.now());
@@ -102,7 +108,9 @@ export function AgentsView(): React.JSX.Element {
 	const root = useRef<HTMLDivElement>(null);
 	const onScreen = useOnScreen(root);
 	const running = useMemo(() => tree.order.filter((id) => tree.nodes[id]?.status === "running").length, [tree]);
-	const now = useNow(onScreen, running > 0 ? TICK_RUNNING_MS : TICK_IDLE_MS);
+	const layout = useSettings((s) => s.settings?.modules.agents.layout ?? "tree");
+	// On the map a finished agent reports back for a few seconds, which has to end on time even when nothing else runs.
+	const now = useNow(onScreen, (at) => (running > 0 || (layout === "map" && anyReporting(tree, at)) ? TICK_RUNNING_MS : TICK_IDLE_MS));
 	// The Automations module off: the server's runs are not asked for at all.
 	const automationsOn = useSettings((s) => s.settings?.modules.automations.enabled ?? false);
 	const runsError = useAutomationRuns(onScreen && automationsOn);
@@ -120,26 +128,29 @@ export function AgentsView(): React.JSX.Element {
 		>
 			<header className="border-b border-border px-6 py-3">
 				{/* Header and tree share one centred column, so a wide window does not leave the tree in a corner. */}
-				<div className="mx-auto flex w-full max-w-3xl items-baseline gap-3">
+				<div className="mx-auto flex w-full max-w-3xl flex-wrap items-baseline gap-x-3 gap-y-1">
 					<h1 className="glow-text font-display text-3xl tracking-wide">AGENTS</h1>
 					<span className="font-mono text-[10.5px] text-muted">
 						{running > 0 ? `${running} running` : "idle"}
 						{roots.length > 0 ? ` · ${roots.length} shown` : ""}
 					</span>
 					{runsError ? (
-						<span className="ml-auto truncate font-mono text-[10.5px] text-muted" title={runsError}>
+						<span className="min-w-0 flex-1 truncate text-right font-mono text-[10.5px] text-muted" title={runsError}>
 							Automations unreachable: {runsError}
 						</span>
 					) : null}
+					<LayoutSwitch layout={layout} />
 				</div>
 			</header>
-			<div className="min-h-0 flex-1 overflow-auto px-6 py-4">
+			<div className={`min-h-0 flex-1 overflow-auto py-4 ${layout === "map" ? "px-3" : "px-6"}`}>
 				{roots.length === 0 ? (
 					<div className="flex h-full items-center justify-center">
 						<p className="max-w-sm text-center font-mono text-[11px] leading-relaxed text-muted">
 							No agents running. Subagents and Antigravity runs show up here live.
 						</p>
 					</div>
+				) : layout === "map" ? (
+					<AgentMap tree={tree} onScreen={onScreen} now={now} selected={selected} onSelect={select} />
 				) : (
 					<div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
 						{roots.map((node) => (
@@ -149,6 +160,32 @@ export function AgentsView(): React.JSX.Element {
 				)}
 			</div>
 			{selectedNode ? <AgentDrawer node={selectedNode} now={now} onClose={() => select(null)} /> : null}
+		</div>
+	);
+}
+
+const LAYOUTS: readonly { readonly id: AgentsLayout; readonly label: string }[] = [
+	{ id: "tree", label: "Tree" },
+	{ id: "map", label: "Live map" },
+];
+
+/** Tree or live map; the choice is kept in Settings → Agents. */
+function LayoutSwitch({ layout }: { readonly layout: AgentsLayout }): React.JSX.Element {
+	return (
+		<div role="group" aria-label="Show the agents as" className="ml-auto flex shrink-0 self-center ring-1 ring-border">
+			{LAYOUTS.map(({ id, label }) => (
+				<button
+					key={id}
+					type="button"
+					aria-pressed={layout === id}
+					onClick={() => useSettings.getState().setModules({ agents: { layout: id } })}
+					className={`px-2.5 py-0.5 font-condensed text-[11.5px] uppercase tracking-wider transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text ${
+						layout === id ? "bg-red text-on-red" : "text-muted hover:text-text"
+					}`}
+				>
+					{label}
+				</button>
+			))}
 		</div>
 	);
 }

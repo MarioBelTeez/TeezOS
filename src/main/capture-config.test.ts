@@ -39,6 +39,10 @@ describe("parseCaptureView", () => {
 		expect(parseCaptureView(" Chat ")).toBe("chat");
 	});
 
+	it("accepts agents:map for the Agents view as a live map", () => {
+		expect(parseCaptureView("agents:map")).toBe("agents:map");
+		expect(parseCaptureView("agents:tree")).toBeNull();
+	});
 	it("accepts brain:graph for the Brain view in graph mode", () => {
 		expect(parseCaptureView("brain:graph")).toBe("brain:graph");
 		expect(parseCaptureView("brain:note")).toBeNull();
