@@ -262,6 +262,20 @@ describe("CodexSession", () => {
 		expect(approvals).toEqual([]);
 	});
 
+	test("an agent still at work when Codex exits between turns is told to have stopped", async () => {
+		const { session, children, events } = setup();
+		session.send("hello");
+		await flush();
+		const child = children[0]!;
+		child.send({ method: "item/completed", params: { threadId: "thread-1", item: { type: "collabAgentToolCall", id: "c1", tool: "spawnAgent", status: "completed", receiverThreadIds: ["child-1"], prompt: "Look around" } } });
+		child.send({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } });
+		await flush();
+		child.emit("exit", 0);
+		await flush();
+		expect(events.at(-1)).toMatchObject({ kind: "task-state", toolUseId: "codex:child-1", state: "cancelled" });
+		expect(events.some((e) => e.kind === "run-error")).toBe(false);
+	});
+
 	test("Codex exiting mid-turn is one run-error; the next message starts a new process that resumes the thread", async () => {
 		const { session, children, events } = setup();
 		session.send("first");

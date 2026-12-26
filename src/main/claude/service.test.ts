@@ -370,6 +370,29 @@ describe("ClaudeSession — stopping and failing", () => {
 		await vi.waitFor(() => expect(received[1]).toEqual(["continue"]));
 	});
 
+	test("a background agent still at work when the CLI ends between turns is told to have stopped", async () => {
+		const events: UiEvent[] = [];
+		const query: QueryFn = () => {
+			async function* run(): AsyncGenerator<unknown, void> {
+				yield { type: "system", subtype: "init", session_id: "sess-7", model: "claude-opus", permissionMode: "auto", tools: [], cwd: "C:\\ws", slash_commands: [] };
+				yield { type: "system", subtype: "task_started", session_id: "sess-7", task_id: "t1", tool_use_id: "call-1", is_backgrounded: true };
+				yield { type: "system", subtype: "session_state_changed", session_id: "sess-7", state: "idle" };
+				// The turn is over; the CLI then ends cleanly with the agent still running.
+			}
+			return run();
+		};
+		const session = new ClaudeSession({
+			query,
+			claudePath: "C:\\claude.exe",
+			cwd: "C:\\ws",
+			onEvent: (e) => events.push(e),
+			onApproval: () => undefined,
+		});
+		session.send("hello");
+		await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ kind: "task-state", toolUseId: "call-1", state: "cancelled", sessionId: "sess-7" }));
+		expect(events.some((e) => e.kind === "run-error")).toBe(false);
+	});
+
 	test("if the CLI generator ends mid-turn without a result, emits a run-error so the UI is not stuck", async () => {
 		const events: UiEvent[] = [];
 		const query: QueryFn = () => {

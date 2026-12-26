@@ -318,6 +318,7 @@ export class CodexSession implements AgentSession {
 		this.#running = false;
 		this.#turnId = "";
 		if (this.#disposed) return;
+		for (const event of this.#converter.endWorkers()) this.#emit(event);
 		if (wasRunning || code !== 0) {
 			// Codex's stderr is coloured log output; the card wants plain text.
 			// eslint-disable-next-line no-control-regex

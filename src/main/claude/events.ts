@@ -264,6 +264,13 @@ export class EventConverter {
 		return [{ kind: "task-state", sessionId, toolUseId, state }];
 	}
 
+	/** The CLI is gone and its background tasks with it: each one that had not ended was cancelled. */
+	endBackground(sessionId: string): UiEvent[] {
+		const ended = [...this.#background].map((toolUseId): UiEvent => ({ kind: "task-state", sessionId, toolUseId, state: "cancelled" }));
+		this.#background.clear();
+		return ended;
+	}
+
 	/** The call a task belongs to: the first one seen with it. Empty when none was. */
 	#taskCall(taskId: string, toolUseId: string): string {
 		const known = this.#taskCalls.get(taskId);

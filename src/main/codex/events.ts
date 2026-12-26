@@ -85,6 +85,18 @@ export class CodexEventConverter {
 		return events;
 	}
 
+	/** Codex is gone and its agents with it: each one that had not ended was cancelled. */
+	endWorkers(): UiEvent[] {
+		const sessionId = this.#sessionId();
+		const ended: UiEvent[] = [];
+		for (const [id, state] of this.#workers) {
+			if (state !== "running") continue;
+			this.#workers.set(id, "cancelled");
+			ended.push({ kind: "task-state", sessionId, toolUseId: "codex:" + id, state: "cancelled" });
+		}
+		return ended;
+	}
+
 	/** Zero or more chat events for one notification; unknown methods give []. */
 	convert(method: string, params: unknown): UiEvent[] {
 		if (!isBag(params)) return [];

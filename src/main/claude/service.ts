@@ -342,10 +342,11 @@ export class ClaudeSession {
 
 	async #drain(handle: QueryHandle): Promise<void> {
 		const input = this.#input;
+		const converter = this.#converter;
 		let errored = false;
 		try {
 			for await (const message of handle) {
-				for (const event of this.#converter.push(message)) {
+				for (const event of converter.push(message)) {
 					if (event.kind === "session-ready") this.#sessionId = event.sessionId;
 					if (
 						event.kind === "turn-end" ||
@@ -387,6 +388,8 @@ export class ClaudeSession {
 				input.close();
 				this.#input = new PushStream();
 			}
+			// Between turns nothing else would say that what still worked in the background has stopped.
+			if (!this.#disposed) for (const event of converter.endBackground(this.#sessionId)) this.#deps.onEvent(event);
 			if (!errored && !this.#disposed && this.#inTurn) {
 				this.#inTurn = false;
 				this.#deps.onEvent({
