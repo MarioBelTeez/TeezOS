@@ -6,7 +6,8 @@ import { CodexEventConverter } from "./events.ts";
 function replay(name: string): UiEvent[] {
 	const lines = readFileSync(new URL(`./__fixtures__/${name}.ndjson`, import.meta.url), "utf8").split("\n").filter((l) => l.trim());
 	let now = 1_000;
-	const converter = new CodexEventConverter(() => "thread-1", () => (now += 10));
+	const threadId = JSON.parse(lines[0]!).params?.thread?.id ?? "thread-1";
+	const converter = new CodexEventConverter(() => threadId, () => (now += 10));
 	const events: UiEvent[] = [];
 	for (const line of lines) {
 		const message = JSON.parse(line) as { method?: string; params?: unknown; id?: unknown };
@@ -84,11 +85,11 @@ describe("CodexEventConverter", () => {
 
 	test("a failed turn and a final error notification become run-errors; a retrying one does not", () => {
 		const converter = new CodexEventConverter(() => "thread-1", () => 0);
-		expect(converter.convert("turn/completed", { threadId: "t", turn: { id: "u", status: "failed", items: [], error: { message: "model overloaded" } } })).toEqual([
+		expect(converter.convert("turn/completed", { threadId: "thread-1", turn: { id: "u", status: "failed", items: [], error: { message: "model overloaded" } } })).toEqual([
 			{ kind: "run-error", sessionId: "thread-1", reason: "codex-turn-failed", message: "model overloaded" },
 		]);
-		expect(converter.convert("error", { error: { message: "stream lost" }, willRetry: true, threadId: "t", turnId: "u" })).toEqual([]);
-		expect(converter.convert("error", { error: { message: "stream lost" }, willRetry: false, threadId: "t", turnId: "u" })).toEqual([
+		expect(converter.convert("error", { error: { message: "stream lost" }, willRetry: true, threadId: "thread-1", turnId: "u" })).toEqual([]);
+		expect(converter.convert("error", { error: { message: "stream lost" }, willRetry: false, threadId: "thread-1", turnId: "u" })).toEqual([
 			{ kind: "run-error", sessionId: "thread-1", reason: "codex-error", message: "stream lost" },
 		]);
 	});
@@ -100,4 +101,29 @@ describe("CodexEventConverter", () => {
 		expect(converter.convert("item/agentMessage/delta", null)).toEqual([]);
 		expect(converter.convert("turn/completed", { turn: "nonsense" })).toEqual([]);
 	});
+});
+
+test("a completed spawn and a child turn do not finish the parent", () => {
+	const c = new CodexEventConverter(() => "main");
+	const item = { type: "collabAgentToolCall", tool: "spawnAgent", status: "completed", receiverThreadIds: ["child"], agentsStates: {} };
+	expect(c.convert("item/completed", { item }).map(e => e.kind)).toEqual(["tool-start", "task-state"]);
+	expect(c.convert("turn/completed", { threadId: "child", turn: { status: "completed" } })).toEqual([expect.objectContaining({ kind: "task-state", state: "done" })]);
+	expect(c.convert("item/completed", { item: { type: "subAgentActivity", agentThreadId: "child", kind: "completed" } })).toEqual([]);
+});
+
+test.each([76626, 78211, 1, 3600001])("reports the worker duration %i even when the child finishes before its spawn receipt", durationMs => {
+	const c = new CodexEventConverter(() => "main");
+	const child = { threadId: "child", turn: { status: "completed", durationMs } };
+	expect(c.convert("turn/completed", child)).toEqual([]);
+	const item = { type: "subAgentActivity", kind: "started", agentThreadId: "child" };
+	expect(c.convert("item/completed", { item }).at(-1)).toMatchObject({ state: "done", durationMs });
+	expect(c.convert("item/completed", { item })).toEqual([]);
+});
+
+test("a delayed wait snapshot cannot restart a completed worker", () => {
+	const c = new CodexEventConverter(() => "main");
+	const activity = (kind: string) => c.convert("item/completed", { item: { type: "subAgentActivity", kind, agentThreadId: "a", id: kind } });
+	activity("started");
+	activity("completed");
+	expect(c.convert("item/completed", { item: { type: "collabAgentToolCall", tool: "wait", agentsStates: { a: { status: "running" } } } })).toEqual([]);
 });

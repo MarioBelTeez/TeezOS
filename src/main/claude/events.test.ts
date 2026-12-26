@@ -355,3 +355,98 @@ describe("EventConverter session state", () => {
 		expect(c.push({ type: "system", subtype: "session_state_changed", session_id: "s" })).toEqual([]);
 	});
 });
+
+describe("EventConverter — background tasks", () => {
+	const tasks = (events: readonly UiEvent[]) => events.flatMap((e) => (e.kind === "task-state" ? [[e.toolUseId, e.state]] : []));
+	const started = (taskId: string, toolUseId: string, isBackgrounded?: boolean) => ({
+		type: "system",
+		subtype: "task_started",
+		session_id: "s",
+		task_id: taskId,
+		tool_use_id: toolUseId,
+		...(isBackgrounded === undefined ? {} : { is_backgrounded: isBackgrounded }),
+	});
+	const updated = (taskId: string, patch: Record<string, unknown>) => ({ type: "system", subtype: "task_updated", session_id: "s", task_id: taskId, patch });
+	const notified = (taskId: string, toolUseId: string, status: string) => ({ type: "system", subtype: "task_notification", session_id: "s", task_id: taskId, tool_use_id: toolUseId, status });
+	const result = (toolUseId: string, output?: Record<string, unknown>, isError = false) => ({
+		type: "user",
+		session_id: "s",
+		parent_tool_use_id: null,
+		message: { content: [{ type: "tool_result", tool_use_id: toolUseId, content: "x", is_error: isError }] },
+		...(output ? { tool_use_result: output } : {}),
+	});
+
+	test("a recorded background agent: its result is marked as a launch, and its end comes once, after its steps", () => {
+		const events = convert(fixture("background-agent"));
+		expect(kinds(events)).toEqual([
+			"session-state",
+			"tool-start",
+			"task-state",
+			"tool-end",
+			"text",
+			"tool-start",
+			"tool-end",
+			"subagent-text",
+			"task-state",
+			"text",
+			"turn-end",
+			"turn-end",
+			"session-state",
+		]);
+		expect(tasks(events)).toEqual([["toolu_agent", "running"], ["toolu_agent", "done"]]);
+		expect(events.flatMap((e) => (e.kind === "tool-end" ? [[e.toolUseId, e.launched]] : []))).toEqual([["toolu_agent", true], ["toolu_step", undefined]]);
+	});
+
+	// The resumed run is announced under the SendMessage call that woke it, while
+	// the agent's own messages keep naming the Agent call that first started it.
+	test("a recorded agent resumed after it finished runs again under its own Agent call", () => {
+		const events = convert(fixture("resumed-agent"));
+		expect(tasks(events)).toEqual([["toolu_agent", "running"], ["toolu_agent", "done"]]);
+		expect(events.findIndex((e) => e.kind === "tool-end" && e.toolUseId === "toolu_agent")).toBeLessThan(events.findIndex((e) => e.kind === "task-state"));
+		expect(events.some((e) => e.kind === "tool-end" && e.launched)).toBe(false);
+	});
+
+	test("a foreground task sends nothing of its own: its tool result is its end", () => {
+		expect(tasks(convert([started("t", "A", false), updated("t", { status: "completed" }), notified("t", "A", "completed")]))).toEqual([]);
+		expect(convert([started("t", "A", false), result("A", { status: "completed" })])).toEqual([{ kind: "tool-end", sessionId: "s", toolUseId: "A", isError: false, content: "x", parentToolUseId: null }]);
+	});
+
+	test("a foreground task moved to the background later is known by its task id alone", () => {
+		const events = convert([started("t", "A", false), updated("t", { is_backgrounded: true }), result("A"), updated("t", { status: "failed" })]);
+		expect(tasks(events)).toEqual([["A", "running"], ["A", "failed"]]);
+		expect(events.find((e) => e.kind === "tool-end")).toMatchObject({ launched: true });
+	});
+
+	test("a terminal update wins over a repeated background flag", () => {
+		const events = convert([started("t", "A", true), updated("t", { status: "completed", is_backgrounded: true }), notified("t", "A", "completed")]);
+		expect(events.map(e => e.kind === "task-state" && e.state)).toEqual(["running", "done"]);
+	});
+
+	test("the receipt may come before task_started, or without it", () => {
+		const receipt = result("A", { status: "async_launched", agentId: "t" });
+		expect(convert([receipt])[0]).toMatchObject({ kind: "tool-end", launched: true });
+		expect(tasks(convert([receipt, started("t", "A", true), notified("t", "A", "completed")]))).toEqual([["A", "running"], ["A", "done"]]);
+		expect(tasks(convert([receipt, updated("t", { status: "completed" })]))).toEqual([["A", "done"]]);
+	});
+
+	test("remote agents and background shell commands are launches too", () => {
+		expect(convert([result("A", { status: "remote_launched", taskId: "t" })])[0]).toMatchObject({ launched: true });
+		expect(convert([result("B", { stdout: "", backgroundTaskId: "b" })])[0]).toMatchObject({ launched: true });
+	});
+
+	// A subagent's own tool results carry no structured output.
+	test("a launch without structured output is known from task_started", () => {
+		expect(convert([started("t", "A", true), result("A")]).at(-1)).toMatchObject({ kind: "tool-end", launched: true });
+		expect(convert([started("t", "A", true), result("A", undefined, true)]).at(-1)).not.toHaveProperty("launched");
+	});
+
+	test("stopped and killed tasks are cancelled; other updates say nothing", () => {
+		expect(tasks(convert([started("t", "A", true), notified("t", "A", "stopped")]))).toEqual([["A", "running"], ["A", "cancelled"]]);
+		expect(tasks(convert([started("t", "A", true), updated("t", { status: "killed" })]))).toEqual([["A", "running"], ["A", "cancelled"]]);
+		expect(tasks(convert([started("t", "A", true), updated("t", { status: "paused" }), updated("t", { description: "x" })]))).toEqual([["A", "running"]]);
+	});
+
+	test("a task nobody can place, or a malformed one, is ignored", () => {
+		expect(convert([updated("nope", { status: "completed" }), { type: "system", subtype: "task_updated", task_id: "t" }, { type: "system", subtype: "task_started", task_id: "t", is_backgrounded: true }, { type: "system", subtype: "task_notification" }])).toEqual([]);
+	});
+});

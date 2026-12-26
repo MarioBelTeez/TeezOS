@@ -295,17 +295,23 @@ export function reduceChat(chat: ChatView, event: UiEvent): ChatView {
 			return withCard({ ...chat, streamingId: null }, (id) => ({ id, kind: "tool", ...step }));
 		}
 
+		case "task-state":
 		case "tool-end": {
-			const status = event.isError ? ("failed" as const) : ("done" as const);
+			if (event.kind === "tool-end" && event.launched) return chat;
+			if (event.kind === "task-state" && !chat.cards.some(c => c.kind === "tool" && (c.toolUseId === event.toolUseId || c.steps?.some(s => s.toolUseId === event.toolUseId)))) return chat;
+			const status: ToolStep["status"] = event.kind === "task-state"
+				? event.state === "cancelled" ? "failed" : event.state
+				: event.isError ? "failed" : "done";
+			const result = event.kind === "tool-end" ? event.content : undefined;
 			return {
 				...chat,
 				cards: chat.cards.map((card) => {
 					if (card.kind !== "tool") return card;
-					if (card.toolUseId === event.toolUseId) return { ...card, status, result: event.content };
+					if (card.toolUseId === event.toolUseId) return { ...card, status, result: result ?? card.result };
 					if (!card.steps?.some((s) => s.toolUseId === event.toolUseId)) return card;
 					return {
 						...card,
-						steps: card.steps.map((s) => (s.toolUseId === event.toolUseId ? { ...s, status, result: event.content } : s)),
+						steps: card.steps.map((s) => (s.toolUseId === event.toolUseId ? { ...s, status, result: result ?? s.result } : s)),
 					};
 				}),
 			};

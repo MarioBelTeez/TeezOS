@@ -52,7 +52,7 @@ export function formatElapsed(ms: number): string {
 }
 
 export function elapsedOf(node: AgentNode, now: number): number {
-	return (node.endedAt ?? now) - node.startedAt;
+	return node.durationMs ?? Math.max(0, (node.endedAt ?? now) - node.startedAt);
 }
 
 export function StatusChip({ status }: { readonly status: AgentStatus }): React.JSX.Element {
