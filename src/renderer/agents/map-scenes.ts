@@ -24,30 +24,10 @@ export type MapScene = {
 	readonly hidden: number;
 };
 
-/** What a link is doing: work going out, a result coming back, or nothing. */
-export type LinkFlow = "out" | "back" | "still";
-
-/** How long a finished agent's link shows it reporting back. */
-export const REPORT_BACK_MS = 6000;
 /** A scene keeps its newest finished agents; everything that still works is always drawn. */
-export const MAX_FINISHED_SHOWN = 6;
-/** App.tsx puts this before a worker's title; in the map its link already says so. */
+export const MAX_FINISHED_SHOWN = 12;
+/** App.tsx puts this before a worker's title; in the map its place already says so. */
 const WORKER_PREFIX = "TeezAI › ";
-
-export function linkFlow(node: AgentNode, now: number): LinkFlow {
-	if (node.status === "running") return "out";
-	// A cancelled agent was stopped: it has nothing to report.
-	if (node.status === "cancelled" || node.endedAt === null) return "still";
-	return now - node.endedAt < REPORT_BACK_MS ? "back" : "still";
-}
-
-/** Whether any agent finished so recently that its link still moves, so the clock keeps ticking for it. */
-export function anyReporting(tree: AgentTree, now: number): boolean {
-	return tree.order.some((id) => {
-		const node = tree.nodes[id];
-		return node !== undefined && linkFlow(node, now) === "back";
-	});
-}
 
 /** The chat at the top of `id`'s chain of orchestrators; `id` itself when it has none (or the chain goes round). */
 function topOf(tree: AgentTree, leadOf: LeadLookup, id: string): string {

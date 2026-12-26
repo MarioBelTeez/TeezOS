@@ -4,8 +4,8 @@ import { useSettings } from "../state/settings.ts";
 import { AgentCard } from "../agents/AgentCard.tsx";
 import { AgentDrawer } from "../agents/AgentDrawer.tsx";
 import { AgentMap } from "../agents/AgentMap.tsx";
-import { anyReporting } from "../agents/map-scenes.ts";
 import { childrenOf, visibleRoots, type AgentNode, type AgentTree } from "../agents/tree.ts";
+import { useOnScreen } from "../agents/use-panel.ts";
 import type { AgentsLayout } from "../../shared/modules.ts";
 
 /**
@@ -25,32 +25,8 @@ const ELBOW_RADIUS = 8;
 const EDGE_WIDTH = 24;
 const EDGE_X = 1;
 
-/** On screen: the panel is the visible tab of its group and the window is not minimised. */
-function useOnScreen(ref: React.RefObject<HTMLElement | null>): boolean {
-	const [inView, setInView] = useState(false);
-	const [pageVisible, setPageVisible] = useState(() => document.visibilityState === "visible");
-	useEffect(() => {
-		const element = ref.current;
-		if (!element) return;
-		const observer = new IntersectionObserver((entries) => {
-			const last = entries.at(-1);
-			if (last) setInView(last.isIntersecting);
-		});
-		observer.observe(element);
-		const onVisibility = (): void => setPageVisible(document.visibilityState === "visible");
-		document.addEventListener("visibilitychange", onVisibility);
-		return () => {
-			observer.disconnect();
-			document.removeEventListener("visibilitychange", onVisibility);
-		};
-	}, [ref]);
-	return inView && pageVisible;
-}
-
-/** The time, read again every `every(now)` ms while the view is on screen. */
-function useNow(active: boolean, every: (now: number) => number): number {
+function useNow(active: boolean, intervalMs: number): number {
 	const [now, setNow] = useState(() => Date.now());
-	const intervalMs = every(now);
 	useEffect(() => {
 		if (!active) return;
 		setNow(Date.now());
@@ -109,8 +85,7 @@ export function AgentsView(): React.JSX.Element {
 	const onScreen = useOnScreen(root);
 	const running = useMemo(() => tree.order.filter((id) => tree.nodes[id]?.status === "running").length, [tree]);
 	const layout = useSettings((s) => s.settings?.modules.agents.layout ?? "tree");
-	// On the map a finished agent reports back for a few seconds, which has to end on time even when nothing else runs.
-	const now = useNow(onScreen, (at) => (running > 0 || (layout === "map" && anyReporting(tree, at)) ? TICK_RUNNING_MS : TICK_IDLE_MS));
+	const now = useNow(onScreen, running > 0 ? TICK_RUNNING_MS : TICK_IDLE_MS);
 	// The Automations module off: the server's runs are not asked for at all.
 	const automationsOn = useSettings((s) => s.settings?.modules.automations.enabled ?? false);
 	const runsError = useAutomationRuns(onScreen && automationsOn);

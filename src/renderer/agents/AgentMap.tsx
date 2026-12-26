@@ -1,147 +1,83 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence } from "framer-motion";
+import { useEffect, useMemo, useRef } from "react";
+import { useAgentAsks } from "../state/agent-asks.ts";
 import { useAgentLeads } from "../state/agent-leads.ts";
-import { elapsedOf, formatElapsed } from "./AgentCard.tsx";
-import { MapBox } from "./MapBox.tsx";
-import { MapLink } from "./MapLink.tsx";
-import { COMPACT_BELOW, layoutScene } from "./map-layout.ts";
-import { buildScenes, linkFlow, type MapAgent, type MapScene } from "./map-scenes.ts";
+import { buildScenes } from "./map-scenes.ts";
 import type { AgentTree } from "./tree.ts";
+import { usePanelSize, usePixelRatio } from "./use-panel.ts";
+import { membersOf, type Member } from "./world/members.ts";
+import { useStill } from "./world/pace.ts";
+import { WorldStage } from "./world/WorldStage.tsx";
 
 /**
- * The Agents view as a live map: every chat with the agents that work for it
- * around it, linked by lines whose arrowheads show who is sending. Chats
- * working alone share rows at the end.
+ * The Agents view as a live map: a small world where every agent is a
+ * character that acts out what it is really doing. Each chat with agents has
+ * a stage of its own; chats working alone share one at the end.
  */
 
-/** A chat on its own takes this much of a row. */
-const ALONE_WIDTH = 240;
+/** Left for the chats working alone when a stage shares the panel with them. */
+const ROW_HEIGHT = 210;
+/** One of several stages is at least this high. */
+const STAGE_HEIGHT = 380;
 
-type SceneProps = {
-	readonly now: number;
-	readonly selected: string | null;
-	readonly onSelect: (id: string) => void;
-};
+/** The last look at the tree: a new stage picks up from there, so an agent that has just started is seen arriving. */
+type LastLook = { readonly tree: AgentTree; readonly members: ReadonlyMap<string, Member> };
 
-/** The element's width, measured before the first paint and followed from then on. */
-function useWidth(ref: React.RefObject<HTMLElement | null>): number {
-	const [width, setWidth] = useState(0);
-	useLayoutEffect(() => {
-		const element = ref.current;
-		if (!element) return;
-		const measure = (): void => setWidth(element.clientWidth);
-		measure();
-		const observer = new ResizeObserver(measure);
-		observer.observe(element);
-		return () => observer.disconnect();
-	}, [ref]);
-	return width;
-}
-
-export function AgentMap({ tree, onScreen, ...props }: SceneProps & { readonly tree: AgentTree; readonly onScreen: boolean }): React.JSX.Element {
-	const { now } = props;
-	const leadOf = useAgentLeads((s) => s.leadOf);
-	const scenes = useMemo(() => buildScenes(tree, leadOf, now), [tree, leadOf, now]);
-	const frame = useRef<HTMLDivElement>(null);
-	const width = useWidth(frame);
-	const busy = scenes.filter((scene) => scene.agents.length > 0);
-	const alone = scenes.filter((scene) => scene.agents.length === 0);
-	return (
-		<div ref={frame} className={`isolate flex w-full flex-col gap-12 ${onScreen ? "" : "agent-map-paused"}`}>
-			{/* A panel that is not laid out yet has no width: nothing to place the boxes by. */}
-			{width > 0 ? (
-				<>
-					{busy.map((scene) => (
-						<Scene key={scene.root.id} scene={scene} width={width} compact={width < COMPACT_BELOW} {...props} />
-					))}
-					{alone.length > 0 ? (
-						<div className="flex flex-wrap justify-center gap-x-10 gap-y-8">
-							{alone.map((scene) => (
-								<Scene key={scene.root.id} scene={scene} width={Math.min(width, ALONE_WIDTH)} compact {...props} />
-							))}
-						</div>
-					) : null}
-				</>
-			) : null}
-		</div>
-	);
-}
-
-type Drawn = { readonly agent: MapAgent; readonly reportsTo: string };
-
-/** Every agent in the scene, each before its own, with the name of whoever started it. */
-function flatten(agents: readonly MapAgent[], reportsTo: string): readonly Drawn[] {
-	return agents.flatMap((agent) => [{ agent, reportsTo }, ...flatten(agent.children, agent.title)]);
-}
-
-function Scene({
-	scene,
-	width,
-	compact,
+export function AgentMap({
+	tree,
+	onScreen,
 	now,
 	selected,
 	onSelect,
-}: SceneProps & { readonly scene: MapScene; readonly width: number; readonly compact: boolean }): React.JSX.Element {
-	const layout = useMemo(() => layoutScene(scene, width), [scene, width]);
-	const agents = flatten(scene.agents, scene.root.title);
-	const byId = new Map(agents.map((drawn) => [drawn.agent.node.id, drawn]));
-	const lastWidth = useRef(width);
-	const still = lastWidth.current !== width;
+}: {
+	readonly tree: AgentTree;
+	readonly onScreen: boolean;
+	readonly now: number;
+	readonly selected: string | null;
+	readonly onSelect: (id: string) => void;
+}): React.JSX.Element {
+	const leadOf = useAgentLeads((s) => s.leadOf);
+	const asking = useAgentAsks((s) => s.asking);
+	const scenes = useMemo(() => buildScenes(tree, leadOf, now).map(membersOf), [tree, leadOf, now]);
+	const frame = useRef<HTMLDivElement>(null);
+	const { width, height } = usePanelSize(frame);
+	const ratio = usePixelRatio();
+	const still = useStill();
+
+	const last = useRef<LastLook | null>(null);
+	const before = last.current;
+	const known = useMemo(() => (id: string): boolean => before?.tree.nodes[id] !== undefined, [before]);
 	useEffect(() => {
-		lastWidth.current = width;
-	}, [width]);
-	const shared = { compact, still, onSelect };
-	const root = scene.root;
+		last.current = { tree, members: new Map(scenes.flatMap(({ members }) => members.map((member) => [member.id, member]))) };
+	}, [tree, scenes]);
+
+	const teams = scenes.filter(({ members }) => members.length > 1);
+	const alone = useMemo(() => scenes.filter(({ members }) => members.length === 1).flatMap(({ members }) => members), [scenes]);
+	const teamHeight = teams.length === 1 && alone.length > 0 ? Math.max(height * 0.6, height - ROW_HEIGHT) : height;
+	const least = teams.length === 1 ? teamHeight : Math.min(teamHeight, STAGE_HEIGHT);
+	const panel = useMemo(() => ({ width, height: teamHeight, least, ratio }), [width, teamHeight, least, ratio]);
+	const startOf = (members: readonly Member[]): readonly Member[] | null =>
+		before && members.flatMap((member) => {
+			const old = before.members.get(member.id);
+			// A chat that starts its first agent becomes an orchestrator, and makes its entrance as one.
+			return old && old.leads === member.leads ? [{ ...old, parentId: member.parentId }] : [];
+		});
+	const shared = { asking, known, onScreen, still, now, selected, onSelect, panel };
 	return (
-		<section aria-label={`${root.title}: ${agents.length === 0 ? "no agents" : `${agents.length} agent${agents.length === 1 ? "" : "s"}`}`}>
-			<div className="relative" style={{ width, height: layout.height }}>
-				<AnimatePresence initial={false}>
-					{layout.links.map((link) => {
-						const node = byId.get(link.id)?.agent.node;
-						if (!node) return null;
+		<div ref={frame} className="isolate flex min-h-full w-full flex-col justify-center gap-10">
+			{/* A panel that is not laid out yet has no width: nowhere to stand. */}
+			{width > 0 ? (
+				<>
+					{teams.map(({ members, hidden }) => {
+						const [root] = members;
+						if (!root) return null;
+						const count = members.length - 1 + hidden;
 						return (
-							<MapLink key={link.key} d={link.d} length={link.length} portX={link.port.x} portY={link.port.y} status={node.status} flow={linkFlow(node, now)} />
+							<WorldStage key={root.id} {...shared} members={members} hidden={hidden} shape="team" label={`${root.title}: ${count} agent${count === 1 ? "" : "s"}`} start={startOf(members)} />
 						);
 					})}
-				</AnimatePresence>
-				<ul>
-					<MapBox
-						{...layout.root}
-						{...shared}
-						node={root}
-						title={root.title}
-						reportsTo={null}
-						labelHeight={layout.rootLabelHeight}
-						elapsed={formatElapsed(elapsedOf(root, now))}
-						selected={selected === root.id}
-					/>
-					<AnimatePresence initial={false}>
-						{layout.boxes.map(({ id, ...place }) => {
-							const drawn = byId.get(id);
-							if (!drawn) return null;
-							const { node, title } = drawn.agent;
-							return (
-								<MapBox
-									key={id}
-									{...place}
-									{...shared}
-									node={node}
-									title={title}
-									reportsTo={drawn.reportsTo}
-									labelHeight={layout.labelHeight}
-									elapsed={formatElapsed(elapsedOf(node, now))}
-									selected={selected === id}
-								/>
-							);
-						})}
-					</AnimatePresence>
-				</ul>
-			</div>
-			{scene.hidden > 0 ? (
-				<p className="mt-2 text-center font-mono text-[10.5px] text-muted">
-					{scene.hidden} more finished {scene.hidden === 1 ? "agent" : "agents"} in the tree
-				</p>
+					{alone.length > 0 ? <WorldStage {...shared} members={alone} hidden={0} shape="row" label="Chats without agents" start={startOf(alone)} /> : null}
+				</>
 			) : null}
-		</section>
+		</div>
 	);
 }

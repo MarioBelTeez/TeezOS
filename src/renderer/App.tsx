@@ -13,6 +13,7 @@ import { startUsagePolling, useUsage, usageMayHaveChanged } from "./state/usage.
 import { sampleUsage } from "./state/usage-sample.ts";
 import { treeWants, useAgentTree } from "./state/agent-tree.ts";
 import { useAgentLeads } from "./state/agent-leads.ts";
+import { useAgentAsks } from "./state/agent-asks.ts";
 import { sampleAgentTree, sampleLeads } from "./agents/sample.ts";
 import { TitleBar } from "./shell/TitleBar.tsx";
 import { ActivityBar } from "./shell/ActivityBar.tsx";
@@ -102,6 +103,12 @@ if (import.meta.env.DEV) {
 		if (view === "agents:map") {
 			useSettings.getState().setModules({ agents: { layout: "map" } });
 			window.__teezShowView?.("agents");
+			return;
+		}
+		// The live map acting out a made-up team, with controls (src/renderer/agents/demo). Never in a packaged build.
+		if (view === "agents:demo") {
+			window.__teezShowView?.("agents:map");
+			void import("./agents/demo/open.tsx").then((m) => m.openAgentsDemo());
 			return;
 		}
 		if (!(VIEW_IDS as readonly string[]).includes(view)) return;
@@ -201,6 +208,8 @@ function Shell(): React.JSX.Element {
 				if (!state.chats[chatId]) useAgentTree.getState().endChat(chatId);
 			}
 		});
+		// Which chats wait for the user. Runs per token, and then only compares references (agent-asks.ts).
+		const offAsks = useChats.subscribe((state, previous) => useAgentAsks.getState().update(state.chats, previous.chats));
 		const offApproval = window.teez.chat.onApproval((envelope) => useChats.getState().handleApproval(envelope));
 		const offRemote = window.teez.chat.onRemote((remote) => useChats.getState().handleRemote(remote));
 		const offSpawned = window.teez.chat.onSpawned((spawned) => useChats.getState().handleSpawned(spawned));
@@ -248,6 +257,7 @@ function Shell(): React.JSX.Element {
 			stopUsage();
 			offEvent();
 			offChats();
+			offAsks();
 			offApproval();
 			offRemote();
 			offSpawned();

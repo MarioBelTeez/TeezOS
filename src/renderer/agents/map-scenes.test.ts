@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { MAX_FINISHED_SHOWN, REPORT_BACK_MS, anyReporting, buildScenes, linkFlow, type MapAgent } from "./map-scenes.ts";
+import { MAX_FINISHED_SHOWN, buildScenes, type MapAgent } from "./map-scenes.ts";
 import { EMPTY_TREE, HIDE_AFTER_MS, applyChatEvent, type AgentTree } from "./tree.ts";
 
 const chat = (chatId: string, title = chatId) => ({ chatId, title, agent: "claude" as const, model: "opus" });
@@ -8,7 +8,6 @@ const start = (toolUseId: string, name: string, input: Record<string, unknown> =
 const end = (toolUseId: string, isError = false) => ({ kind: "tool-end", sessionId: "s", toolUseId, isError, content: "", parentToolUseId: null }) as const;
 const delta = { kind: "text-delta", sessionId: "s", text: "hi" } as const;
 const turnEnd = { kind: "turn-end", sessionId: "s", ok: true, text: "", durationMs: 1, numTurns: 1, costUsd: 0, context: null } as const;
-const cancelled = { kind: "turn-cancelled", sessionId: "s", durationMs: 1 } as const;
 
 /** Chats that each started working at 1, 2, 3, … */
 const chats = (...ids: string[]): AgentTree => ids.reduce((tree, id, index) => applyChatEvent(tree, chat(id), delta, index + 1), EMPTY_TREE);
@@ -81,35 +80,5 @@ describe("buildScenes", () => {
 		const [scene] = buildScenes(t, {}, 200);
 		expect(scene?.agents).toHaveLength(MAX_FINISHED_SHOWN);
 		expect(scene?.hidden).toBe(2);
-	});
-});
-
-describe("linkFlow", () => {
-	const run = applyChatEvent(EMPTY_TREE, chat("a"), start("A", "Agent"), 1);
-	const flowAt = (tree: AgentTree, now: number): string | null => {
-		const node = tree.nodes["tool:A"];
-		return node ? linkFlow(node, now) : null;
-	};
-	test("work goes out while the agent works", () => {
-		expect(flowAt(run, 1_000_000)).toBe("out");
-	});
-	test("a finished or failed agent reports back for a few seconds, then the link is still", () => {
-		for (const failed of [false, true]) {
-			const t = applyChatEvent(run, chat("a"), end("A", failed), 1000);
-			expect(flowAt(t, 1000)).toBe("back");
-			expect(flowAt(t, 1000 + REPORT_BACK_MS - 1)).toBe("back");
-			expect(flowAt(t, 1000 + REPORT_BACK_MS)).toBe("still");
-			expect(anyReporting(t, 1001)).toBe(true);
-			expect(anyReporting(t, 1000 + REPORT_BACK_MS)).toBe(false);
-		}
-	});
-	test("a cancelled agent has nothing to report", () => {
-		expect(flowAt(applyChatEvent(run, chat("a"), cancelled, 1000), 1001)).toBe("still");
-	});
-	test("a worker sent more work gets it going out again", () => {
-		let t = applyChatEvent(chats("w"), chat("w"), turnEnd, 10);
-		t = applyChatEvent(t, chat("w"), delta, 11);
-		const node = t.nodes["chat:w"];
-		expect(node && linkFlow(node, 12)).toBe("out");
 	});
 });

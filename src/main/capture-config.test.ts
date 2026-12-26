@@ -41,6 +41,7 @@ describe("parseCaptureView", () => {
 
 	it("accepts agents:map for the Agents view as a live map", () => {
 		expect(parseCaptureView("agents:map")).toBe("agents:map");
+		expect(parseCaptureView("agents:demo")).toBe("agents:demo");
 		expect(parseCaptureView("agents:tree")).toBeNull();
 	});
 	it("accepts brain:graph for the Brain view in graph mode", () => {

@@ -9,7 +9,7 @@ import { isThemeId, type ThemeId } from "../shared/themes.ts";
  *   TEEZAI_CAPTURE=<folder>         turns capture mode on
  *   TEEZAI_CAPTURE_WIDTHS=1440,2560 content widths (height is 16:9)
  *   TEEZAI_CAPTURE_QUIT=1           quit once the PNGs are written
- *   TEEZAI_CAPTURE_VIEW=brain       a ViewId, "settings", "settings:<page>", "brain:graph", "agents:map" or "chat" to show first
+ *   TEEZAI_CAPTURE_VIEW=brain       a ViewId, "settings", "settings:<page>", "brain:graph", "agents:map", "agents:demo" or "chat" to show first
  *   TEEZAI_CAPTURE_THEME=nord-frost a theme id to photograph in (the capture profile only)
  */
 
@@ -19,7 +19,7 @@ export const DEFAULT_CAPTURE_WIDTHS: readonly number[] = [1440, 2560];
 const MIN_WIDTH = 940;
 const MAX_WIDTH = 7680;
 
-export type CaptureView = ViewId | "settings" | `settings:${string}` | "brain:graph" | "agents:map" | "chat";
+export type CaptureView = ViewId | "settings" | `settings:${string}` | "brain:graph" | "agents:map" | "agents:demo" | "chat";
 
 export type CaptureConfig = {
 	readonly folder: string;
@@ -54,7 +54,7 @@ export function parseCaptureView(raw: string | undefined): CaptureView | null {
 	if (text === "settings") return "settings";
 	// The window checks the page name against its own list; here it only has to be a plain word.
 	if (/^settings:[a-z]{1,20}$/.test(text)) return text as `settings:${string}`;
-	if (text === "brain:graph" || text === "agents:map" || text === "chat") return text;
+	if (text === "brain:graph" || text === "agents:map" || text === "agents:demo" || text === "chat") return text;
 	return (VIEW_IDS as readonly string[]).includes(text) ? (text as ViewId) : null;
 }
 

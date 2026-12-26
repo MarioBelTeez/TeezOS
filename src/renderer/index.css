@@ -153,67 +153,14 @@ body {
 		stroke-dashoffset: -8;
 	}
 }
-/*
- * The Agents view's live map. Arrowheads ride their link with offset-path and
- * move one gap at a time, so the loop has no seam. Each rests in the middle
- * of its gap: with animation off (reduced motion, below) the row stands
- * still, evenly spaced and pointing the way the work goes.
- */
-.agent-link {
-	fill: none;
-	stroke: color-mix(in srgb, var(--color-muted) 45%, var(--color-border));
-	stroke-width: 1.5;
+/* The live map's tooltip: waits a moment, so passing over a character does not flash it. */
+.world-tooltip {
+	animation: world-tooltip 0.12s 0.12s ease-out backwards;
 }
-.agent-link-out {
-	stroke: rgb(var(--color-red-rgb) / 0.45);
-	stroke-width: 2;
-}
-.agent-link-back {
-	stroke: color-mix(in srgb, var(--color-done) 50%, transparent);
-	stroke-width: 2;
-}
-.agent-link-failed {
-	stroke: rgb(var(--color-red-rgb) / 0.6);
-	stroke-dasharray: 7 5;
-}
-.agent-link-cancelled {
-	stroke-dasharray: 0.1 5;
-	stroke-linecap: round;
-}
-.agent-arrow {
-	position: absolute;
-	top: 0;
-	left: 0;
-	width: 9px;
-	height: 11px;
-	background: currentColor;
-	clip-path: polygon(0 0, 35% 0, 100% 50%, 35% 100%, 0 100%, 60% 50%);
-	offset-distance: calc((var(--from) + var(--to)) / 2);
-	animation: agent-arrow var(--pace) linear infinite;
-}
-.agent-arrow-back {
-	offset-rotate: reverse;
-	animation-direction: reverse;
-}
-@keyframes agent-arrow {
-	from {
-		offset-distance: var(--from);
-	}
-	to {
-		offset-distance: var(--to);
-	}
-}
-.agent-work {
-	animation: agent-work 0.3s ease-out;
-}
-@keyframes agent-work {
+@keyframes world-tooltip {
 	from {
 		opacity: 0;
 	}
-}
-/* Off screen, nothing in the map moves. */
-.agent-map-paused * {
-	animation-play-state: paused !important;
 }
 /* The reply being written ends in a glowing caret: after its last block, or on its own while it is still empty. */
 .stream-caret::after,
