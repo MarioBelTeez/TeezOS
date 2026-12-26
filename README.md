@@ -31,7 +31,7 @@ Free and open source (MIT). Windows first, Linux from source. If it helps you, [
 | **Brain** | A Markdown vault (Obsidian-style) as a reader: wikilinks, callouts, backlinks, search, a link graph, and a chat bound to the vault |
 | **Code** | Pinned folders, a live file tree with git badges, a Monaco editor (tabs, save, diff against HEAD), quick open (`Ctrl+P`), commands (`Ctrl+K`), search in files, source control that commits only the files you tick, past Claude and Codex sessions of the folder |
 | **Terminal** | Real shells (node-pty + xterm.js): PowerShell, SSH hosts, `claude`, `agy` |
-| **Agents** | Every running chat, task and sub-agent in one live tree, with what each is doing right now |
+| **Agents** | Every running chat, task and sub-agent as a live tree or a live map, with what each is doing right now |
 | **Browser** | A built-in browser with pinned tabs: links from a chat open here on left click, in your own browser on middle click |
 
 Every module can be turned off in Settings, and you can arrange the panels into desks, one per project.

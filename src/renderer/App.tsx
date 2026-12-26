@@ -12,7 +12,9 @@ import { useBrain } from "./state/brain.ts";
 import { startUsagePolling, useUsage, usageMayHaveChanged } from "./state/usage.ts";
 import { sampleUsage } from "./state/usage-sample.ts";
 import { treeWants, useAgentTree } from "./state/agent-tree.ts";
-import { sampleAgentTree } from "./agents/sample.ts";
+import { useAgentLeads } from "./state/agent-leads.ts";
+import { useAgentAsks } from "./state/agent-asks.ts";
+import { sampleAgentTree, sampleLeads } from "./agents/sample.ts";
 import { TitleBar } from "./shell/TitleBar.tsx";
 import { ActivityBar } from "./shell/ActivityBar.tsx";
 import { toggleHelper } from "./helper/actions.ts";
@@ -97,10 +99,25 @@ if (import.meta.env.DEV) {
 			setTimeout(() => useBrain.getState().setMode("graph"), 600);
 			return;
 		}
+		// The Agents view as its live map. Only the capture's copied settings change.
+		if (view === "agents:map") {
+			useSettings.getState().setModules({ agents: { layout: "map" } });
+			window.__teezShowView?.("agents");
+			return;
+		}
+		// The live map acting out a made-up team, with controls (src/renderer/agents/demo). Never in a packaged build.
+		if (view === "agents:demo") {
+			window.__teezShowView?.("agents:map");
+			void import("./agents/demo/open.tsx").then((m) => m.openAgentsDemo());
+			return;
+		}
 		if (!(VIEW_IDS as readonly string[]).includes(view)) return;
 		ui.setView("desk");
 		// The capture shows a populated Agents view rather than the empty state.
-		if (view === "agents" && useAgentTree.getState().tree.order.length === 0) useAgentTree.setState({ tree: sampleAgentTree(Date.now()) });
+		if (view === "agents" && useAgentTree.getState().tree.order.length === 0) {
+			useAgentTree.setState({ tree: sampleAgentTree(Date.now()) });
+			useAgentLeads.setState({ leadOf: sampleLeads });
+		}
 		showView(view as (typeof VIEW_IDS)[number]);
 	};
 }
@@ -183,13 +200,16 @@ function Shell(): React.JSX.Element {
 			}
 		});
 		// A chat closed mid-turn sends nothing more: end what it was running. Closing changes the tab order,
-		// which streaming does not, so this does no work per token.
+		// which streaming does not, so this does no work per token. A worker's chat opening does too.
 		const offChats = useChats.subscribe((state, previous) => {
 			if (state.orderByWorkspace === previous.orderByWorkspace) return;
+			useAgentLeads.getState().update(state.chats);
 			for (const chatId of Object.keys(previous.chats)) {
 				if (!state.chats[chatId]) useAgentTree.getState().endChat(chatId);
 			}
 		});
+		// Which chats wait for the user. Runs per token, and then only compares references (agent-asks.ts).
+		const offAsks = useChats.subscribe((state, previous) => useAgentAsks.getState().update(state.chats, previous.chats));
 		const offApproval = window.teez.chat.onApproval((envelope) => useChats.getState().handleApproval(envelope));
 		const offRemote = window.teez.chat.onRemote((remote) => useChats.getState().handleRemote(remote));
 		const offSpawned = window.teez.chat.onSpawned((spawned) => useChats.getState().handleSpawned(spawned));
@@ -237,6 +257,7 @@ function Shell(): React.JSX.Element {
 			stopUsage();
 			offEvent();
 			offChats();
+			offAsks();
 			offApproval();
 			offRemote();
 			offSpawned();

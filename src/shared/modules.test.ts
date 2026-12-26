@@ -85,3 +85,23 @@ describe("chat.autoContinue", () => {
 		expect(normalizeModules({ chat: { autoContinue: "no" } }, []).chat.autoContinue).toBe(true);
 	});
 });
+
+describe("agents.layout", () => {
+	test("is the tree by default, keeps the map, and falls back from anything else", () => {
+		expect(normalizeModules({}, []).agents.layout).toBe("tree");
+		expect(normalizeModules({ agents: { enabled: true } }, []).agents.layout).toBe("tree");
+		expect(normalizeModules({ agents: { layout: "map" } }, []).agents.layout).toBe("map");
+		expect(normalizeModules({ agents: { layout: "graph" } }, []).agents.layout).toBe("tree");
+	});
+	test("picking the map leaves the switch alone, and turning the view off keeps the choice", () => {
+		const map = mergeModules(normalizeModules({ agents: { enabled: false } }, []), { agents: { layout: "map" } });
+		expect(map.agents).toEqual({ ...DEFAULT_MODULES.agents, enabled: false, layout: "map" });
+		expect(mergeModules(map, { agents: { enabled: true } }).agents).toEqual({ ...DEFAULT_MODULES.agents, enabled: true, layout: "map" });
+	});
+});
+
+test("character preferences survive layout changes and invalid choices fall back individually", () => {
+	const saved = normalizeModules({ agents: { characters: { opus: "random", sol: "pip", sonnet: "invalid", luna: "orchestrator" } } }, []);
+	const reload = normalizeModules(JSON.parse(JSON.stringify(mergeModules(saved, { agents: { layout: "map" } }))), []);
+	expect(reload.agents.characters).toMatchObject({ opus: "random", sol: "pip", sonnet: "prism", luna: "pip", terra: "prism", haiku: "pip", astra: "astra" });
+});

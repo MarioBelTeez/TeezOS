@@ -85,6 +85,10 @@ describe("light themes", () => {
 		expect(themeVars(themeById("belteez-crimson"))["--color-inset"]).toBe("#000000");
 	});
 
+	test("the green for finished work is readable on every theme's boxes", () => {
+		for (const t of THEMES) expect(contrast(themeVars(t)["--color-done"] ?? "", t.tokens.surface), t.id).toBeGreaterThanOrEqual(4.5);
+	});
+
 	test("every theme tells the browser its colour scheme", () => {
 		for (const t of THEMES) expect(themeVars(t)["color-scheme"], t.id).toBe(t.scheme);
 	});

@@ -33,6 +33,8 @@
 	--color-violet: #7c6cff;
 	/* Warnings short of an error: a usage bar past 75 %, a limit nearing. */
 	--color-amber: #f5a524;
+	/* Finished well. The same green everywhere, but darker on light themes, where it is too pale to read. */
+	--color-done: #73c991;
 	/* Text on a solid accent fill; set per theme (src/shared/themes.ts). */
 	--color-on-red: #ffffff;
 	/* A recessed strip (status bar, composer, search boxes): black on dark themes, a darker tint on light ones. */
@@ -149,6 +151,15 @@ body {
 @keyframes agent-flow {
 	to {
 		stroke-dashoffset: -8;
+	}
+}
+/* The live map's tooltip: waits a moment, so passing over a character does not flash it. */
+.world-tooltip {
+	animation: world-tooltip 0.12s 0.12s ease-out backwards;
+}
+@keyframes world-tooltip {
+	from {
+		opacity: 0;
 	}
 }
 /* The reply being written ends in a glowing caret: after its last block, or on its own while it is still empty. */
