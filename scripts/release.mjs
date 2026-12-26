@@ -25,8 +25,8 @@ const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url),
 const { version } = pkg;
 // The installer is named after the product (TeezAI until 0.3.7, TeezOS since).
 const productName = pkg.build.productName;
-// The repo keeps its old name: every installed copy looks for updates there.
-const repo = "MarioBelTeez/TeezAI";
+// Where every installed copy looks for updates (package.json build.publish).
+const repo = "MarioBelTeez/TeezOS";
 const tag = `v${version}`;
 // The branch the release tag is cut from; main unless a release ships from its feature branch first.
 const target = process.env["RELEASE_TARGET"] || "main";

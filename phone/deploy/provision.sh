@@ -7,6 +7,7 @@
 # address the phone service uses for the Proxmox API.
 # Safe to re-run: every step checks first. The first run prints the vault
 # deploy key and the Tailscale login URL; re-run after the owner has done both.
+# Your own settings go in phone/deploy/local.env (see local.env.example).
 set -euo pipefail
 
 VMID="${1:-104}"
@@ -41,6 +42,13 @@ tar --owner=0 --group=0 --exclude=node_modules -czf "$WORK/teez-phone.tgz" -C "$
 # Not /tmp: Debian 13 mounts a tmpfs there, hiding files pushed from the host.
 pct push "$VMID" "$WORK/teez-phone.tgz" /root/teez-phone.tgz
 pct push "$VMID" "$HERE/ct-install.sh" /root/teez-phone-install.sh
+
+# Before the install, which restarts the service. Without the file, the one on the server is kept.
+if [ -f "$HERE/local.env" ]; then
+	sed 's/\r$//' "$HERE/local.env" > "$WORK/local.env"
+	pct exec "$VMID" -- mkdir -p /etc/teez-phone
+	pct push "$VMID" "$WORK/local.env" /etc/teez-phone/local.env --perms 0600
+fi
 
 echo "== installing inside CT $VMID"
 pct exec "$VMID" -- bash /root/teez-phone-install.sh

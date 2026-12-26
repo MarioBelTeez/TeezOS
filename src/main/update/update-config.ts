@@ -112,12 +112,12 @@ export async function checkReleaseAccess(
 		// "repo", which also allows writing to every repository of the account.
 		const scopes = response.headers.get("x-oauth-scopes");
 		if (response.ok && scopes !== null && /(^|,)\s*repo\s*(,|$)/.test(scopes)) {
-			return { ok: false, message: "A classic token with the repo scope can also write to your repositories. Create a fine-grained token: only TeezAI, Contents read-only." };
+			return { ok: false, message: "A classic token with the repo scope can also write to your repositories. Create a fine-grained token: only TeezOS, Contents read-only." };
 		}
 		if (response.ok) return { ok: true };
 		if (response.status === 401) return { ok: false, message: "GitHub refused this token (expired, revoked or mistyped)." };
 		if (response.status === 404 || response.status === 403) {
-			return { ok: false, message: "This token cannot read the TeezAI repository. Give it Contents: read-only on MarioBelTeez/TeezAI." };
+			return { ok: false, message: "This token cannot read the TeezOS repository. Give it Contents: read-only on MarioBelTeez/TeezOS." };
 		}
 		return { ok: false, message: `GitHub answered ${response.status}.` };
 	} catch (error) {

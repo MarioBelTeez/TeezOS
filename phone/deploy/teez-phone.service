@@ -43,6 +43,8 @@ Environment=TEEZ_PHONE_RUNNER_CERT=/etc/teez-phone/runner.crt
 Environment=TEEZ_PHONE_AGY=
 Environment=TEEZ_PHONE_CLAUDE=
 Environment=TEEZ_PHONE_WATCH=/opt/teez-phone/watch/watch.py
+# Your own values, kept out of the repo (phone/deploy/local.env). These win over the lines above.
+EnvironmentFile=-/etc/teez-phone/local.env
 ExecStartPre=/usr/bin/node /opt/teez-phone/server.mjs --check-config
 Restart=on-failure
 RestartSec=5

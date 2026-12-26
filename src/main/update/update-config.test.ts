@@ -3,7 +3,7 @@ import { resolveUpdateConfig, resolveVerifiedUpdateConfig, isGithubToken, checkR
 import type { UpdateEnvironment } from "./update-config.ts";
 
 /**
- * TeezAI's repository is private, so electron-updater needs a credential to
+ * TeezOS's repository is private, so electron-updater needs a credential to
  * read its releases. It must never be a bundled one: an installer's asar is
  * trivially unpacked, so a baked-in token is a published token.
  *
@@ -115,7 +115,7 @@ describe("isGithubToken", () => {
 describe("checkReleaseAccess", () => {
 	const reply = (status: number) => async () => new Response("{}", { status });
 
-	test("asks GitHub for TeezAI's releases with the token", async () => {
+	test("asks GitHub for TeezOS's releases with the token", async () => {
 		let seen: { url: string; auth: string | null } | null = null;
 		const result = await checkReleaseAccess("ghp_x", async (url, init) => {
 			seen = { url: String(url), auth: new Headers(init?.headers).get("authorization") };
@@ -132,7 +132,7 @@ describe("checkReleaseAccess", () => {
 
 	test("explains a refused token and one that cannot see the repository", async () => {
 		expect(await checkReleaseAccess("ghp_x", reply(401))).toEqual({ ok: false, message: expect.stringMatching(/refused/i) });
-		expect(await checkReleaseAccess("ghp_x", reply(404))).toEqual({ ok: false, message: expect.stringMatching(/TeezAI/) });
+		expect(await checkReleaseAccess("ghp_x", reply(404))).toEqual({ ok: false, message: expect.stringMatching(/TeezOS/) });
 	});
 
 	test("a network failure is reported, not thrown", async () => {

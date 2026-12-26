@@ -5,7 +5,11 @@
 set -euo pipefail
 
 VMID="${1:-104}"
-IP="${2:-192.168.1.250/24}"
+# Your own network goes in runner/deploy/local.env (see local.env.example).
+LOCAL_ENV="$(cd "$(dirname "$0")" && pwd)/local.env"
+# shellcheck source=/dev/null
+if [ -f "$LOCAL_ENV" ]; then . <(sed 's/\r$//' "$LOCAL_ENV"); fi
+IP="${2:-${RUNNER_IP:-192.168.1.250/24}}"
 GW="${3:-192.168.1.1}"
 STORAGE="${4:-tank-vm}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -21,7 +25,7 @@ if ! pct status "$VMID" >/dev/null 2>&1; then
 		--cores 2 --memory 4096 --swap 1024 \
 		--rootfs "$STORAGE:16" \
 		--net0 "name=eth0,bridge=vmbr0,ip=$IP,gw=$GW" \
-		--nameserver "1.1.1.1" \
+		--nameserver "${RUNNER_NAMESERVER:-1.1.1.1}" \
 		--unprivileged 1 --features nesting=1,keyctl=1 \
 		--onboot 1 --startup order=4 \
 		--ostype debian

@@ -6,4 +6,5 @@ out/
 *.log
 .env
 .env.local
+local.env
 .superpowers/
