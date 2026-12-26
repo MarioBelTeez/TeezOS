@@ -58,6 +58,17 @@ describe("buildScenes", () => {
 		t = applyChatEvent(t, chat("w"), turnEnd, 4);
 		expect(buildScenes(t, { "chat:w": "chat:lead" }, later)).toEqual([]);
 	});
+	test("a failed agent stays until the turn it failed in is over, and does not come back with the next one", () => {
+		let t = applyChatEvent(EMPTY_TREE, chat("a"), start("ok", "Agent"), 1);
+		t = applyChatEvent(t, chat("a"), start("bad", "Agent"), 2);
+		t = applyChatEvent(t, chat("a"), end("ok"), 3);
+		t = applyChatEvent(t, chat("a"), end("bad", true), 4);
+		expect(shape(buildScenes(t, {}, 60_000)[0]?.agents ?? [])).toEqual(["tool:bad"]);
+		t = applyChatEvent(t, chat("a"), turnEnd, 60_000);
+		expect(buildScenes(t, {}, 70_000)).toEqual([]);
+		t = applyChatEvent(t, chat("a"), delta, 80_000);
+		expect(shape(buildScenes(t, {}, 80_001)[0]?.agents ?? [])).toEqual([]);
+	});
 	test("only the newest finished agents are drawn, but never one with something running under it", () => {
 		let t = applyChatEvent(EMPTY_TREE, chat("a"), start("old", "Agent"), 1);
 		t = applyChatEvent(t, chat("a"), start("deep", "Agent", {}, "old"), 2);

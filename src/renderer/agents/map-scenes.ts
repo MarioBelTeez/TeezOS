@@ -64,23 +64,26 @@ export function buildScenes(tree: AgentTree, leadOf: LeadLookup, now: number): r
 	}
 	const order = (id: string): number => started.get(id) ?? 0;
 
-	const agentOf = (id: string): MapAgent | null => {
+	// A failure stays in sight until the turn it happened in is over; it would be easy to miss in the time a result takes to leave.
+	const stays = (node: AgentNode, turnStart: number): boolean => onMap(node, now) || (node.status === "failed" && (node.endedAt ?? 0) >= turnStart);
+
+	const agentOf = (id: string, turnStart: number): MapAgent | null => {
 		const node = tree.nodes[id];
 		if (!node) return null;
 		const title = linked.has(id) && node.title.startsWith(WORKER_PREFIX) ? node.title.slice(WORKER_PREFIX.length) : node.title;
-		const nested = agentsUnder(id);
-		return nested.length || onMap(node, now) ? { node, title, children: nested } : null;
+		const nested = agentsUnder(id, turnStart);
+		return nested.length || stays(node, turnStart) ? { node, title, children: nested } : null;
 	};
-	const agentsUnder = (id: string): readonly MapAgent[] =>
+	const agentsUnder = (id: string, turnStart: number): readonly MapAgent[] =>
 		[...(children.get(id) ?? [])]
 			.sort((a, b) => order(a) - order(b))
-			.map(agentOf)
+			.map((agent) => agentOf(agent, turnStart))
 			.filter((agent): agent is MapAgent => agent !== null);
 
 	const scenes: MapScene[] = [];
 	for (const id of tops) {
 		const root = tree.nodes[id];
-		const agents = agentsUnder(id);
+		const agents = agentsUnder(id, root?.status === "running" ? root.startedAt : Infinity);
 		if (root && (agents.length || onMap(root, now))) scenes.push({ root, ...keepNewest(agents) });
 	}
 	return scenes.sort((a, b) => b.root.startedAt - a.root.startedAt);
