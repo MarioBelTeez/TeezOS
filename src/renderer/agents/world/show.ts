@@ -1,3 +1,4 @@
+import type { CharacterSettings } from "../../../shared/agent-characters.ts";
 import { castFor, type Atlas, type CastId, type CastSheet, type Pose, type Prop } from "./cast.ts";
 import { POSE_OF, gesture, machineAt, rest, restOf, settled, stateOf, type CharacterState, type Machine } from "./character.ts";
 import type { Parcel, WorldEvent } from "./events.ts";
@@ -35,8 +36,6 @@ const PATH_FADE_MS = 700;
 /** The wave of light: how long it runs and how far, in art pixels. */
 export const WAVE_MS = 1150;
 export const WAVE_REACH = 170;
-/** Someone with nothing left to do nods off after this. */
-const DOZE_AFTER_MS = 14_000;
 /** The stage stays awake a little after the last thing that happened. */
 const LINGER_MS = 16_000;
 const ANSWER_MS = 3200;
@@ -111,7 +110,7 @@ export class Show {
 	}
 
 	/** Takes over a new look at the tree. `at` is the time of day the tree uses, `now` the stage's own clock. */
-	update(members: readonly Member[], asking: ReadonlySet<string>, events: readonly WorldEvent[], spots: Spots, now: number, at: number): void {
+	update(members: readonly Member[], asking: ReadonlySet<string>, events: readonly WorldEvent[], spots: Spots, now: number, at: number, characters?: CharacterSettings): void {
 		for (const event of events) {
 			if (event.type === "agent.started" && this.#members.some((member) => member.id === event.id)) this.#interrupt(event.id, now);
 		}
@@ -121,9 +120,17 @@ export class Show {
 			const spot = spots.get(member.id);
 			if (!spot) continue;
 			const known = this.actors.get(member.id);
-			const cast = castFor(member.node.model, member.leads);
+			// Inherit the model through nested agents, never the parent's random character.
+			let owner = member;
+			for (let depth = 0; depth < members.length && owner.node.kind === "subagent" && (!owner.node.model || owner.node.model === "inherit"); depth++) {
+				const parentId = owner.parentId;
+				const parent = members.find(other => other.id === parentId) ?? root;
+				if (!parent || parent === owner) break;
+				owner = parent;
+			}
+			const cast = castFor(owner.node.model, member.leads, characters, member.id);
 			const actor = known && known.cast === cast && stateOf(known.machine, now) !== "despawning" ? known : this.#enter(member, cast, spot, now);
-			const asks = asking.has(member.id);
+			const asks = member.node.status === "running" && asking.has(member.id);
 			const next = restOf(member, members, asks, at);
 			if (next !== actor.machine.rest || (asks && !actor.asks)) {
 				actor.idleSince = now;
@@ -163,7 +170,7 @@ export class Show {
 			actor.bubbleUntil = 0;
 			actor.blinkUntil = 0;
 			actor.freeAt = now;
-			actor.idleSince = now - (actor.machine.rest === "idle" ? DOZE_AFTER_MS : 0);
+			actor.idleSince = now;
 		}
 		this.#aliveUntil = now;
 	}
@@ -195,7 +202,7 @@ export class Show {
 		let awake = now < this.#aliveUntil;
 		for (const actor of this.actors.values()) {
 			if (actor.move || actor.came || actor.glow > 0.02 || actor.machine.gesture) return "busy";
-			if (actor.machine.rest === "working" || actor.machine.rest === "thinking" || actor.machine.rest === "waiting") awake = true;
+			if (actor.machine.rest === "working" || actor.machine.rest === "thinking" || actor.machine.rest === "waiting" || actor.machine.rest === "sleeping") awake = true;
 			if (now < actor.blinkUntil) awake = true;
 		}
 		return awake ? "calm" : "still";
@@ -211,7 +218,7 @@ export class Show {
 	}
 
 	dozes(actor: Actor, now: number): boolean {
-		return actor.machine.rest === "idle" && actor.machine.gesture === null && (actor.stopped || now - actor.idleSince >= DOZE_AFTER_MS);
+		return stateOf(actor.machine, now) === "sleeping";
 	}
 
 	/** Which drawing someone is shown with, and since when. */

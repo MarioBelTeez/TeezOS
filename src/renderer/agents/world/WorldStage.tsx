@@ -1,3 +1,5 @@
+import { DEFAULT_CHARACTERS } from "../../../shared/agent-characters.ts";
+import { useSettings } from "../../state/settings.ts";
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { THEME_EVENT } from "../../theme.ts";
@@ -79,7 +81,8 @@ export function WorldStage({ members, hidden, shape, label, panel, asking, start
 	useLayoutEffect(() => engine.current?.setSelected(selected), [selected]);
 
 	const first = useRef(start);
-	const look = useMemo((): Look => ({ members, arrangement, asking, known }), [members, arrangement, asking, known]);
+	const characters = useSettings(s => s.settings?.modules.agents.characters ?? DEFAULT_CHARACTERS);
+	const look = useMemo((): Look => ({ members, arrangement, asking, known, characters }), [members, arrangement, asking, known, characters]);
 	useLayoutEffect(() => {
 		if (engine.current?.isNew && first.current) engine.current.show({ ...look, members: first.current });
 		engine.current?.show(look);

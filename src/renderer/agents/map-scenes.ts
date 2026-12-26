@@ -41,6 +41,9 @@ function topOf(tree: AgentTree, leadOf: LeadLookup, id: string): string {
 	return top;
 }
 
+// Leave time for the result handoff, then let the stage play its exit.
+const onMap = (node: AgentNode, now: number): boolean => node.endedAt === null || now - node.endedAt < 2400;
+
 /** The scenes to draw, newest chat first, their agents in the order they started. */
 export function buildScenes(tree: AgentTree, leadOf: LeadLookup, now: number): readonly MapScene[] {
 	const started = new Map(tree.order.map((id, index) => [id, index]));
@@ -65,7 +68,8 @@ export function buildScenes(tree: AgentTree, leadOf: LeadLookup, now: number): r
 		const node = tree.nodes[id];
 		if (!node) return null;
 		const title = linked.has(id) && node.title.startsWith(WORKER_PREFIX) ? node.title.slice(WORKER_PREFIX.length) : node.title;
-		return { node, title, children: agentsUnder(id) };
+		const nested = agentsUnder(id);
+		return nested.length || onMap(node, now) ? { node, title, children: nested } : null;
 	};
 	const agentsUnder = (id: string): readonly MapAgent[] =>
 		[...(children.get(id) ?? [])]
@@ -76,7 +80,8 @@ export function buildScenes(tree: AgentTree, leadOf: LeadLookup, now: number): r
 	const scenes: MapScene[] = [];
 	for (const id of tops) {
 		const root = tree.nodes[id];
-		if (root) scenes.push({ root, ...keepNewest(agentsUnder(id)) });
+		const agents = agentsUnder(id);
+		if (root && (agents.length || onMap(root, now))) scenes.push({ root, ...keepNewest(agents) });
 	}
 	return scenes.sort((a, b) => b.root.startedAt - a.root.startedAt);
 }

@@ -95,7 +95,13 @@ describe("agents.layout", () => {
 	});
 	test("picking the map leaves the switch alone, and turning the view off keeps the choice", () => {
 		const map = mergeModules(normalizeModules({ agents: { enabled: false } }, []), { agents: { layout: "map" } });
-		expect(map.agents).toEqual({ enabled: false, layout: "map" });
-		expect(mergeModules(map, { agents: { enabled: true } }).agents).toEqual({ enabled: true, layout: "map" });
+		expect(map.agents).toEqual({ ...DEFAULT_MODULES.agents, enabled: false, layout: "map" });
+		expect(mergeModules(map, { agents: { enabled: true } }).agents).toEqual({ ...DEFAULT_MODULES.agents, enabled: true, layout: "map" });
 	});
+});
+
+test("character preferences survive layout changes and invalid choices fall back individually", () => {
+	const saved = normalizeModules({ agents: { characters: { opus: "random", sol: "pip", sonnet: "invalid", luna: "orchestrator" } } }, []);
+	const reload = normalizeModules(JSON.parse(JSON.stringify(mergeModules(saved, { agents: { layout: "map" } }))), []);
+	expect(reload.agents.characters).toMatchObject({ opus: "random", sol: "pip", sonnet: "prism", luna: "pip", terra: "prism", haiku: "pip", astra: "astra" });
 });

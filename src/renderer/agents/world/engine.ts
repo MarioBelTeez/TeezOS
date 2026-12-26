@@ -1,3 +1,4 @@
+import type { CharacterSettings } from "../../../shared/agent-characters.ts";
 import type { Arrangement } from "./layout.ts";
 import { eventsBetween } from "./events.ts";
 import type { Member } from "./members.ts";
@@ -21,6 +22,7 @@ const MAX_GAP_MS = 1200;
 
 /** One look at a scene: who is in it, where they stand and who waits for the user. */
 export type Look = {
+	readonly characters: CharacterSettings;
 	readonly members: readonly Member[];
 	readonly arrangement: Arrangement;
 	readonly asking: ReadonlySet<string>;
@@ -75,7 +77,7 @@ export class Engine {
 		this.#tick();
 		const plays = before !== null;
 		const events = plays ? eventsBetween(before.members, look.members, look.known) : [];
-		this.#show.update(look.members, look.asking, events, look.arrangement.spots, this.#clock, Date.now());
+		this.#show.update(look.members, look.asking, events, look.arrangement.spots, this.#clock, Date.now(), look.characters);
 		if (!plays) this.#show.settle(this.#clock);
 		// A resized panel moves everyone at once; walking there would lag behind the edge.
 		else if (before.arrangement.width !== look.arrangement.width) this.#show.land();
@@ -94,7 +96,7 @@ export class Engine {
 		if (this.#look) {
 			const { members, asking, arrangement } = this.#look;
 			this.#resize(arrangement);
-			this.#show.update(members, asking, [], arrangement.spots, this.#clock, Date.now());
+			this.#show.update(members, asking, [], arrangement.spots, this.#clock, Date.now(), this.#look.characters);
 		}
 		this.#show.settle(this.#clock);
 		this.#wake();

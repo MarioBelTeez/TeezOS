@@ -5,8 +5,11 @@
  * and a rule in `castFor`.
  */
 
-export const CAST_IDS = ["orchestrator", "ember", "astra", "prism", "sprocket", "pip"] as const;
-/** orchestrator: a chat with agents. ember: Claude. astra: GPT Astra. prism: Gemini. sprocket: other GPT and Codex models. pip: anything else. */
+import { DEFAULT_CHARACTERS, MODEL_KEYS, WORKER_CHARACTERS, type CharacterSettings, type ModelKey } from "../../../shared/agent-characters.ts";
+import { hashOf } from "./motion.ts";
+
+export const CAST_IDS = ["orchestrator", ...WORKER_CHARACTERS] as const;
+/** The available characters. Model assignments live in castFor below. */
 export type CastId = (typeof CAST_IDS)[number];
 
 /** What a character's face and body are doing. The state machine picks one; the atlas says which frames that is. */
@@ -49,13 +52,23 @@ export type Atlas = {
 	readonly props: Readonly<Record<Prop, Clip>>;
 };
 
-/** Who plays a model. `leads` is a chat that has agents of its own. */
-export function castFor(model: string, leads: boolean): CastId {
-	if (leads) return "orchestrator";
+function modelKey(model: string): ModelKey {
 	const id = model.toLowerCase();
-	if (/claude|opus|sonnet|haiku|fable/.test(id)) return "ember";
+	const parts = id.split(/[^a-z0-9]+/);
+	// Named models take precedence over the provider in a versioned model ID.
+	for (const key of MODEL_KEYS) {
+		if (key !== "claude" && key !== "codex" && key !== "other" && parts.includes(key)) return key;
+	}
+	if (/claude|opus|fable/.test(id)) return "claude";
 	if (id.includes("astra")) return "astra";
-	if (id.includes("gemini")) return "prism";
-	if (/^gpt|codex/.test(id)) return "sprocket";
-	return "pip";
+	if (id.includes("gemini")) return "gemini";
+	if (/^gpt|codex/.test(id)) return "codex";
+	return "other";
+}
+
+/** The agent ID seeds the draw, so moving stages or reopening the map never rerolls it. */
+export function castFor(model: string, leads: boolean, choices: CharacterSettings = DEFAULT_CHARACTERS, agentId = ""): CastId {
+	if (leads) return "orchestrator";
+	const choice = choices[modelKey(model)];
+	return choice === "random" ? WORKER_CHARACTERS[hashOf(agentId) % WORKER_CHARACTERS.length]! : choice;
 }

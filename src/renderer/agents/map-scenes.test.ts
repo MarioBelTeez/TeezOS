@@ -82,3 +82,12 @@ describe("buildScenes", () => {
 		expect(scene?.hidden).toBe(2);
 	});
 });
+
+test("the last worker exits the map without deleting its record", () => {
+	let t = applyChatEvent(chats("a"), chat("a"), start("A", "Agent"), 2);
+	t = applyChatEvent(t, chat("a"), end("A"), 3);
+	expect(buildScenes(t, {}, 500)[0]?.agents).toHaveLength(1);
+	expect(buildScenes(t, {}, 5000)[0]?.agents).toHaveLength(0);
+	expect(t.nodes["tool:A"]?.endedAt).toBe(3);
+	expect(buildScenes(applyChatEvent(t, chat("a"), turnEnd, 5001), {}, 10000)).toEqual([]);
+});

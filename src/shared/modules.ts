@@ -1,3 +1,4 @@
+import { DEFAULT_CHARACTERS, readCharacters, type CharacterSettings } from "./agent-characters.ts";
 import { isBag, str, pick, clamp, clampFloat, bool } from "./normalize.ts";
 import { DEFAULT_VOICE, normalizeVoice, type VoiceSettings } from "./voice.ts";
 import { isContainerId, isSshAlias, normalizePhoneUrl, PHONE_DEFAULT_CT, PHONE_DEFAULT_SSH, PHONE_DEFAULT_URL } from "./phone-server.ts";
@@ -7,6 +8,7 @@ export const MODULE_IDS: readonly ModuleId[] = ["chat", "editor", "terminal", "b
 export type TextSize = "s" | "m" | "l";
 export type LabelMode = "always" | "zoom" | "never";
 export type ShellChoice = "auto" | "powershell" | "gitbash" | "cmd";
+
 /** How the Agents view draws the agents: a nested list, or boxes linked to their orchestrator. */
 export type AgentsLayout = "tree" | "map";
 export type BrowserPin = { readonly title: string; readonly url: string };
@@ -17,7 +19,7 @@ export type Modules = {
 	readonly brain: { readonly enabled: boolean; readonly repel: number; readonly linkDistance: number; readonly gravity: number; readonly labels: LabelMode; readonly colorByFolder: boolean };
 	readonly feed: { readonly enabled: boolean };
 	readonly browser: { readonly enabled: boolean; readonly home: string; readonly pins: readonly BrowserPin[] };
-	readonly agents: { readonly enabled: boolean; readonly layout: AgentsLayout };
+	readonly agents: { readonly enabled: boolean; readonly layout: AgentsLayout; readonly characters: CharacterSettings };
 	readonly canvas: { readonly enabled: boolean };
 	readonly server: { readonly enabled: boolean };
 	readonly automations: { readonly enabled: boolean };
@@ -34,7 +36,7 @@ export const DEFAULT_MODULES: Modules = {
 	brain: { enabled: true, repel: 190, linkDistance: 70, gravity: 0.05, labels: "zoom", colorByFolder: true },
 	feed: { enabled: true },
 	browser: { enabled: true, home: "https://duckduckgo.com", pins: [] },
-	agents: { enabled: true, layout: "tree" },
+	agents: { enabled: true, layout: "tree", characters: DEFAULT_CHARACTERS },
 	canvas: { enabled: true },
 	server: { enabled: false },
 	automations: { enabled: false }
@@ -136,6 +138,7 @@ export function normalizeModules(raw: unknown, legacyHiddenViews: readonly strin
 		},
 		agents: {
 			enabled: typeof agents["enabled"] === "boolean" ? agents["enabled"] : !legacyHiddenViews.includes("agents"),
+			characters: readCharacters(agents["characters"]),
 			layout: pick(agents["layout"], ["tree", "map"], DEFAULT_MODULES.agents.layout)
 		},
 		canvas: {

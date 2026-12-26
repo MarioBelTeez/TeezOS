@@ -85,7 +85,7 @@ export function AgentsView(): React.JSX.Element {
 	const onScreen = useOnScreen(root);
 	const running = useMemo(() => tree.order.filter((id) => tree.nodes[id]?.status === "running").length, [tree]);
 	const layout = useSettings((s) => s.settings?.modules.agents.layout ?? "tree");
-	const now = useNow(onScreen, running > 0 ? TICK_RUNNING_MS : TICK_IDLE_MS);
+	const now = useNow(onScreen, running > 0 || layout === "map" ? TICK_RUNNING_MS : TICK_IDLE_MS);
 	// The Automations module off: the server's runs are not asked for at all.
 	const automationsOn = useSettings((s) => s.settings?.modules.automations.enabled ?? false);
 	const runsError = useAutomationRuns(onScreen && automationsOn);
@@ -107,7 +107,7 @@ export function AgentsView(): React.JSX.Element {
 					<h1 className="glow-text font-display text-3xl tracking-wide">AGENTS</h1>
 					<span className="font-mono text-[10.5px] text-muted">
 						{running > 0 ? `${running} running` : "idle"}
-						{roots.length > 0 ? ` · ${roots.length} shown` : ""}
+						{layout === "tree" && roots.length > 0 ? ` · ${roots.length} shown` : ""}
 					</span>
 					{runsError ? (
 						<span className="min-w-0 flex-1 truncate text-right font-mono text-[10.5px] text-muted" title={runsError}>

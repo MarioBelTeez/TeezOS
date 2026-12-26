@@ -1,3 +1,4 @@
+import { CharacterAssignments } from "./CharacterAssignments.tsx";
 import { useEffect, useState } from "react";
 import { useSettings } from "../../state/settings.ts";
 import { useAgents } from "../../state/agents.ts";
@@ -12,28 +13,34 @@ import { Button, EnabledRow, Note, Row, Section, Segmented } from "./controls.ts
  */
 
 export function AgentsPage(): React.JSX.Element {
+	const [tab, setTab] = useState("general");
 	const agyAvailable = useAgents((s) => s.agyAvailable);
 	const agyModels = useAgents((s) => s.agyModels);
 	const layout = useSettings((s) => s.settings?.modules.agents.layout ?? "tree");
 	const setModules = useSettings((s) => s.setModules);
 	return (
 		<Section title="Agents">
-			<EnabledRow module="agents" what="the Agents view" />
-			<Row label="Shown as" hint="Tree: a nested list. Live map: each chat with its agents around it and arrows for who is sending.">
-				<Segmented
-					value={layout}
-					options={[
-						{ id: "tree", label: "Tree" },
-						{ id: "map", label: "Live map" },
-					]}
-					onChange={(id) => setModules({ agents: { layout: id === "map" ? "map" : "tree" } })}
-				/>
-			</Row>
-			<Row label="Antigravity CLI" hint="Antigravity runs show in the Agents view when Claude starts them.">
-				<span className={`font-mono text-[11.5px] ${agyAvailable ? "text-[#73c991]" : "text-muted"}`}>
-					{agyAvailable ? `found · ${agyModels.length} models` : "not found"}
-				</span>
-			</Row>
+			<div className="mb-4 flex">
+				<Segmented value={tab} options={[{ id: "general", label: "General" }, { id: "characters", label: "Characters" }]} onChange={setTab} />
+			</div>
+			{tab === "characters" ? <CharacterAssignments /> : <>
+				<EnabledRow module="agents" what="the Agents view" />
+				<Row label="Shown as" hint="Tree: a nested list. Live map: each chat with its agents around it and arrows for who is sending.">
+					<Segmented
+						value={layout}
+						options={[
+							{ id: "tree", label: "Tree" },
+							{ id: "map", label: "Live map" },
+						]}
+						onChange={(id) => setModules({ agents: { layout: id === "map" ? "map" : "tree" } })}
+					/>
+				</Row>
+				<Row label="Antigravity CLI" hint="Antigravity runs show in the Agents view when Claude starts them.">
+					<span className={`font-mono text-[11.5px] ${agyAvailable ? "text-[#73c991]" : "text-muted"}`}>
+						{agyAvailable ? `found · ${agyModels.length} models` : "not found"}
+					</span>
+				</Row>
+			</>}
 		</Section>
 	);
 }

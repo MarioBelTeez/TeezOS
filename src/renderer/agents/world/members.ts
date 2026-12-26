@@ -11,7 +11,8 @@ export type Member = {
 	readonly id: string;
 	/** Who started it, always someone on the same stage; null for the chat itself. */
 	readonly parentId: string | null;
-	readonly node: AgentNode;
+	/** Older event streams have no list of in-flight tools. */
+	readonly node: AgentNode & { readonly activeTools?: Readonly<Record<string, string>> };
 	readonly title: string;
 	/** A chat with agents of its own: the big one in the middle. */
 	readonly leads: boolean;

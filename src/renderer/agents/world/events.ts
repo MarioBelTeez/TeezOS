@@ -83,7 +83,7 @@ function eventsOfRun(old: AgentNode | undefined, { id, node, parentId }: Member)
 	const seen = old?.steps.at(-1)?.seq ?? -1;
 	const fresh = node.steps.filter((step) => step.seq > seen);
 	const says = fresh.some(isSaying);
-	const tools = fresh.filter((step) => !isSaying(step) && !isDelegation(step)).length;
+	const tools = fresh.filter((step) => !isSaying(step) && !isDelegation(step) && !/^Sleep(?:$|:)/.test(step.text)).length;
 	if (tools > 0 || says) events.push({ type: "agent.progress", id, tools, says });
 
 	if (!ended) return events;

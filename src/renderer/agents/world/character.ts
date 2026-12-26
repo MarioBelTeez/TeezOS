@@ -12,6 +12,7 @@ import type { Member } from "./members.ts";
 export const STATES = [
 	"spawning",
 	"idle",
+	"sleeping",
 	"listening",
 	"thinking",
 	"working",
@@ -25,7 +26,7 @@ export const STATES = [
 export type CharacterState = (typeof STATES)[number];
 
 /** The states that last until the tree says otherwise. */
-export type RestState = "idle" | "thinking" | "working" | "waiting" | "error";
+export type RestState = "idle" | "sleeping" | "thinking" | "working" | "waiting" | "error";
 
 export type Machine = {
 	readonly rest: RestState;
@@ -36,6 +37,7 @@ export type Machine = {
 /** How much a gesture matters: one that is running is only cut short by one that matters as much. */
 const WEIGHT: Readonly<Record<CharacterState, number>> = {
 	idle: 0,
+	sleeping: 0,
 	thinking: 0,
 	working: 0,
 	waiting: 0,
@@ -82,18 +84,23 @@ function waitsForTeam({ id, node }: Member, members: readonly Member[], at: numb
 /** What an agent is doing as far as the tree knows. `asks`: it can't go on until the user answers it. */
 export function restOf(member: Member, members: readonly Member[], asks: boolean, at: number): RestState {
 	const { node } = member;
-	if (asks || waitsForTeam(member, members, at)) return "waiting";
 	if (node.status === "failed") return "error";
+	if (node.status === "cancelled") return "idle";
+	if (asks && node.status === "running") return "waiting";
+	const tools = Object.values(node.activeTools ?? {});
+	if (node.status === "running" && tools.length) return tools.every(name => name === "Sleep") ? "sleeping" : "working";
+	if (waitsForTeam(member, members, at)) return "waiting";
 	if (node.status !== "running") return "idle";
 	const last = node.steps.at(-1);
 	// Between its steps, before the first one and while it writes, all there is to see is that it thinks.
-	return last === undefined || last.at < node.startedAt || isSaying(last) ? "thinking" : "working";
+	return node.activeTools !== undefined || last === undefined || last.at < node.startedAt || isSaying(last) ? "thinking" : "working";
 }
 
 /** The drawing that goes with a state; `rest` is for those with nothing left to do. */
 export const POSE_OF: Readonly<Record<CharacterState, Pose>> = {
 	spawning: "idle",
 	idle: "idle",
+	sleeping: "rest",
 	listening: "idle",
 	thinking: "think",
 	working: "work",

@@ -1,3 +1,4 @@
+import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useMemo, useRef } from "react";
 import { useAgentAsks } from "../state/agent-asks.ts";
 import { useAgentLeads } from "../state/agent-leads.ts";
@@ -66,17 +67,20 @@ export function AgentMap({
 		<div ref={frame} className="isolate flex min-h-full w-full flex-col justify-center gap-10">
 			{/* A panel that is not laid out yet has no width: nowhere to stand. */}
 			{width > 0 ? (
-				<>
+				<AnimatePresence initial={false} mode="popLayout">
+					{scenes.length === 0 ? <p key="empty" className="text-center font-mono text-[11px] text-muted">No agents running. See Tree for recent activity.</p> : null}
 					{teams.map(({ members, hidden }) => {
 						const [root] = members;
 						if (!root) return null;
 						const count = members.length - 1 + hidden;
 						return (
-							<WorldStage key={root.id} {...shared} members={members} hidden={hidden} shape="team" label={`${root.title}: ${count} agent${count === 1 ? "" : "s"}`} start={startOf(members)} />
+							<motion.div key={root.id} exit={{ opacity: 0, y: -14 }} transition={{ duration: still ? 0 : 0.36 }}>
+								<WorldStage {...shared} members={members} hidden={hidden} shape="team" label={`${root.title}: ${count} agent${count === 1 ? "" : "s"}`} start={startOf(members)} />
+							</motion.div>
 						);
 					})}
-					{alone.length > 0 ? <WorldStage {...shared} members={alone} hidden={0} shape="row" label="Chats without agents" start={startOf(alone)} /> : null}
-				</>
+					{alone.length > 0 ? <motion.div key="solo" exit={{ opacity: 0, y: -14 }} transition={{ duration: still ? 0 : 0.36 }}><WorldStage {...shared} members={alone} hidden={0} shape="row" label="Chats without agents" start={startOf(alone)} /></motion.div> : null}
+				</AnimatePresence>
 			) : null}
 		</div>
 	);
