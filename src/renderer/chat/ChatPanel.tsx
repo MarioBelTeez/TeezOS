@@ -1,3 +1,6 @@
+import { useAgentTree } from "../state/agent-tree.ts";
+import { useShallow } from "zustand/react/shallow";
+import { chatRootId } from "../agents/tree.ts";
 import { modelLabelOf } from "../../shared/models.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { Pause } from "lucide-react";
@@ -58,9 +61,39 @@ export function ChatPanel({
 			<ChatTabs workspace={workspace} activeChatId={chatId ?? null} />
 			{chat ? <ChatBody chat={chat} workspace={workspace} /> : <div className="flex-1" />}
 			{chat?.pause ? <PauseBanner chatId={chat.chatId} pause={chat.pause} /> : null}
+			{chat ? <AgentActivity chatId={chat.chatId} /> : null}
 			<Composer workspace={workspace} chat={chat ?? null} quickPrompts={quickPrompts} />
 		</section>
 	);
+}
+
+function AgentActivity({ chatId }: { readonly chatId: string }): React.JSX.Element | null {
+	const leadOf = useChats(useShallow(s => {
+		const links: Record<string, string> = {};
+		for (const chat of Object.values(s.chats)) {
+			if (chat.leadChatId) links[chatRootId(chat.chatId)] = chatRootId(chat.leadChatId);
+		}
+		return links;
+	}));
+	const root = chatRootId(chatId);
+	const count = useAgentTree(({ tree }) => {
+		let active = 0;
+		for (const id of tree.order) {
+			if (id === root || tree.nodes[id]?.status !== "running") continue;
+			let parent = tree.nodes[id]?.parentId ?? leadOf[id];
+			for (let depth = 0; parent && depth < 64; depth++) {
+				if (parent === root) { active++; break; }
+				parent = tree.nodes[parent]?.parentId ?? leadOf[parent];
+			}
+		}
+		return active;
+	});
+	return count ? (
+		<div role="status" className="flex items-center gap-2 px-4 py-1 font-mono text-[11px] text-muted">
+			<span className="size-1.5 rounded-full bg-[#73c991] motion-safe:animate-pulse" />
+			{count} {count === 1 ? "agent" : "agents"} working
+		</div>
+	) : null;
 }
 
 /** The chat is stopped by the plan limit and will carry on by itself; Cancel keeps it stopped. */
