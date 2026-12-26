@@ -10,7 +10,7 @@ const VAPID = { publicKey: "pub", privateKey: "priv", subject: "https://teez-pho
 const PAYLOAD = { title: "T", body: "B", url: "/chat/1", tag: "chat-1" };
 
 const sub = (name: string): PushSubscriptionJSON => ({ endpoint: `https://push.example/${name}`, keys: { p256dh: `p-${name}`, auth: `a-${name}` } });
-const service = (send: unknown = vi.fn()): PushService => new PushService({ file, vapid: VAPID, send: send as never });
+const service = (send: unknown = vi.fn()): PushService => new PushService({ file, vapid: VAPID, send: send as never, wait: async () => undefined });
 
 beforeEach(async () => {
 	dir = await mkdtemp(path.join(tmpdir(), "phone-push-"));
@@ -33,7 +33,8 @@ describe("PushService", () => {
 		for (const n of ["a", "gone", "missing", "flaky", "b"]) push.subscribe(sub(n));
 		await push.notify(PAYLOAD);
 		spy.mockRestore();
-		expect(send).toHaveBeenCalledTimes(5);
+		// The busy one is tried three times, the others once.
+		expect(send).toHaveBeenCalledTimes(7);
 		expect(JSON.parse(String(send.mock.calls[0]?.[1]))).toEqual(PAYLOAD);
 		expect(send.mock.calls[0]?.[2]).toMatchObject({ vapidDetails: VAPID });
 		const saved = JSON.parse(await readFile(file, "utf8")) as PushSubscriptionJSON[];
@@ -75,6 +76,35 @@ describe("PushService", () => {
 		await writeFile(file, "[]");
 		push.subscribe(sub("a"));
 		expect(await readFile(file, "utf8")).toBe("[]");
+	});
+
+	it("tries again after a lost connection, and one success is one notification", async () => {
+		const lost = new AggregateError([Object.assign(new Error("connect ETIMEDOUT"), { code: "ETIMEDOUT" })]);
+		const send = vi.fn().mockRejectedValueOnce(lost).mockResolvedValue({ statusCode: 201 });
+		const push = service(send);
+		push.subscribe(sub("a"));
+		expect(await push.notify(PAYLOAD)).toEqual({ sent: 1, failed: 0, gone: 0 });
+		expect(send).toHaveBeenCalledTimes(2);
+	});
+
+	it("does not repeat a request the push service refused", async () => {
+		const send = vi.fn().mockRejectedValue(Object.assign(new Error("bad"), { statusCode: 403 }));
+		const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const push = service(send);
+		push.subscribe(sub("a"));
+		expect(await push.notify(PAYLOAD)).toEqual({ sent: 0, failed: 1, gone: 0 });
+		expect(send).toHaveBeenCalledTimes(1);
+		spy.mockRestore();
+	});
+
+	it("logs why it gave up, even when the error has no message", async () => {
+		const lost = new AggregateError([Object.assign(new Error("x"), { code: "ETIMEDOUT" }), Object.assign(new Error("y"), { code: "ENETUNREACH" })]);
+		const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const push = service(vi.fn().mockRejectedValue(lost));
+		push.subscribe(sub("a"));
+		await push.notify(PAYLOAD);
+		expect(spy.mock.calls[0]).toEqual(["phone: push failed", "ETIMEDOUT, ENETUNREACH"]);
+		spy.mockRestore();
 	});
 
 	it("starts empty when the file is corrupt", async () => {

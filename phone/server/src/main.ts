@@ -1,3 +1,4 @@
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import path from "node:path";
 import { look } from "../../../src/main/proxmox/look.ts";
 import { buildOverview } from "../../../src/main/proxmox/overview.ts";
@@ -21,6 +22,10 @@ import { createRunsRoute } from "./routes/runs.ts";
 import { createTranscribeRoute } from "./routes/transcribe.ts";
 import { readServerKey } from "./keys.ts";
 import { createServerRoute, loadProxmoxClient } from "./routes/server.ts";
+
+// Node gives each address 250 ms to connect. Apple's push servers take about 200 ms from here, so a
+// slow moment lost the notification.
+setDefaultAutoSelectFamilyAttemptTimeout(2_000);
 
 const RETRY_INTERVAL_MS = 120_000;
 const SERVER_CHECK_MS = 300_000;

@@ -24,9 +24,29 @@ export type PushDeps = {
 	readonly file: string;
 	readonly vapid: VapidKeys;
 	readonly send?: Send;
+	readonly wait?: (ms: number) => Promise<void>;
 };
 
 const DEFAULT_TTL = 3600;
+
+/** Pauses before the second and third try. */
+const RETRY_AFTER_MS = [2_000, 8_000] as const;
+/** One try's limit, so a stuck connection does not hold the next. */
+const SEND_TIMEOUT_MS = 15_000;
+
+/** No answer at all, "slow down" or a fault on their side: worth another try. Any other answer stays the same. */
+function isTemporary(status: unknown): boolean {
+	return typeof status !== "number" || status === 429 || status >= 500;
+}
+
+/** When every address fails to connect, Node throws an AggregateError with an empty message: name the codes inside. */
+function why(error: unknown): string {
+	const e = error as { statusCode?: unknown; code?: unknown; message?: unknown; errors?: unknown };
+	if (typeof e.statusCode === "number") return String(e.statusCode);
+	const inner = Array.isArray(e.errors) ? e.errors.map((x: { code?: unknown }) => x.code).filter((c) => typeof c === "string") : [];
+	if (inner.length > 0) return [...new Set(inner)].join(", ");
+	return String(e.message || e.code || error);
+}
 
 /** A push service answering these has forgotten the subscription for good. */
 const GONE_STATUSES = new Set([404, 410]);
@@ -52,12 +72,14 @@ export class PushService {
 	readonly #file: string;
 	readonly #vapid: VapidKeys;
 	readonly #send: Send;
+	readonly #wait: (ms: number) => Promise<void>;
 	#subscriptions: readonly PushSubscriptionJSON[];
 
 	constructor(deps: PushDeps) {
 		this.#file = deps.file;
 		this.#vapid = deps.vapid;
 		this.#send = deps.send ?? ((sub, payload, options) => webpush.sendNotification(sub, payload, options));
+		this.#wait = deps.wait ?? ((ms) => new Promise((done) => setTimeout(done, ms)));
 		this.#subscriptions = readSubscriptions(deps.file);
 	}
 
@@ -82,17 +104,24 @@ export class PushService {
 	/** Sends to every subscription; one that fails does not stop the rest, and gone ones (404/410) are dropped. */
 	async notify(payload: PushPayload, options: PushOptions = {}): Promise<PushOutcome> {
 		const body = JSON.stringify(payload);
-		const sendOptions: webpush.RequestOptions = { vapidDetails: this.#vapid, TTL: options.ttl ?? DEFAULT_TTL, ...(options.urgency ? { urgency: options.urgency } : {}) };
+		const sendOptions: webpush.RequestOptions = { vapidDetails: this.#vapid, TTL: options.ttl ?? DEFAULT_TTL, timeout: SEND_TIMEOUT_MS, ...(options.urgency ? { urgency: options.urgency } : {}) };
 		const results = await Promise.all(
 			this.#subscriptions.map(async (sub) => {
-				try {
-					await this.#send(sub, body, sendOptions);
-					return { sub, result: "sent" as const };
-				} catch (error) {
-					const status = (error as { statusCode?: unknown }).statusCode;
-					if (typeof status === "number" && GONE_STATUSES.has(status)) return { sub, result: "gone" as const };
-					console.error("phone: push failed", status ?? (error instanceof Error ? error.message : error));
-					return { sub, result: "failed" as const };
+				for (let attempt = 0; ; attempt += 1) {
+					try {
+						await this.#send(sub, body, sendOptions);
+						return { sub, result: "sent" as const };
+					} catch (error) {
+						const status = (error as { statusCode?: unknown }).statusCode;
+						if (typeof status === "number" && GONE_STATUSES.has(status)) return { sub, result: "gone" as const };
+						const pause = RETRY_AFTER_MS[attempt];
+						if (pause !== undefined && isTemporary(status)) {
+							await this.#wait(pause);
+							continue;
+						}
+						console.error("phone: push failed", why(error));
+						return { sub, result: "failed" as const };
+					}
 				}
 			}),
 		);
