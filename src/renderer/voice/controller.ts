@@ -1,6 +1,7 @@
 import { chooseEngine, DEFAULT_VOICE, type VoiceSettings } from "../../shared/voice.ts";
 import { useChats, type Chat } from "../state/chats.ts";
 import { useSettings } from "../state/settings.ts";
+import { eachWindow } from "../shell/windows.ts";
 import { useUi } from "../state/ui.ts";
 import { speaksReplies, useVoice, type TalkPhase } from "../state/voice.ts";
 import { agentName } from "../chat/agent-options.ts";
@@ -309,7 +310,10 @@ export function installVoice(): () => void {
 		event.preventDefault();
 		event.stopPropagation();
 	};
-	window.addEventListener("keydown", onKey, true);
+	const offKeys = eachWindow((win) => {
+		win.addEventListener("keydown", onKey, true);
+		return () => win.removeEventListener("keydown", onKey, true);
+	});
 
 	void configureSpeaker();
 	sync();
@@ -319,7 +323,7 @@ export function installVoice(): () => void {
 		offVoice();
 		offSettings();
 		offSpeaker();
-		window.removeEventListener("keydown", onKey, true);
+		offKeys();
 		session?.stop();
 		session = null;
 		speaker.stop();

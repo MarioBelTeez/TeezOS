@@ -6,6 +6,7 @@ describe("teezosContext", () => {
 		const text = teezosContext({ agent: "claude", vaultPath: null });
 		expect(text).toContain("TeezOS");
 		expect(text).toMatch(/```svg/);
+		expect(text).toMatch(/```scene3d/);
 		expect(text).toMatch(/inline code/i);
 		expect(text.length).toBeLessThan(3000);
 	});

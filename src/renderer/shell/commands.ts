@@ -8,6 +8,9 @@ import { PANEL_KINDS } from "../../shared/desks.ts";
 import { VIEW_META } from "./views.ts";
 import { VIEW_IDS, enabledViews, panelEnabled } from "../../shared/views.ts";
 import { isModuleEnabled } from "../../shared/modules.ts";
+import { popoutBlocked } from "../../shared/popouts.ts";
+import { isPopped } from "./popout-store.ts";
+import { moveBack, moveToNewWindow } from "./popouts.ts";
 import { closeDesk, closePanel, cycleDesk, newDesk, openWorkspace, PANEL_LABEL, resetLayout, revealPanel, showView, toggleLock, togglePanel } from "./dock-actions.ts";
 
 /**
@@ -75,6 +78,11 @@ export function buildCommands(): Command[] {
 		{ id: "layout.lock", label: "Lock / unlock the layout", run: toggleLock },
 		...PANEL_KINDS.filter((panel) => !settings || panelEnabled(panel, settings.modules)).flatMap((panel) => [
 			{ id: `panel.show.${panel}`, label: `Panel: show ${PANEL_LABEL[panel]}`, run: () => revealPanel(panel) },
+			...(isPopped(panel)
+				? [{ id: `panel.back.${panel}`, label: `Panel: move ${PANEL_LABEL[panel]} back to main window`, run: () => moveBack(panel) }]
+				: popoutBlocked(panel, settings?.layout.locked ?? false) === null
+					? [{ id: `panel.window.${panel}`, label: `Panel: move ${PANEL_LABEL[panel]} to new window`, run: () => void moveToNewWindow(panel) }]
+					: []),
 			{ id: `panel.close.${panel}`, label: `Panel: close ${PANEL_LABEL[panel]}`, run: () => closePanel(panel) },
 		]),
 		{ id: "desk.new", label: "New desk", keys: "Ctrl+T", run: () => newDesk() },

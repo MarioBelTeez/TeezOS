@@ -7,8 +7,11 @@ import JsonWorker from "monaco-editor/language/json/json.worker?worker";
 import CssWorker from "monaco-editor/language/css/css.worker?worker";
 import HtmlWorker from "monaco-editor/language/html/html.worker?worker";
 import TsWorker from "monaco-editor/language/typescript/ts.worker?worker";
+import { ensureCodeWindow } from "monaco-editor/base/browser/window.js";
+import * as monacoDom from "monaco-editor/base/browser/dom.js";
 import { DEFAULT_THEME_ID, themeById, type Theme } from "../../shared/themes.ts";
 import { THEME_EVENT, currentThemeId } from "../theme.ts";
+import { eachWindow } from "../shell/windows.ts";
 
 /**
  * Monaco — the editor inside VS Code — set up once for the whole window, in
@@ -111,6 +114,19 @@ for (const defaults of [monaco.typescript.typescriptDefaults, monaco.typescript.
 // Monaco measures glyphs when an editor is created; if DM Mono arrives later
 // the cursor drifts off the characters. Re-measure once the fonts are in.
 void document.fonts.ready.then(() => monaco.editor.remeasureFonts());
+
+// Monaco keeps frames and glyph sizes per window, by number; the main one is 1.
+// Without a number of its own, an editor in a panel's window waits on the main one's.
+let windowId = 1;
+eachWindow((win) => {
+	if (win === window) return () => undefined;
+	windowId += 1;
+	ensureCodeWindow(win, windowId);
+	// Its menus and clipboard then follow the window in use (scripts/vite-monaco-windows.ts; a dev run is without it).
+	const registered = monacoDom.registerWindow?.(win);
+	void win.document.fonts.ready.then(() => monaco.editor.remeasureFonts());
+	return () => registered?.dispose();
+});
 
 export const EDITOR_OPTIONS: monaco.editor.IStandaloneEditorConstructionOptions = {
 	theme: "belteez",

@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { screen, type BrowserWindow, type Rectangle } from "electron";
+import { isOnScreen } from "./popout-window.ts";
 
 /**
  * The window opens where it was closed: same size, same place, maximised or
@@ -12,11 +13,7 @@ export type WindowState = { readonly bounds: Rectangle | null; readonly maximize
 const DEFAULT: WindowState = { bounds: null, maximized: false };
 
 function visible(bounds: Rectangle): boolean {
-	return screen.getAllDisplays().some(({ workArea: area }) => {
-		const overlapX = Math.min(bounds.x + bounds.width, area.x + area.width) - Math.max(bounds.x, area.x);
-		const overlapY = Math.min(bounds.y + bounds.height, area.y + area.height) - Math.max(bounds.y, area.y);
-		return overlapX > 120 && overlapY > 80;
-	});
+	return isOnScreen(bounds, screen.getAllDisplays().map((display) => display.workArea));
 }
 
 export function loadWindowState(file: string): WindowState {

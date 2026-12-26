@@ -2,12 +2,15 @@ import { create } from "zustand";
 import type { InsertMode } from "../chat/draft.ts";
 import type { PastedImage } from "../chat/pasted-images.ts";
 import type { SettingsPageId } from "../views/settings/nav.ts";
+import { activeWindow } from "../shell/windows.ts";
 
-/** A document, SVG, HTML mockup, or image sent to the Canvas Viewer. */
+/** A document, SVG, HTML mockup, image, or 3D model sent to the Canvas Viewer. */
 export type CanvasDocument = {
 	readonly title: string;
-	readonly kind: "markdown" | "svg" | "html" | "image";
+	/** "scene3d" is the JSON an AI writes; "model" is a file, and its bytes are in `bytes`. */
+	readonly kind: "markdown" | "svg" | "html" | "image" | "scene3d" | "model";
 	readonly content: string;
+	readonly bytes?: Uint8Array;
 	readonly sourcePath?: string;
 	readonly nonce: number;
 };
@@ -36,17 +39,23 @@ export type Toast = {
 	readonly id: number;
 	readonly text: string;
 	readonly tone: "info" | "error" | "success";
+	/** The window it is shown in: the one being used when it came up. */
+	readonly win: Window;
 };
 
 type UiState = {
 	readonly view: View;
+	/** Goes up each time a view is asked for, also when it was already in front: its window may not be. */
+	readonly viewAsked: number;
 	/** The Settings section last shown; Settings reopens on it. */
 	readonly settingsPage: SettingsPageId;
 	/** Settings in front, on a section (else the last one). */
 	readonly openSettings: (page?: SettingsPageId) => void;
 	readonly palette: "closed" | "commands" | "files";
-	/** `anchorTop`: the top of the button that opened it, where the menu flips to when it would overflow below. */
-	readonly menu: { readonly x: number; readonly y: number; readonly anchorTop?: number; readonly items: readonly MenuItem[] } | null;
+	/** The window the palette was opened in: the main one, or a panel's own. */
+	readonly paletteWin: Window | null;
+	/** `anchorTop`: the top of the button that opened it, where the menu flips to when it would overflow below. `win`: the window it was opened in. */
+	readonly menu: { readonly x: number; readonly y: number; readonly anchorTop?: number; readonly items: readonly MenuItem[]; readonly win: Window } | null;
 	readonly toasts: readonly Toast[];
 	/** A modal dialog over the window (e.g. "skill-review"); the browser page hides while one is open. */
 	readonly dialog: string | null;
@@ -92,9 +101,11 @@ let toastId = 0;
 
 export const useUi = create<UiState>((set, get) => ({
 	view: "desk",
+	viewAsked: 0,
 	settingsPage: "general",
-	openSettings: (page) => set({ view: "settings", settingsPage: page ?? get().settingsPage }),
+	openSettings: (page) => set({ view: "settings", viewAsked: get().viewAsked + 1, settingsPage: page ?? get().settingsPage }),
 	palette: "closed",
+	paletteWin: null,
 	menu: null,
 	toasts: [],
 	dialog: null,
@@ -109,15 +120,15 @@ export const useUi = create<UiState>((set, get) => ({
 	setComposerMenu: (composerMenu) => set({ composerMenu }),
 	pendingRun: null,
 	setPendingRun: (pendingRun) => set({ pendingRun }),
-	setView: (view) => set({ view }),
-	openPalette: (palette) => set({ palette }),
-	closePalette: () => set({ palette: "closed" }),
-	openMenu: (x, y, items, anchorTop) => set({ menu: anchorTop === undefined ? { x, y, items } : { x, y, anchorTop, items } }),
+	setView: (view) => set({ view, viewAsked: get().viewAsked + 1 }),
+	openPalette: (palette) => set({ palette, paletteWin: activeWindow() }),
+	closePalette: () => set({ palette: "closed", paletteWin: null }),
+	openMenu: (x, y, items, anchorTop) => set({ menu: { x, y, items, win: activeWindow(), ...(anchorTop === undefined ? {} : { anchorTop }) } }),
 	closeMenu: () => set({ menu: null }),
 	toast: (text, tone = "info") => {
 		toastId += 1;
 		const id = toastId;
-		set({ toasts: [...get().toasts, { id, text, tone }] });
+		set({ toasts: [...get().toasts, { id, text, tone, win: activeWindow() }] });
 		setTimeout(() => get().dismissToast(id), tone === "error" ? 7000 : 3500);
 	},
 	dismissToast: (id) => set({ toasts: get().toasts.filter((t) => t.id !== id) }),
@@ -148,3 +159,14 @@ export const useUi = create<UiState>((set, get) => ({
 		}),
 	consumeSketchBackground: () => set({ sketchBackground: null }),
 }));
+
+/** What is open over the main window: a menu, palette or toast in a panel's own window covers nothing here. */
+export function overMainWindow(ui: UiState): UiState {
+	return {
+		...ui,
+		menu: ui.menu?.win === window ? ui.menu : null,
+		composerMenu: activeWindow() === window ? ui.composerMenu : null,
+		palette: ui.paletteWin === null || ui.paletteWin === window ? ui.palette : "closed",
+		toasts: ui.toasts.filter((toast) => toast.win === window || toast.win.closed),
+	};
+}

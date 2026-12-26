@@ -1,8 +1,8 @@
-import { describe, expect, test, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, symlinkSync } from "node:fs";
+import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
+import { realpathSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, symlinkSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { listDirectory, readWorkspaceFile, writeWorkspaceFile, MAX_TEXT_BYTES } from "./files.ts";
+import { listDirectory, readModelFile, readWorkspaceFile, writeWorkspaceFile, MAX_TEXT_BYTES, createEntry, deleteEntry, renameEntry } from "./files.ts";
 
 describe("workspace files", () => {
 	let root: string;
@@ -19,6 +19,29 @@ describe("workspace files", () => {
 	});
 
 	afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+	test("the workspace folder itself is never deleted or renamed, however it is spelled", async () => {
+		for (const spelling of ["", "/", ".", "./", "./.", ".\\."]) {
+			expect((await deleteEntry(root, spelling)).ok, `delete ${JSON.stringify(spelling)}`).toBe(false);
+			expect((await renameEntry(root, spelling, "moved")).ok, `rename ${JSON.stringify(spelling)}`).toBe(false);
+			expect(existsSync(join(root, "README.md"))).toBe(true);
+		}
+		expect((await deleteEntry(root, "./src")).ok).toBe(true);
+		expect(existsSync(join(root, "src"))).toBe(false);
+	});
+
+	test(".git stays closed through a link, or a spelling Windows reads as .git", async () => {
+		writeFileSync(join(root, ".git", "config"), "secret");
+		symlinkSync(join(root, ".git"), join(root, "gitlink"), "junction");
+		for (const dir of [".git", ".GIT", ".git.", ".git ", ".git. .", "./.git", "gitlink"]) {
+			expect((await listDirectory(root, dir)).ok, `list ${JSON.stringify(dir)}`).toBe(false);
+			expect((await readWorkspaceFile(root, `${dir}/config`)).ok, `read ${JSON.stringify(dir)}`).toBe(false);
+			expect((await writeWorkspaceFile(root, `${dir}/config`, "x")).ok).toBe(false);
+			expect((await createEntry(root, `${dir}/hook`, "file")).ok, `create ${JSON.stringify(dir)}`).toBe(false);
+		}
+		for (const dir of [".git.", ".git "]) expect((await deleteEntry(root, dir)).ok, `delete ${JSON.stringify(dir)}`).toBe(false);
+		expect(readFileSync(join(root, ".git", "config"), "utf8")).toBe("secret");
+	});
 
 	test("lists folders first, hides .git, flags heavy folders", async () => {
 		const result = await listDirectory(root, "");
@@ -53,6 +76,27 @@ describe("workspace files", () => {
 		writeFileSync(join(root, "blob.bin"), Buffer.from([1, 2, 0, 3, 4]));
 		const file = await readWorkspaceFile(root, "blob.bin");
 		expect(file).toMatchObject({ ok: true, kind: "binary" });
+	});
+
+	test("a 3D model comes back as bytes, and nothing else does", async () => {
+		writeFileSync(join(root, "a.GLB"), Buffer.from([1, 0, 2]));
+		expect(await readModelFile(root, "a.GLB")).toEqual({ ok: true, bytes: new Uint8Array([1, 0, 2]) });
+		expect((await readModelFile(root, ".env")).ok).toBe(false);
+		expect((await readModelFile(root, "../a.glb")).ok).toBe(false);
+		expect((await readModelFile(root, ".git/a.glb")).ok).toBe(false);
+		expect((await readModelFile(root, "missing.stl")).ok).toBe(false);
+	});
+
+	test("a link named like a 3D model does not open the file behind it", async () => {
+		// Making a file link needs admin rights on Windows, so where it leads is faked.
+		writeFileSync(join(root, "leak.glb"), "stands for a link to .env");
+		const real = realpathSync.native;
+		const spy = vi.spyOn(realpathSync, "native").mockImplementation(((path: string) => (path.endsWith("leak.glb") ? join(real(root), ".env") : real(path))) as typeof real);
+		try {
+			expect(await readModelFile(root, "leak.glb")).toEqual({ ok: false, reason: "Not a 3D model." });
+		} finally {
+			spy.mockRestore();
+		}
 	});
 
 	test("images come back as a data URL", async () => {

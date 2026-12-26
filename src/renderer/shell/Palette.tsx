@@ -8,6 +8,7 @@ import { FileIcon } from "../explorer/FileIcon.tsx";
 import { buildCommands, type Command } from "./commands.ts";
 import { revealPanel } from "./dock-actions.ts";
 import { POP_IN } from "./motion.ts";
+import { inWindow } from "./Overlays.tsx";
 
 /**
  * Ctrl+P finds a file, Ctrl+K runs a command. Typing ">" in the file box
@@ -22,10 +23,13 @@ type Row =
 	| { readonly kind: "file"; readonly path: string }
 	| { readonly kind: "command"; readonly command: Command };
 
-export function Palette(): React.JSX.Element | null {
+export function Palette(): React.JSX.Element | React.ReactPortal | null {
 	const mode = useUi((s) => s.palette);
+	const win = useUi((s) => s.paletteWin);
 	const close = useUi((s) => s.closePalette);
 	const workspace = useActiveWorkspace();
+	// By id: every saved setting makes a new workspace object, and a layout save must not clear what is being typed.
+	const workspaceId = workspace?.id;
 	const [query, setQuery] = useState("");
 	const [files, setFiles] = useState<readonly string[]>([]);
 	const [selected, setSelected] = useState(0);
@@ -37,17 +41,17 @@ export function Palette(): React.JSX.Element | null {
 		setQuery(mode === "commands" ? ">" : "");
 		setSelected(0);
 		input.current?.focus();
-		if (mode === "files" && workspace) {
-			const cached = indexCache.get(workspace.id);
+		if (mode === "files" && workspaceId) {
+			const cached = indexCache.get(workspaceId);
 			if (cached) setFiles(cached.files);
 			if (!cached || Date.now() - cached.at > STALE_MS) {
-				void window.teez.files.index(workspace.id).then((result) => {
-					indexCache.set(workspace.id, { files: result, at: Date.now() });
+				void window.teez.files.index(workspaceId).then((result) => {
+					indexCache.set(workspaceId, { files: result, at: Date.now() });
 					setFiles(result);
 				});
 			}
 		}
-	}, [mode, workspace]);
+	}, [mode, win, workspaceId]);
 
 	const commandMode = query.startsWith(">");
 	const rows: Row[] = useMemo(() => {
@@ -89,7 +93,8 @@ export function Palette(): React.JSX.Element | null {
 		}
 	};
 
-	return (
+	return inWindow(
+		win,
 		<div className="fixed inset-0 z-40 flex justify-center bg-black/50 pt-16" onMouseDown={close}>
 			<motion.div
 				{...POP_IN}
@@ -157,6 +162,6 @@ export function Palette(): React.JSX.Element | null {
 					{rows.length === 0 ? <p className="px-3 py-2 font-mono text-xs text-muted">No match.</p> : null}
 				</div>
 			</motion.div>
-		</div>
+		</div>,
 	);
 }

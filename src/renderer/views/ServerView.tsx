@@ -17,6 +17,7 @@ import {
 import type { ServerOverview } from "../../main/ipc/server.ts";
 import type { Guest, RrdPoint } from "../../main/proxmox/client.ts";
 import { activeWorkspaceIdOf, useSettings } from "../state/settings.ts";
+import { clipboardHere } from "../shell/windows.ts";
 import { useUi } from "../state/ui.ts";
 import { useTerminals } from "../terminal/TerminalDock.tsx";
 import { IconButton } from "../shell/IconButton.tsx";
@@ -393,7 +394,7 @@ function Guests({ overview, onChanged }: { readonly overview: ServerOverview; re
 												type="button"
 												title="Copy the address"
 												onClick={() => {
-													void navigator.clipboard.writeText(guest.ips?.[0] ?? "");
+													void clipboardHere().writeText(guest.ips?.[0] ?? "");
 													useUi.getState().toast(`Copied ${guest.ips?.[0] ?? ""}`);
 												}}
 												className="ml-5 font-mono text-[10px] text-muted hover:text-text"

@@ -1,6 +1,7 @@
 import type { SessionAgent, SessionSummary } from "../../main/sessions/history.ts";
 import { useChats } from "../state/chats.ts";
 import { useSettings } from "../state/settings.ts";
+import { clipboardHere, confirmHere } from "../shell/windows.ts";
 import { useUi } from "../state/ui.ts";
 import { revealPanel } from "../shell/dock-actions.ts";
 import { foldHistory } from "./reduce.ts";
@@ -62,7 +63,7 @@ export async function deletePastSession(
 		ui.toast("That session is still working in a chat tab. Stop it or wait, then delete it.", "error");
 		return false;
 	}
-	if (!window.confirm(`Delete “${title}”?\n\nIt goes to the Recycle Bin, so it can be restored from there.`)) return false;
+	if (!confirmHere(`Delete “${title}”?\n\nIt goes to the Recycle Bin, so it can be restored from there.`)) return false;
 	if (owners.idle.length > 0) {
 		for (const chatId of owners.idle) chats.close(chatId);
 		await new Promise((resolve) => setTimeout(resolve, RELEASE_MS));
@@ -84,7 +85,7 @@ export async function deletePastSession(
 }
 
 export function copyText(text: string, what: string): void {
-	void navigator.clipboard.writeText(text).then(
+	void clipboardHere().writeText(text).then(
 		() => useUi.getState().toast(`${what} copied.`, "success"),
 		() => useUi.getState().toast(`Could not copy the ${what.toLowerCase()}.`, "error"),
 	);

@@ -7,6 +7,8 @@ import { useBrowser } from "../state/browser.ts";
 import { useEditor } from "../state/editor.ts";
 import { activeWorkspaceIdOf, useSettings } from "../state/settings.ts";
 import { showView, switchDesk } from "./dock-actions.ts";
+import { usePlaces } from "./popout-store.ts";
+import { eachWindow, elementOf } from "./windows.ts";
 
 /**
  * Back / forward from the mouse side buttons and Alt+Left / Alt+Right. The
@@ -70,7 +72,7 @@ export function navigate(direction: NavDirection, area: NavArea): void {
 	}
 }
 
-/** Listens on the window; the returned function removes everything. */
+/** Listens on every window; the returned function removes everything. */
 export function installSideNav(): () => void {
 	let hovered: NavArea = "app";
 	const fire = (direction: NavDirection, area: NavArea): void => {
@@ -78,7 +80,7 @@ export function installSideNav(): () => void {
 	};
 
 	const onOver = (event: MouseEvent): void => {
-		hovered = areaOf(event.target instanceof Element ? event.target : null);
+		hovered = areaOf(elementOf(event.target));
 	};
 	// The browser's own back/forward on these buttons must not run beside ours.
 	const swallow = (event: MouseEvent): void => {
@@ -88,29 +90,37 @@ export function installSideNav(): () => void {
 		const direction = mouseDirection(event.button);
 		if (!direction) return;
 		event.preventDefault();
-		fire(direction, areaOf(event.target instanceof Element ? event.target : null));
+		fire(direction, areaOf(elementOf(event.target)));
 	};
 	const onKey = (event: KeyboardEvent): void => {
 		const direction = keyDirection(event);
 		if (!direction || event.defaultPrevented) return;
 		event.preventDefault();
-		fire(direction, routeNav(areaOf(document.activeElement), hovered));
+		fire(direction, routeNav(areaOf((event.view ?? window).document.activeElement), hovered));
 	};
 	// Windows' app-command: the pointer is resolved here, from where it was in the window.
-	const offCommand = window.teez.nav.onCommand(({ direction, x, y }) => fire(direction, areaOf(document.elementFromPoint(x, y))));
+	const offCommand = window.teez.nav.onCommand(({ direction, x, y, panel }) => {
+		const page = panel ? usePlaces.getState().popped[panel]?.win.document : document;
+		fire(direction, areaOf(page?.elementFromPoint(x, y)));
+	});
 	const offEditor = recordEditorFocus();
 
-	window.addEventListener("mouseover", onOver, true);
-	window.addEventListener("mousedown", swallow, true);
-	window.addEventListener("auxclick", swallow, true);
-	window.addEventListener("mouseup", onMouseUp, true);
-	window.addEventListener("keydown", onKey);
+	const offWindows = eachWindow((win) => {
+		win.addEventListener("mouseover", onOver, true);
+		win.addEventListener("mousedown", swallow, true);
+		win.addEventListener("auxclick", swallow, true);
+		win.addEventListener("mouseup", onMouseUp, true);
+		win.addEventListener("keydown", onKey);
+		return () => {
+			win.removeEventListener("mouseover", onOver, true);
+			win.removeEventListener("mousedown", swallow, true);
+			win.removeEventListener("auxclick", swallow, true);
+			win.removeEventListener("mouseup", onMouseUp, true);
+			win.removeEventListener("keydown", onKey);
+		};
+	});
 	return () => {
-		window.removeEventListener("mouseover", onOver, true);
-		window.removeEventListener("mousedown", swallow, true);
-		window.removeEventListener("auxclick", swallow, true);
-		window.removeEventListener("mouseup", onMouseUp, true);
-		window.removeEventListener("keydown", onKey);
+		offWindows();
 		offCommand();
 		offEditor();
 	};

@@ -25,6 +25,7 @@ import {
 	zoomAround,
 	type GraphAccent,
 } from "./graph-math.ts";
+import { usePanelWindow } from "../shell/panel-window.ts";
 import { THEME_EVENT } from "../theme.ts";
 
 /**
@@ -110,6 +111,7 @@ export function Graph({
 	physics,
 }: GraphProps): React.JSX.Element {
 	const canvas = useRef<HTMLCanvasElement>(null);
+	const win = usePanelWindow();
 	const onOpenRef = useRef(onOpen);
 	onOpenRef.current = onOpen;
 	// The highlighted note changes without rebuilding the layout.
@@ -189,7 +191,7 @@ export function Graph({
 		}
 
 		const resize = (): void => {
-			const ratio = window.devicePixelRatio || 1;
+			const ratio = win.devicePixelRatio || 1;
 			width = element.clientWidth;
 			height = element.clientHeight;
 			if (width <= 0 || height <= 0) return;
@@ -413,20 +415,20 @@ export function Graph({
 					alphaAnimating,
 				})
 			) {
-				rafId = requestAnimationFrame(tick);
+				rafId = win.requestAnimationFrame(tick);
 			}
 		};
 
 		const startLoop = (): void => {
 			if (!isVisible || rafId !== null) return;
 			lastTime = performance.now();
-			rafId = requestAnimationFrame(tick);
+			rafId = win.requestAnimationFrame(tick);
 		};
 		redrawRef.current = startLoop;
 
 		const stopLoop = (): void => {
 			if (rafId !== null) {
-				cancelAnimationFrame(rafId);
+				win.cancelAnimationFrame(rafId);
 				rafId = null;
 			}
 		};
@@ -567,11 +569,11 @@ export function Graph({
 		element.addEventListener("wheel", onWheel, { passive: false });
 		window.addEventListener(THEME_EVENT, onTheme);
 
-		const resizeObserver = new ResizeObserver(resize);
+		const resizeObserver = new win.ResizeObserver(resize);
 		resizeObserver.observe(element);
 		resize();
 
-		const intersectionObserver = new IntersectionObserver((entries) => {
+		const intersectionObserver = new win.IntersectionObserver((entries) => {
 			for (const entry of entries) {
 				if (entry.isIntersecting) {
 					isVisible = true;
@@ -605,7 +607,7 @@ export function Graph({
 			element.removeEventListener("lostpointercapture", onCancel);
 			element.removeEventListener("wheel", onWheel);
 		};
-	}, [index, focus, compact]);
+	}, [index, focus, compact, win]);
 
 	useEffect(() => {
 		applyPhysics.current?.();

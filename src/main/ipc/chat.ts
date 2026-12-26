@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { statSync } from "node:fs";
 import { delimiter } from "node:path";
 import { Notification, app, ipcMain, shell, type BrowserWindow } from "electron";
+import { appIsFocused } from "../popouts.ts";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { resolveClaudeBinary, type LocateResult } from "../claude/locator.ts";
 import { ClaudeSession, type QueryFn } from "../claude/service.ts";
@@ -244,11 +245,11 @@ export function registerChatIpc(
 	};
 
 	const shown = new Set<Notification>();
-	/** Only while the window is not being looked at, and only when the setting allows. */
+	/** Only while the app is not being looked at, and only when the setting allows. */
 	const notify = (chatId: string, attention: Attention | null): void => {
 		const window = getWindow();
 		if (!attention || !store.get().agent.notify || !Notification.isSupported()) return;
-		if (window && !window.isDestroyed() && window.isFocused() && !window.isMinimized()) return;
+		if (window && !window.isDestroyed() && appIsFocused()) return;
 		const options = registry.options(chatId);
 		const note = new Notification({ title: attention.title, body: attention.body });
 		note.on("click", () => {

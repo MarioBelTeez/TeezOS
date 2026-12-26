@@ -33,3 +33,7 @@ https://huggingface.co/hexgrad/Kokoro-82M
 ## ONNX Runtime (MIT)
 
 Runs the Kokoro model inside TeezOS. https://onnxruntime.ai
+
+## three.js (MIT)
+
+Draws 3D models in Canvas. https://threejs.org

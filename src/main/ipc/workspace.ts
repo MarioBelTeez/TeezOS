@@ -5,6 +5,7 @@ import {
 	createEntry,
 	deleteEntry,
 	listDirectory,
+	readModelFile,
 	readWorkspaceFile,
 	renameEntry,
 	writeWorkspaceFile,
@@ -126,6 +127,12 @@ export function registerWorkspaceIpc(
 		const workspace = find(id);
 		if (!workspace || !isText(relative)) return missing;
 		return readWorkspaceFile(workspace.path, relative);
+	});
+
+	ipcMain.handle("files:read-model", (_event, id: unknown, relative: unknown) => {
+		const workspace = find(id);
+		if (!workspace || !isText(relative)) return missing;
+		return readModelFile(workspace.path, relative);
 	});
 
 	ipcMain.handle("files:write", (_event, id: unknown, relative: unknown, content: unknown) => {

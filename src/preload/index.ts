@@ -5,7 +5,8 @@ import type { UpdateStatus } from "../main/update/updater.ts";
 import type { Settings, Workspace, LayoutSettings, AgentSettings, UpdateSettings } from "../main/settings/store.ts";
 import type { ModulesPatch, ShellChoice } from "../shared/modules.ts";
 import type { Preset } from "../shared/presets.ts";
-import type { FileContent, ListResult, WriteResult } from "../main/workspace/files.ts";
+import type { PanelKind } from "../shared/desks.ts";
+import type { FileContent, ListResult, ModelContent, WriteResult } from "../main/workspace/files.ts";
 import type { GitCommit, GitStatus } from "../main/workspace/git.ts";
 import type { FsChange } from "../main/workspace/watcher.ts";
 import type { AgentKind, SlashCommandInfo } from "../main/agents/registry.ts";
@@ -171,6 +172,8 @@ const teez = {
 	files: {
 		list: (id: string, path: string): Promise<ListResult> => ipcRenderer.invoke("files:list", id, path),
 		read: (id: string, path: string): Promise<FileContent> => ipcRenderer.invoke("files:read", id, path),
+		/** The bytes of a .glb, .gltf, .stl or .obj, for Canvas. */
+		readModel: (id: string, path: string): Promise<ModelContent> => ipcRenderer.invoke("files:read-model", id, path),
 		write: (id: string, path: string, content: string): Promise<WriteResult> =>
 			ipcRenderer.invoke("files:write", id, path, content),
 		create: (id: string, path: string, kind: "file" | "dir"): Promise<WriteResult> =>
@@ -326,12 +329,27 @@ const teez = {
 		onOpenRun: (handler: (runId: string) => void) => on("auto:open-run", handler),
 	},
 	edit: {
-		/** Pastes the clipboard into whatever has focus, as Ctrl+V does. */
-		paste: (): void => ipcRenderer.send("edit:paste"),
+		/** Pastes the clipboard into whatever has focus, as Ctrl+V does; `panel` when that is in the panel's own window. */
+		paste: (panel?: PanelKind | undefined): void => ipcRenderer.send("edit:paste", panel ?? null),
 	},
 	nav: {
-		/** Windows' browser-back / browser-forward mouse buttons, with the pointer's place in the window. */
-		onCommand: (handler: (command: { readonly direction: "back" | "forward"; readonly x: number; readonly y: number }) => void) => on("nav:command", handler),
+		/** Windows' browser-back / browser-forward mouse buttons, with the pointer's place in the window; `panel` when that is a panel's own window. */
+		onCommand: (handler: (command: { readonly direction: "back" | "forward"; readonly x: number; readonly y: number; readonly panel?: PanelKind }) => void) => on("nav:command", handler),
+	},
+	/** Panels in windows of their own. The page opens them itself, with window.open, once the main process has agreed. */
+	popouts: {
+		/** What to pass to window.open for this panel, or null when it may not have a window. */
+		prepare: (panel: PanelKind, restoring: boolean): Promise<{ readonly url: string; readonly name: string } | null> => ipcRenderer.invoke("popouts:prepare", panel, restoring),
+		/** The panels that were in their own window when the app closed. */
+		reopenable: (): Promise<readonly PanelKind[]> => ipcRenderer.invoke("popouts:reopenable"),
+		/** The panel is drawn: show its window. */
+		ready: (panel: PanelKind): void => ipcRenderer.send("popouts:ready", panel),
+		/** The panel has left its window: close it. */
+		done: (panel: PanelKind): void => ipcRenderer.send("popouts:done", panel),
+		/** Brings the panel's window to the front, or the main window for null. */
+		focus: (panel: PanelKind | null): void => ipcRenderer.send("popouts:focus", panel),
+		/** The user closed a panel's window: bring the panel back, then call done. */
+		onClosing: (handler: (panel: PanelKind) => void) => on("popouts:closing", handler),
 	},
 	browser: {
 		/** A tab with this id (lowercase letters, digits, dashes) showing the URL, or a search for the text. */

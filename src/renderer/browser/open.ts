@@ -1,6 +1,6 @@
 import { useBrowser, coveredBy } from "../state/browser.ts";
 import { useSettings } from "../state/settings.ts";
-import { useUi } from "../state/ui.ts";
+import { overMainWindow, useUi } from "../state/ui.ts";
 import { revealPanel } from "../shell/dock-actions.ts";
 import { MAX_BROWSER_TABS } from "../../shared/modules.ts";
 
@@ -36,7 +36,7 @@ export function wireBrowser(): () => void {
 	const store = useBrowser;
 	// Anything drawn over the page area hides the native view (see Review Focus #1).
 	const syncOverlay = (): void => {
-		const overlay = coveredBy(useUi.getState());
+		const overlay = coveredBy(overMainWindow(useUi.getState()));
 		if (overlay !== store.getState().overlay) store.setState({ overlay });
 	};
 	syncOverlay();

@@ -205,6 +205,47 @@ describe("Executor with Antigravity", () => {
 		expect(notes.some((t) => /refused.*read_url/.test(t))).toBe(true);
 	});
 
+	const cutShort: unknown[] = [
+		{ event: "init", conversation_id: "c1", init: { cwd, tools: [] } },
+		{ event: "step_update", step_update: { conversation_id: "c1", step_index: 1, state: "DONE", step_type: "agent_response", text_delta: "Looking." } },
+		{ event: "step_update", step_update: { conversation_id: "c1", step_index: 2, state: "ERROR", step_type: "tool", tool_name: "run_command" } },
+		{ event: "result", result: { conversation_id: "c1", status: "SUCCESS", response: "Looking.", denied_actions: [{ action: "command", display_name: "RunCommand" }] } },
+	];
+
+	test("a run cut short by a refusal goes on without it, under the same rules", async () => {
+		const spawned: string[][] = [];
+		const executor = new Executor(
+			agyDeps({
+				spawn: (_file, args) => {
+					spawned.push([...args]);
+					return fakeClaude(spawned.length === 1 ? cutShort : ok("The digest."));
+				},
+			}),
+		);
+		const ended = await waitForEnd(executor, executor.start(agyJob(), "manual"));
+		expect(ended).toMatchObject({ status: "ok", result: "The digest." });
+		expect(spawned).toHaveLength(2);
+		expect(spawned[1]).toContain("--conversation=c1");
+		expect(spawned[1]?.at(-1)).toContain("RunCommand");
+		expect(spawned[1]).not.toContain("--dangerously-skip-permissions");
+	});
+
+	test("a run that keeps being cut short is an error that keeps what it said, never ok", async () => {
+		let runs = 0;
+		const executor = new Executor(
+			agyDeps({
+				spawn: () => {
+					runs += 1;
+					return fakeClaude(cutShort);
+				},
+			}),
+		);
+		const ended = await waitForEnd(executor, executor.start(agyJob(), "manual"));
+		expect(runs).toBe(3);
+		expect(ended).toMatchObject({ status: "error", result: "Looking." });
+		expect(ended.error).toMatch(/refused.*RunCommand/);
+	});
+
 	test("two Antigravity runs never overlap: the rules file is shared", async () => {
 		const timeline: string[] = [];
 		const executor = new Executor(

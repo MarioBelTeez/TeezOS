@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
 	ArrowUpRight,
 	Download,
@@ -30,6 +30,12 @@ import {
 	canvasKindForPath,
 	extractArtifactsFromMarkdown,
 } from "./canvas-utils.ts";
+
+/** three.js is about as big as the rest of the app's own code: it loads with the first 3D model, not with TeezOS. */
+const Model3DPane = lazy(() => import("./model3d/Model3DPane.tsx"));
+
+/** What the Paste Code box takes, and what its buttons say. */
+const PASTE_KINDS = { svg: "SVG", html: "HTML", markdown: "Markdown", scene3d: "3D" } as const;
 
 type Tool = "pen" | "highlighter" | "line" | "rect" | "arrow" | "text" | "eraser";
 
@@ -101,7 +107,7 @@ export function CanvasView(): React.JSX.Element {
 					</div>
 				</div>
 				<span className="hidden font-mono text-[10px] uppercase tracking-widest text-muted sm:inline">
-					{tab === "sketchpad" ? "Draw UI wireframes → Send straight to Chat" : "Inspect Agent SVGs, HTML & Docs"}
+					{tab === "sketchpad" ? "Draw UI wireframes → Send straight to Chat" : "Inspect SVGs, HTML, 3D & Docs"}
 				</span>
 			</header>
 
@@ -621,11 +627,11 @@ function ViewerPane(): React.JSX.Element {
 	const [zoom, setZoom] = useState(100);
 	const [filePathInput, setFilePathInput] = useState("");
 	const [pasteOpen, setPasteOpen] = useState(false);
-	const [pasteKind, setPasteKind] = useState<"svg" | "html" | "markdown">("svg");
+	const [pasteKind, setPasteKind] = useState<keyof typeof PASTE_KINDS>("svg");
 	const [pasteText, setPasteText] = useState("");
 	const [loadError, setLoadError] = useState<string | null>(null);
 
-	// Scan active chat's assistant messages for SVG/HTML blocks so the user can open them in 1 click
+	// Scan active chat's assistant messages for SVG/HTML/3D blocks so the user can open them in 1 click
 	const chatArtifacts = useMemo(() => {
 		if (!activeChat) return [];
 		const out = [];
@@ -639,16 +645,28 @@ function ViewerPane(): React.JSX.Element {
 	const activeDoc: CanvasDocument | null =
 		canvasDoc ?? (chatArtifacts[0] ? { ...chatArtifacts[0], nonce: 0 } : null);
 
+	const is3d = activeDoc?.kind === "scene3d" || activeDoc?.kind === "model";
+
 	const loadWorkspaceFile = async (e: React.FormEvent): Promise<void> => {
 		e.preventDefault();
 		if (!workspace || !filePathInput.trim()) return;
 		const rel = filePathInput.trim().replace(/\\/g, "/");
 		const kind = canvasKindForPath(rel);
 		if (!kind) {
-			setLoadError("Supported viewer files: .svg, .html, .md, .txt");
+			setLoadError("Supported viewer files: .svg, .html, .md, .txt, .glb, .gltf, .stl, .obj, .scene3d.json");
 			return;
 		}
 		try {
+			if (kind === "model") {
+				const model = await window.teez.files.readModel(workspace.id, rel);
+				if (!model.ok) {
+					setLoadError(model.reason);
+					return;
+				}
+				setLoadError(null);
+				openInCanvasViewer({ title: rel.split("/").pop() || rel, kind, content: "", bytes: model.bytes, sourcePath: rel });
+				return;
+			}
 			const res = await window.teez.files.read(workspace.id, rel);
 			if (!("content" in res)) {
 				setLoadError("reason" in res && typeof res.reason === "string" ? res.reason : "Could not read file");
@@ -690,7 +708,7 @@ function ViewerPane(): React.JSX.Element {
 						type="text"
 						value={filePathInput}
 						onChange={(e) => setFilePathInput(e.target.value)}
-						placeholder="Open workspace file (.svg, .html, .md)..."
+						placeholder="Open workspace file (.svg, .html, .md, .glb, .stl)..."
 						className="min-w-0 flex-1 border border-border bg-bg px-2 py-1 font-mono text-[11px] text-text placeholder:text-muted/70 focus:border-red focus:outline-none"
 					/>
 					<button
@@ -709,13 +727,18 @@ function ViewerPane(): React.JSX.Element {
 					>
 						{pasteOpen ? "Close Paste" : "Paste Code"}
 					</button>
-					<button type="button" title="Zoom out" onClick={() => setZoom((z) => Math.max(50, z - 25))} className="p-1 text-muted hover:text-text">
-						<ZoomOut size={14} />
-					</button>
-					<span className="w-10 text-center font-mono text-[10px] text-muted">{zoom}%</span>
-					<button type="button" title="Zoom in" onClick={() => setZoom((z) => Math.min(200, z + 25))} className="p-1 text-muted hover:text-text">
-						<ZoomIn size={14} />
-					</button>
+					{/* A 3D model has its own zoom. */}
+					{is3d ? null : (
+						<>
+							<button type="button" title="Zoom out" onClick={() => setZoom((z) => Math.max(50, z - 25))} className="p-1 text-muted hover:text-text">
+								<ZoomOut size={14} />
+							</button>
+							<span className="w-10 text-center font-mono text-[10px] text-muted">{zoom}%</span>
+							<button type="button" title="Zoom in" onClick={() => setZoom((z) => Math.min(200, z + 25))} className="p-1 text-muted hover:text-text">
+								<ZoomIn size={14} />
+							</button>
+						</>
+					)}
 					{activeDoc && (activeDoc.kind === "svg" || activeDoc.kind === "image") ? (
 						<button
 							type="button"
@@ -757,21 +780,21 @@ function ViewerPane(): React.JSX.Element {
 			{pasteOpen ? (
 				<div className="flex shrink-0 flex-col gap-2 border-b border-border bg-surface p-3">
 					<div className="flex items-center gap-2">
-						{(["svg", "html", "markdown"] as const).map((k) => (
+						{(Object.keys(PASTE_KINDS) as (keyof typeof PASTE_KINDS)[]).map((k) => (
 							<button
 								key={k}
 								type="button"
 								onClick={() => setPasteKind(k)}
 								className={`px-2 py-0.5 font-mono text-[10px] uppercase ${pasteKind === k ? "bg-red text-on-red" : "border border-border text-muted"}`}
 							>
-								{k}
+								{PASTE_KINDS[k]}
 							</button>
 						))}
 						<button
 							type="button"
 							onClick={() => {
 								if (!pasteText.trim()) return;
-								openInCanvasViewer({ title: `Pasted ${pasteKind.toUpperCase()}`, kind: pasteKind, content: pasteText });
+								openInCanvasViewer({ title: `Pasted ${PASTE_KINDS[pasteKind]}`, kind: pasteKind, content: pasteText });
 								setPasteOpen(false);
 							}}
 							className="ml-auto bg-red px-3 py-1 font-condensed text-[11px] font-bold uppercase tracking-wider text-on-red"
@@ -783,22 +806,26 @@ function ViewerPane(): React.JSX.Element {
 						rows={4}
 						value={pasteText}
 						onChange={(e) => setPasteText(e.target.value)}
-						placeholder="Paste <svg>...</svg>, HTML mockup, or Markdown..."
+						placeholder="Paste <svg>...</svg>, HTML mockup, Markdown, or scene3d JSON..."
 						className="w-full border border-border bg-bg p-2 font-mono text-xs text-text focus:border-red focus:outline-none"
 					/>
 				</div>
 			) : null}
 
 			{/* Main Viewer Canvas */}
-			<div className="min-h-0 flex-1 overflow-auto bg-[#060508] p-4">
+			<div className={`min-h-0 flex-1 ${is3d ? "overflow-hidden" : "overflow-auto bg-[#060508] p-4"}`}>
 				{!activeDoc ? (
 					<div className="flex h-full flex-col items-center justify-center gap-2 text-center">
 						<Eye size={28} className="text-muted/50" />
 						<p className="font-display text-2xl tracking-wider text-muted/70">NO DOCUMENT LOADED</p>
 						<p className="max-w-sm font-mono text-xs text-muted">
-							Ask the agent to output an SVG diagram or HTML mockup in Chat, open a workspace `.svg`/`.html`/`.md` file above, or paste code to preview.
+							Ask the agent for an SVG diagram, an HTML mockup or a 3D model in Chat, open a workspace file above (`.svg`, `.html`, `.md`, `.glb`, `.stl`), or paste code to preview.
 						</p>
 					</div>
+				) : activeDoc.kind === "scene3d" || activeDoc.kind === "model" ? (
+					<Suspense fallback={<p className="flex h-full items-center justify-center font-mono text-xs text-muted">Opening the 3D viewer…</p>}>
+						<Model3DPane kind={activeDoc.kind} title={activeDoc.title} content={activeDoc.content} bytes={activeDoc.bytes} codexChat={activeChat?.agent === "codex"} />
+					</Suspense>
 				) : activeDoc.kind === "markdown" ? (
 					<div
 						style={{ transform: `scale(${zoom / 100})`, transformOrigin: "top center" }}

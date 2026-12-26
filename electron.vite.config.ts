@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { defineConfig, externalizeDepsPlugin } from "electron-vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { monacoWindows } from "./scripts/vite-monaco-windows.ts";
 import { espeakLanguages } from "./scripts/vite-espeak-languages.ts";
 
 const here = import.meta.dirname;
@@ -29,7 +30,7 @@ export default defineConfig({
 	renderer: {
 		root: resolve(here, "src/renderer"),
 		// The dev server also serves the worker, so it patches phonemizer too.
-		plugins: [react(), tailwindcss(), espeakLanguages(here, { strict: false })],
+		plugins: [react(), tailwindcss(), monacoWindows(), espeakLanguages(here, { strict: false })],
 		build: {
 			minify: "esbuild",
 			cssMinify: true,

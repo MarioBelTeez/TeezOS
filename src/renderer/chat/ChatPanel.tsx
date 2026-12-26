@@ -7,8 +7,9 @@ import { Pause } from "lucide-react";
 import type { Workspace } from "../../main/settings/store.ts";
 import { useChats, type Chat } from "../state/chats.ts";
 import { useSettings } from "../state/settings.ts";
-import { useUi } from "../state/ui.ts";
 import { useEditor } from "../state/editor.ts";
+import { usePanelWindow } from "../shell/panel-window.ts";
+import { useUi } from "../state/ui.ts";
 import { withoutDuplicateQuestions, type PauseView } from "./reduce.ts";
 import { CardView, type CardActions } from "./Cards.tsx";
 import { useTerminals } from "../terminal/TerminalDock.tsx";
@@ -122,6 +123,7 @@ export function ChatBody({ chat, workspace }: { readonly chat: Chat; readonly wo
 	const markReaderInput = (): void => {
 		readerInputAt.current = Date.now();
 	};
+	const win = usePanelWindow();
 	/** A pointer held down on the conversation (a scrollbar drag can last any time). */
 	const pointerHeld = useRef(false);
 	/** Where the last scroll event left the conversation, to tell up from down. */
@@ -140,15 +142,15 @@ export function ChatBody({ chat, workspace }: { readonly chat: Chat; readonly wo
 		const release = (): void => {
 			pointerHeld.current = false;
 		};
-		window.addEventListener("keydown", onKey, true);
-		window.addEventListener("pointerup", release, true);
-		window.addEventListener("pointercancel", release, true);
+		win.addEventListener("keydown", onKey, true);
+		win.addEventListener("pointerup", release, true);
+		win.addEventListener("pointercancel", release, true);
 		return () => {
-			window.removeEventListener("keydown", onKey, true);
-			window.removeEventListener("pointerup", release, true);
-			window.removeEventListener("pointercancel", release, true);
+			win.removeEventListener("keydown", onKey, true);
+			win.removeEventListener("pointerup", release, true);
+			win.removeEventListener("pointercancel", release, true);
 		};
-	}, []);
+	}, [win]);
 	const approve = useChats((s) => s.approve);
 	const scrollToBottomReq = useUi((s) => s.chatScrollToBottom);
 
@@ -182,31 +184,33 @@ export function ChatBody({ chat, workspace }: { readonly chat: Chat; readonly wo
 			lastTop.current = el.scrollTop;
 		};
 		pin();
-		const raf1 = requestAnimationFrame(() => {
+		let frame = win.requestAnimationFrame(() => {
 			pin();
-			requestAnimationFrame(pin);
+			frame = win.requestAnimationFrame(pin);
 		});
-		return () => cancelAnimationFrame(raf1);
+		return () => win.cancelAnimationFrame(frame);
+		// Not `win`: moving the chat to another window must keep the reader's place.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [scrollToBottomReq, chat.chatId]);
 
 	// Returning from a minimized/hidden window must keep pinned chats at the bottom.
 	useEffect(() => {
 		const repinIfStuck = (): void => {
-			if (document.visibilityState === "hidden" || !stick.current) return;
-			requestAnimationFrame(() => {
+			if (win.document.visibilityState === "hidden" || !stick.current) return;
+			win.requestAnimationFrame(() => {
 				const el = scroller.current;
 				if (!el || !stick.current) return;
 				el.scrollTop = el.scrollHeight;
 				lastTop.current = el.scrollTop;
 			});
 		};
-		document.addEventListener("visibilitychange", repinIfStuck);
-		window.addEventListener("focus", repinIfStuck);
+		win.document.addEventListener("visibilitychange", repinIfStuck);
+		win.addEventListener("focus", repinIfStuck);
 		return () => {
-			document.removeEventListener("visibilitychange", repinIfStuck);
-			window.removeEventListener("focus", repinIfStuck);
+			win.document.removeEventListener("visibilitychange", repinIfStuck);
+			win.removeEventListener("focus", repinIfStuck);
 		};
-	}, []);
+	}, [win]);
 
 	// Images and long blocks settle after the cards render, and the panel
 	// itself can be shown (it had no height while hidden) or resized: keep
@@ -215,7 +219,7 @@ export function ChatBody({ chat, workspace }: { readonly chat: Chat; readonly wo
 		const content = column.current;
 		const element = scroller.current;
 		if (!content || !element) return;
-		const observer = new ResizeObserver(() => {
+		const observer = new win.ResizeObserver(() => {
 			if (stick.current) {
 				element.scrollTop = element.scrollHeight;
 				lastTop.current = element.scrollTop;
@@ -224,7 +228,7 @@ export function ChatBody({ chat, workspace }: { readonly chat: Chat; readonly wo
 		observer.observe(content);
 		observer.observe(element);
 		return () => observer.disconnect();
-	}, []);
+	}, [win]);
 
 	const actions = useMemo<CardActions>(
 		() => ({

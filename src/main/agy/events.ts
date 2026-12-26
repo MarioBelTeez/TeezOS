@@ -26,6 +26,9 @@ export class AgyEventConverter {
 	#conversationId = "";
 	#lastStepTokens = 0;
 	#sawText = false;
+	/** The last step was a tool, so no answer has come after it yet. */
+	#endedOnTool = false;
+	#cutShortBy: readonly string[] = [];
 	readonly #model: string;
 
 	constructor(options: { readonly model: string }) {
@@ -34,6 +37,14 @@ export class AgyEventConverter {
 
 	get conversationId(): string {
 		return this.#conversationId;
+	}
+
+	/**
+	 * What was refused, when that ended the turn before an answer. Headless agy
+	 * stops at the first refusal and still reports SUCCESS.
+	 */
+	get cutShortBy(): readonly string[] {
+		return this.#cutShortBy;
 	}
 
 	push(message: unknown): UiEvent[] {
@@ -79,11 +90,15 @@ export class AgyEventConverter {
 			const stepTokens = usage ? num(usage["total_tokens"]) : 0;
 			if (stepTokens > 0) this.#lastStepTokens = stepTokens;
 			const text = str(step["text_delta"]);
-			if (text) this.#sawText = true;
+			if (text) {
+				this.#sawText = true;
+				this.#endedOnTool = false;
+			}
 			return text ? [{ kind: "text-delta", sessionId, text }] : [];
 		}
 
 		if (type === "tool") {
+			this.#endedOnTool = true;
 			const info = isBag(step["tool_info"]) ? step["tool_info"] : {};
 			const toolUseId = `${sessionId}#${num(step["step_index"])}`;
 			const name = str(step["tool_name"], str(info["name"]));
@@ -148,6 +163,7 @@ export class AgyEventConverter {
 			const names = denied
 				.map((action) => (isBag(action) ? str(action["display_name"], str(action["action"])) : ""))
 				.filter(Boolean);
+			if (this.#endedOnTool) this.#cutShortBy = names.length > 0 ? names : ["an action"];
 			events.push({
 				kind: "run-error",
 				sessionId,

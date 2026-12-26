@@ -13,7 +13,9 @@ import { DEFAULT_MODULES } from "../../shared/modules.ts";
 import { DEFAULT_THEME_ID, themeById } from "../../shared/themes.ts";
 import { THEME_EVENT, currentThemeId } from "../theme.ts";
 import { IconButton } from "../shell/IconButton.tsx";
-import { terminalKeyHandler } from "./keys.ts";
+import { terminalKeyHandler, type KeyClipboard } from "./keys.ts";
+import { clipboardHere } from "../shell/windows.ts";
+import { usePanelWindow } from "../shell/panel-window.ts";
 
 /**
  * The terminal dock: real shells in tabs, per workspace. A terminal keeps
@@ -105,6 +107,12 @@ function terminalOptions(): { readonly fontSize: number; readonly cursorBlink: b
 	return { fontSize: options.fontSize, cursorBlink: options.cursorBlink };
 }
 
+/** The clipboard of the window the terminal is in when the key is pressed. */
+const KEY_CLIPBOARD: KeyClipboard = {
+	readText: () => clipboardHere().readText(),
+	writeText: (text) => clipboardHere().writeText(text),
+};
+
 function makeInstance(id: string): Instance {
 	const element = document.createElement("div");
 	element.className = "absolute inset-0 px-2 pt-1";
@@ -131,9 +139,17 @@ function makeInstance(id: string): Instance {
 	});
 	term.onResize(({ cols, rows }) => window.teez.terminal.resize(id, cols, rows));
 	// Ctrl+C copies when there is a selection, Ctrl+V pastes — as Windows Terminal does.
-	term.attachCustomKeyEventHandler(terminalKeyHandler(term));
+	term.attachCustomKeyEventHandler(terminalKeyHandler(term, KEY_CLIPBOARD));
 	term.open(element);
 	return { term, fit, element };
+}
+
+/** Tells a terminal which window it is in now: it draws on that window's frames, and follows a mouse drag in its page. */
+function settleIn({ term, element }: Instance): void {
+	term.open(element);
+	// open() moves only the frames. Without the page as well, a mouse program (vim, htop) never hears the button go up.
+	const core = (term as unknown as { readonly _core?: { _document?: Document } })._core;
+	if (core?._document) core._document = element.ownerDocument;
 }
 
 async function restart(tab: Tab): Promise<void> {
@@ -241,6 +257,7 @@ export function TerminalDock({ workspace }: { readonly workspace: Workspace }): 
 	const activeId = useTerminals((s) => s.activeByWorkspace[workspace.id]);
 	const { open, close, activate } = useTerminals.getState();
 	const host = useRef<HTMLDivElement>(null);
+	const win = usePanelWindow();
 
 	// The first time the dock opens on a workspace, start a shell there — unless
 	// one is already on its way (an SSH tab opened from the Server view, a
@@ -262,6 +279,7 @@ export function TerminalDock({ workspace }: { readonly workspace: Workspace }): 
 			if (child !== instance.element) child.remove();
 		}
 		if (instance.element.parentElement !== container) container.appendChild(instance.element);
+		settleIn(instance);
 		const fitNow = (): void => {
 			try {
 				instance.fit.fit();
@@ -271,10 +289,10 @@ export function TerminalDock({ workspace }: { readonly workspace: Workspace }): 
 		};
 		fitNow();
 		instance.term.focus();
-		const observer = new ResizeObserver(fitNow);
+		const observer = new win.ResizeObserver(fitNow);
 		observer.observe(container);
 		return () => observer.disconnect();
-	}, [activeId, tabs.length]);
+	}, [activeId, tabs.length, win]);
 
 	const terminalMenu = (event: React.MouseEvent): void => {
 		event.preventDefault();
@@ -288,7 +306,7 @@ export function TerminalDock({ workspace }: { readonly workspace: Workspace }): 
 				hint: "Ctrl+C",
 				disabled: !selection,
 				onSelect: () => {
-					void navigator.clipboard.writeText(selection);
+					void clipboardHere().writeText(selection);
 					term.clearSelection();
 					term.focus();
 				},
@@ -298,7 +316,7 @@ export function TerminalDock({ workspace }: { readonly workspace: Workspace }): 
 				hint: "Ctrl+V",
 				onSelect: () => {
 					// Bracketed paste, as Ctrl+V: a multi-line command lands in the prompt instead of running.
-					void navigator.clipboard.readText().then((text) => {
+					void clipboardHere().readText().then((text) => {
 						term.paste(text);
 						term.focus();
 					});

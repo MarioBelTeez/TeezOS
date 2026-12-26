@@ -29,6 +29,8 @@ import { KokoroIntro } from "./voice/KokoroIntro.tsx";
 import { installUniversalMenu } from "./shell/install-universal-menu.ts";
 import { cycleDesk, newDesk, openWorkspace, revealPanel, showView, switchDesk, togglePanel } from "./shell/dock-actions.ts";
 import { Desk } from "./shell/Desk.tsx";
+import { PanelHosts } from "./shell/PanelHosts.tsx";
+import { eachWindow, isTextBox } from "./shell/windows.ts";
 import { VIEW_IDS, VIEW_MODULE } from "../shared/views.ts";
 
 const SettingsView = lazy(() => import("./views/SettingsView.tsx").then((m) => ({ default: m.SettingsView })));
@@ -306,8 +308,8 @@ function Shell(): React.JSX.Element {
 				void saveActive();
 			} else if (ctrl && event.shiftKey && key === "v" && ui.view === "desk") {
 				// Only from the editor or the page itself: in the chat it stays a paste.
-				const focus = document.activeElement;
-				const typing = (focus instanceof HTMLInputElement || focus instanceof HTMLTextAreaElement) && !focus.closest(".monaco-editor");
+				const focus = (event.view ?? window).document.activeElement;
+				const typing = isTextBox(focus) && !focus.closest(".monaco-editor");
 				if (!typing && togglePreviewActive()) event.preventDefault();
 			} else if (ctrl && !event.shiftKey && key === "w") {
 				event.preventDefault();
@@ -343,10 +345,14 @@ function Shell(): React.JSX.Element {
 			}
 		};
 		const toggleTerminal = (): void => togglePanel("terminal");
-		window.addEventListener("keydown", onKey);
+		// The shortcuts work in a panel's own window too.
+		const offKeys = eachWindow((win) => {
+			win.addEventListener("keydown", onKey);
+			return () => win.removeEventListener("keydown", onKey);
+		});
 		window.addEventListener("teez:toggle-terminal", toggleTerminal);
 		return () => {
-			window.removeEventListener("keydown", onKey);
+			offKeys();
 			window.removeEventListener("teez:toggle-terminal", toggleTerminal);
 		};
 	}, []);
@@ -364,6 +370,7 @@ function Shell(): React.JSX.Element {
 				<ActivityBar />
 				<main className="relative flex min-h-0 min-w-0 flex-1">
 					<Desk />
+					<PanelHosts />
 					{view === "settings" ? (
 						<div className="absolute inset-0 z-20 flex bg-bg">
 							<Suspense fallback={<div className="flex flex-1 bg-bg" />}>

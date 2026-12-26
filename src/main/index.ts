@@ -1,8 +1,8 @@
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { homedir } from "node:os";
 import { existsSync, mkdirSync, statSync } from "node:fs";
-import { app, BrowserWindow, dialog, ipcMain, screen, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, screen, shell, type WebContents } from "electron";
 import { SettingsStore, firstRunWorkspaces } from "./settings/store.ts";
 import { resolveDefaultVaultPath } from "../shared/brain-folder.ts";
 import { registerSettingsIpc } from "./ipc/settings.ts";
@@ -40,9 +40,14 @@ import { registerBrowserIpc } from "./ipc/browser.ts";
 import { registerFeedIpc } from "./ipc/feed.ts";
 import { registerVoiceIpc, registerVoiceScheme } from "./ipc/voice.ts";
 import { KokoroModel } from "./voice/kokoro-model.ts";
+import { PopoutManager, registerPopoutIpc, type PopoutColors } from "./popouts.ts";
+import { themeById } from "../shared/themes.ts";
 
 /** BelTeez `--bg`. Set on the window so startup never flashes white. */
 const BACKGROUND = "#08060A";
+
+/** The panels in windows of their own, of the main window there is now. */
+let popouts: PopoutManager | null = null;
 
 /** Where a link clicked in the app goes: the built-in browser when it is on, else the system browser. */
 type LinkRouting = {
@@ -52,7 +57,7 @@ type LinkRouting = {
 
 const ALLOWED_SESSION_PERMISSIONS = new Set(["media", "clipboard-sanitized-write", "clipboard-write"]);
 
-function createWindow(links: LinkRouting, logger: Logger): BrowserWindow {
+function createWindow(links: LinkRouting, popoutColors: () => PopoutColors, logger: Logger): BrowserWindow {
 	const stateFile = join(app.getPath("userData"), "window-state.json");
 	// A dev capture keeps the window hidden at the default size and never saves its state.
 	const capturing = isCaptureMode();
@@ -139,9 +144,19 @@ function createWindow(links: LinkRouting, logger: Logger): BrowserWindow {
 		}
 	};
 
+	const devServer = process.env["ELECTRON_RENDERER_URL"];
+	const manager = new PopoutManager(window, {
+		url: devServer ? new URL("/popout.html", devServer).href : pathToFileURL(join(import.meta.dirname, "../renderer/popout.html")).href,
+		stateFile: join(app.getPath("userData"), "popouts.json"),
+		colors: popoutColors,
+		hidden: capturing,
+		guard: (contents, ownUrl) => guardPanelWindow(contents, ownUrl),
+	});
+	popouts = manager;
+
 	// The built-in browser panel takes them when it is on; middle click and
 	// Shift+click go to the system browser. A "new-window" file URL is revealed.
-	window.webContents.setWindowOpenHandler(({ url, disposition }) => {
+	const openLink = (url: string, disposition: string): void => {
 		if (/^https?:\/\//i.test(url)) {
 			if (linkDestination(disposition, url, links.inBrowser()) === "app") {
 				window.webContents.send("browser:open-request", { url });
@@ -151,14 +166,34 @@ function createWindow(links: LinkRouting, logger: Logger): BrowserWindow {
 		} else if (isLocalFileUrl(url)) {
 			openLocalFile(url, disposition === "new-window");
 		}
+	};
+	const refuseNavigation = (event: { preventDefault: () => void }, url: string): void => {
+		event.preventDefault();
+		if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+		else if (isLocalFileUrl(url)) openLocalFile(url, false);
+	};
+	// A panel's own window: its links go where the main window's go, it opens
+	// no window of its own, and it only ever shows its blank page.
+	const guardPanelWindow = (contents: WebContents, ownUrl: string): void => {
+		contents.setWindowOpenHandler(({ url, disposition }) => {
+			openLink(url, disposition);
+			return { action: "deny" };
+		});
+		// Its first load is a navigation too: the only one let through.
+		let loaded = false;
+		contents.on("will-navigate", (event, url) => {
+			if (!loaded && url === ownUrl) loaded = true;
+			else refuseNavigation(event, url);
+		});
+	};
+	window.webContents.setWindowOpenHandler(({ url, frameName, disposition }) => {
+		const panelWindow = manager.open({ url, frameName });
+		if (panelWindow) return panelWindow;
+		openLink(url, disposition);
 		return { action: "deny" };
 	});
 	window.webContents.on("will-navigate", (event, url) => {
-		if (url !== window.webContents.getURL()) {
-			event.preventDefault();
-			if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
-			else if (isLocalFileUrl(url)) openLocalFile(url, false);
-		}
+		if (url !== window.webContents.getURL()) refuseNavigation(event, url);
 	});
 
 	// A Markdown image or link like "//host/x.png" resolves against this file://
@@ -180,7 +215,6 @@ function createWindow(links: LinkRouting, logger: Logger): BrowserWindow {
 		ALLOWED_SESSION_PERMISSIONS.has(permission),
 	);
 
-	const devServer = process.env["ELECTRON_RENDERER_URL"];
 	const loadApp = (): void => {
 		if (devServer) void window.loadURL(devServer);
 		else void window.loadFile(join(import.meta.dirname, "../renderer/index.html"));
@@ -295,7 +329,10 @@ function registerWindowControls(store: SettingsStore, logger: Logger): void {
 	});
 	// The right-click menu's Paste: a real paste, so the page's paste handlers
 	// (images into the chat) run as they do for Ctrl+V.
-	ipcMain.on("edit:paste", (event) => event.sender.paste());
+	ipcMain.on("edit:paste", (event, panel: unknown) => {
+		if (panel) popouts?.paste(event, panel);
+		else event.sender.paste();
+	});
 	ipcMain.on("window:minimize", (event) =>
 		BrowserWindow.fromWebContents(event.sender)?.minimize(),
 	);
@@ -400,7 +437,19 @@ if (gotSingleInstanceLock) void app.whenReady().then(() => {
 			return [...s.workspaces.map((w) => w.path), ...(s.vaultPath ? [s.vaultPath] : [])];
 		},
 	};
-	let mainWindow = createWindow(links, mainLogger);
+	const popoutColors = (): PopoutColors => {
+		const { tokens } = themeById(store.get().layout.theme);
+		return { background: tokens.surface, symbols: tokens.text };
+	};
+	registerPopoutIpc(() => popouts);
+	let theme = store.get().layout.theme;
+	const offTheme = store.onChange((settings) => {
+		if (settings.layout.theme === theme) return;
+		theme = settings.layout.theme;
+		popouts?.recolor();
+	});
+	app.on("will-quit", offTheme);
+	let mainWindow = createWindow(links, popoutColors, mainLogger);
 	app.on("second-instance", () => {
 		if (!mainWindow || mainWindow.isDestroyed()) return;
 		if (mainWindow.isMinimized()) mainWindow.restore();
@@ -470,7 +519,7 @@ if (gotSingleInstanceLock) void app.whenReady().then(() => {
 	});
 
 	app.on("activate", () => {
-		if (BrowserWindow.getAllWindows().length === 0) mainWindow = createWindow(links, mainLogger);
+		if (mainWindow.isDestroyed()) mainWindow = createWindow(links, popoutColors, mainLogger);
 	});
 });
 

@@ -5,6 +5,7 @@ import type { AgentKind } from "../../main/agents/registry.ts";
 import type { ChatApproval, ChatEvent, ChatPause, ChatRemote } from "../../preload/index.ts";
 import type { ChatSpawned } from "../../shared/orchestrator.ts";
 import { splitDataUrl } from "../../shared/images.ts";
+import { confirmHere } from "../shell/windows.ts";
 import { useUi } from "./ui.ts";
 import { chatToEvict, moveTab } from "../chat/tab-order.ts";
 import { readSavedTabs, tabsToSave, writeSavedTabs } from "../chat/open-tabs.ts";
@@ -179,7 +180,7 @@ export const useChats = create<ChatsState>((set, get) => {
 			const previous = get().activeByWorkspace[workspaceId];
 			const inWorkspace = Object.values(get().chats).filter((c) => c.workspaceId === workspaceId && c.chatId !== get().helperChatId);
 			const evict = options.helper ? null : chatToEvict(inWorkspace, previous, MAX_CHATS_PER_WORKSPACE);
-			if (evict && !window.confirm(`Close the oldest idle chat «${evict.title}»?`)) return null;
+			if (evict && !confirmHere(`Close the oldest idle chat «${evict.title}»?`)) return null;
 
 			const settings = await window.teez.settings.get();
 			const agent = options.agent ?? settings.agent.defaultAgent;

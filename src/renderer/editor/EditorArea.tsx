@@ -11,6 +11,8 @@ import { gitLetterFor, useTree } from "../state/tree.ts";
 import { useUi } from "../state/ui.ts";
 import { FileIcon, GIT_COLORS } from "../explorer/FileIcon.tsx";
 import { IconButton } from "../shell/IconButton.tsx";
+import { usePanelWindow } from "../shell/panel-window.ts";
+import { clipboardHere } from "../shell/windows.ts";
 import { MarkdownPreview, isMarkdown } from "./MarkdownPreview.tsx";
 
 /**
@@ -99,7 +101,7 @@ function TabBar({
 									{ separator: true },
 									{ label: tab.diff ? "Show file" : "Show changes", onSelect: () => toggleDiff(workspace.id, tab.path) },
 									{ label: "Reveal in tree", onSelect: () => void useTree.getState().expandTo(workspace.id, tab.path) },
-									{ label: "Copy path", onSelect: () => void navigator.clipboard.writeText(tab.path) },
+									{ label: "Copy path", onSelect: () => void clipboardHere().writeText(tab.path) },
 									{ label: "Ask the agent about this", onSelect: () => useUi.getState().insertIntoComposer(`@${tab.path} `) },
 								]);
 							}}
@@ -191,6 +193,14 @@ function Breadcrumb({ workspace, tab }: { readonly workspace: Workspace; readonl
 /** Scroll position and selection per file, kept while the file stays open. */
 const viewStates = new Map<string, monaco.editor.ICodeEditorViewState | null>();
 
+/** Monaco measures itself with the main window's observer, which misses changes in another window: watch from there. */
+function fitTo(win: Window & typeof globalThis, element: HTMLElement, instance: { layout: () => void }): () => void {
+	if (win === window) return () => undefined;
+	const observer = new win.ResizeObserver(() => instance.layout());
+	observer.observe(element);
+	return () => observer.disconnect();
+}
+
 function CodeEditor({
 	workspace,
 	path,
@@ -206,6 +216,8 @@ function CodeEditor({
 	const current = useRef({ workspaceId: workspace.id, path });
 	current.current = { workspaceId: workspace.id, path };
 	const options = useSettings(useShallow((s) => s.settings?.modules.editor));
+	// Another window, another editor: Monaco's is tied to the one it was made in. The text, its undo history and the cursor carry over.
+	const win = usePanelWindow();
 
 	useEffect(() => {
 		if (!host.current) return;
@@ -218,6 +230,7 @@ function CodeEditor({
 				if (!ok) useUi.getState().toast(`Could not save ${file}`, "error");
 			});
 		});
+		const stopFitting = fitTo(win, host.current, instance);
 		const changes = instance.onDidChangeModelContent(() => {
 			const { workspaceId, path: file } = current.current;
 			useEditor.getState().markDirty(workspaceId, file, true);
@@ -228,8 +241,9 @@ function CodeEditor({
 			changes.dispose();
 			instance.dispose();
 			editor.current = null;
+			stopFitting();
 		};
-	}, []);
+	}, [win]);
 
 	useEffect(() => {
 		const instance = editor.current;
@@ -244,7 +258,7 @@ function CodeEditor({
 		}
 		instance.updateOptions({ readOnly });
 		instance.focus();
-	}, [workspace.id, path, readOnly]);
+	}, [workspace.id, path, readOnly, win]);
 
 	// Settings → Editor, live: a change shows in the open editor at once.
 	useEffect(() => {
@@ -273,11 +287,13 @@ function diffOptionsFrom(options: Parameters<typeof editorOptionsFrom>[0]): mona
 function DiffView({ workspace, path }: { readonly workspace: Workspace; readonly path: string }): React.JSX.Element {
 	const host = useRef<HTMLDivElement>(null);
 	const [state, setState] = useState<"loading" | "ready" | "missing">("loading");
+	const win = usePanelWindow();
 	const options = useSettings(useShallow((s) => s.settings?.modules.editor));
 	const diff = useRef<monaco.editor.IStandaloneDiffEditor | null>(null);
 
 	useEffect(() => {
 		let disposed = false;
+		let stopFitting = (): void => undefined;
 		let diffEditor: monaco.editor.IStandaloneDiffEditor | null = null;
 		let original: monaco.editor.ITextModel | null = null;
 		let changes: monaco.IDisposable | null = null;
@@ -302,6 +318,7 @@ function DiffView({ workspace, path }: { readonly workspace: Workspace; readonly
 				minimap: { enabled: false },
 			});
 			diff.current = diffEditor;
+			stopFitting = fitTo(win, host.current, diffEditor);
 			diffEditor.setModel({ original, modified });
 			// Edits made on the right-hand side are edits of the file.
 			changes = modified.onDidChangeContent(() => useEditor.getState().markDirty(workspace.id, path, true));
@@ -309,12 +326,13 @@ function DiffView({ workspace, path }: { readonly workspace: Workspace; readonly
 		});
 		return () => {
 			disposed = true;
+			stopFitting();
 			changes?.dispose();
 			diffEditor?.dispose();
 			diff.current = null;
 			original?.dispose();
 		};
-	}, [workspace.id, path]);
+	}, [workspace.id, path, win]);
 
 	useEffect(() => {
 		if (options) diff.current?.updateOptions(diffOptionsFrom(options));

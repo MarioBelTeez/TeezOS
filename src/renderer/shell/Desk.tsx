@@ -1,11 +1,10 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
 	DockviewReact,
 	themeDark,
 	type DockviewTheme,
 	type IDockviewHeaderActionsProps,
 	type IDockviewPanelHeaderProps,
-	type IDockviewPanelProps,
 	type IWatermarkPanelProps,
 } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
@@ -13,7 +12,10 @@ import { Brain, FileCode2, Files, GitBranch, Globe, History, Maximize2, MessageS
 import type { Workspace } from "../../main/settings/store.ts";
 import { PANEL_KINDS, isPanelKind, type PanelKind } from "../../shared/desks.ts";
 import { useActiveWorkspace, useSettings } from "../state/settings.ts";
-import { PANEL_LABEL, attachDesk, revealPanel } from "./dock-actions.ts";
+import { popoutBlocked } from "../../shared/popouts.ts";
+import { PANEL_LABEL, attachDesk, revealPanel, useDesk } from "./dock-actions.ts";
+import { installPopouts, moveToNewWindow } from "./popouts.ts";
+import { registerSlot, unregisterSlot } from "./popout-store.ts";
 import { TeezIcon } from "../helper/TeezIcon.tsx";
 
 const Explorer = lazy(() => import("../explorer/Explorer.tsx").then((m) => ({ default: m.Explorer })));
@@ -35,8 +37,8 @@ const HelperPanel = lazy(() => import("../helper/HelperDrawer.tsx").then((m) => 
 /**
  * The desk: one grid where every panel can go anywhere. Drag a tab onto
  * another group to stack it there, onto a group's edge to split, or out of
- * the grid's edge; right-click a tab to float or maximize it. Where things
- * are is saved per desk (see dock-actions.ts).
+ * the grid's edge; right-click a tab to float or maximize it, or to move it to
+ * a window of its own. Where things are is saved per desk (see dock-actions.ts).
  */
 
 /** Lucide icons, and TeezAI's own mark for the Helper; all take a size, a stroke width and a class. */
@@ -83,7 +85,7 @@ function forWorkspace(
 			<div className={`h-full min-h-0 min-w-0 overflow-hidden ${className}`}>
 				{workspace ? (
 					<Suspense fallback={<PanelSkeleton />}>
-						<Render workspace={workspace} />
+						<Render key={workspace.id} workspace={workspace} />
 					</Suspense>
 				) : (
 					<NoProject />
@@ -109,7 +111,8 @@ function whole(Render: React.ComponentType) {
 /** Side panels are glass over the desk's red light. */
 const SIDE = "glass";
 
-const COMPONENTS: Readonly<Record<PanelKind, React.FunctionComponent<IDockviewPanelProps>>> = {
+/** What each panel draws, wherever it is: PanelHosts.tsx renders these. */
+export const PANEL_CONTENT: Readonly<Record<PanelKind, React.FunctionComponent>> = {
 	editor: forWorkspace(EditorArea, "flex"),
 	explorer: forWorkspace(Explorer, SIDE),
 	search: forWorkspace(SearchPanel, SIDE),
@@ -126,6 +129,22 @@ const COMPONENTS: Readonly<Record<PanelKind, React.FunctionComponent<IDockviewPa
 	automations: whole(AutomationsView),
 	helper: whole(HelperPanel),
 };
+
+/** A panel's place on the desk. Its content is not a child: it moves in here, and out again to a window of its own. */
+function slotFor(panel: PanelKind): React.FunctionComponent {
+	return function PanelSlot(): React.JSX.Element {
+		const slot = useRef<HTMLDivElement>(null);
+		useLayoutEffect(() => {
+			const element = slot.current;
+			if (!element) return;
+			registerSlot(panel, element);
+			return () => unregisterSlot(panel, element);
+		}, []);
+		return <div ref={slot} className="h-full min-h-0 w-full min-w-0" />;
+	};
+}
+
+const COMPONENTS = Object.fromEntries(PANEL_KINDS.map((panel) => [panel, slotFor(panel)]));
 
 export function Desk(): React.JSX.Element | null {
 	const ready = useSettings((s) => !!s.settings);
@@ -150,10 +169,27 @@ export function Desk(): React.JSX.Element | null {
 			rightHeaderActionsComponent={GroupActions}
 			watermarkComponent={EmptyDesk}
 			disableDnd={locked}
-			getTabContextMenuItems={() => ["maximize", "float", "separator", "closeOthers", "close"]}
+			getTabContextMenuItems={({ panel }) => {
+				if (!isPanelKind(panel.id)) return ["maximize", "float", "separator", "closeOthers", "close"];
+				const kind = panel.id;
+				const blocked = popoutBlocked(kind, locked);
+				return [
+					"maximize",
+					"float",
+					{ label: blocked ? `Move to new window (${blocked})` : "Move to new window", disabled: blocked !== null, action: () => void moveToNewWindow(kind) },
+					"separator",
+					"closeOthers",
+					"close",
+				];
+			}}
 			onReady={(event) => {
 				detach.current?.();
-				detach.current = attachDesk(event.api);
+				const offDesk = attachDesk(event.api);
+				const offPopouts = installPopouts();
+				detach.current = () => {
+					offPopouts();
+					offDesk();
+				};
 			}}
 		/>
 	);
@@ -165,7 +201,7 @@ function PanelTab({ api }: IDockviewPanelHeaderProps): React.JSX.Element {
 	return (
 		<div
 			className="teez-tab flex h-full items-center gap-1.5 pl-2.5 pr-1 font-condensed text-[12px] uppercase tracking-[0.12em]"
-			title={`${api.title ?? ""} — drag to move it anywhere, right-click to float or maximize`}
+			title={`${api.title ?? ""} — drag to move it anywhere, right-click to float, maximize or move it to a new window`}
 			onAuxClick={(event) => {
 				if (event.button !== 1) return;
 				event.preventDefault();
@@ -220,9 +256,11 @@ function GroupActions({ api, containerApi, group }: IDockviewHeaderActionsProps)
 }
 
 function EmptyDesk(_props: IWatermarkPanelProps): React.JSX.Element {
+	const elsewhere = useDesk((s) => s.open.length > 0);
 	return (
 		<div className="flex h-full flex-col items-center justify-center gap-4 bg-bg">
 			<p className="font-display text-4xl tracking-wider text-muted/60">EMPTY DESK</p>
+			{elsewhere ? <p className="font-mono text-xs text-muted">Its panels are in their own windows. Close a window to bring its panel back.</p> : null}
 			<div className="flex max-w-md flex-wrap justify-center gap-2">
 				{PANEL_KINDS.map((kind) => {
 					const Icon = PANEL_ICON[kind];

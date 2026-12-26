@@ -40,6 +40,7 @@ export const CREDITS: readonly { readonly name: string; readonly what: string; r
 	{ name: "Tailwind CSS", what: "Styling", url: "https://tailwindcss.com" },
 	{ name: "Lucide", what: "Icons", url: "https://lucide.dev" },
 	{ name: "KaTeX", what: "Math", url: "https://katex.org" },
+	{ name: "three.js", what: "3D in Canvas", url: "https://threejs.org" },
 	{ name: "react-markdown", what: "Markdown", url: "https://github.com/remarkjs/react-markdown" },
 	{ name: "d3-force", what: "Brain graph", url: "https://d3js.org/d3-force" },
 	{ name: "Zustand", what: "State", url: "https://zustand.docs.pmnd.rs" },

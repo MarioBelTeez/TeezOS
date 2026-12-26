@@ -20,6 +20,7 @@ import { Meter, useNow as useMinuteClock } from "../chat/UsageRails.tsx";
 import { limitRows } from "../chat/usage-rails.ts";
 import { useFeed } from "../state/feed.ts";
 import { useUsage } from "../state/usage.ts";
+import { usePanelWindow } from "../shell/panel-window.ts";
 import { useSettings } from "../state/settings.ts";
 import { IconButton } from "../shell/IconButton.tsx";
 
@@ -124,6 +125,7 @@ export function FeedView(): React.JSX.Element {
 function SkillReviewDialog(): React.JSX.Element | null {
 	const review = useFeed((s) => s.review);
 	const { confirmInstall, cancelInstall } = useFeed.getState();
+	const win = usePanelWindow();
 	useEffect(() => {
 		if (!review) return;
 		const onKey = (event: KeyboardEvent): void => {
@@ -132,9 +134,9 @@ function SkillReviewDialog(): React.JSX.Element | null {
 			event.stopPropagation();
 			cancelInstall();
 		};
-		window.addEventListener("keydown", onKey, true);
-		return () => window.removeEventListener("keydown", onKey, true);
-	}, [review, cancelInstall]);
+		win.addEventListener("keydown", onKey, true);
+		return () => win.removeEventListener("keydown", onKey, true);
+	}, [review, cancelInstall, win]);
 	if (!review) return null;
 	return createPortal(
 		<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6" onMouseDown={cancelInstall}>
@@ -182,7 +184,7 @@ function SkillReviewDialog(): React.JSX.Element | null {
 				</div>
 			</div>
 		</div>,
-		document.body,
+		win.document.body,
 	);
 }
 

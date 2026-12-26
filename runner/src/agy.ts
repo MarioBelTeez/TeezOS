@@ -29,14 +29,21 @@ export function agyRules(permission: Permission): AgyRules {
 	return RULES[permission];
 }
 
-export function agyArgs(job: Pick<Job, "prompt" | "model" | "permission">): string[] {
+/** Picks a conversation up again after a refusal ended it before an answer. */
+export type AgyContinue = { readonly conversationId: string; readonly refused: readonly string[] };
+
+export function agyArgs(job: Pick<Job, "prompt" | "model" | "permission">, goOn?: AgyContinue): string[] {
+	const prompt = goOn
+		? `Your turn was cut short because an action was refused (${goOn.refused.join(", ")}): this run cannot ask for permission. Do not try that action again or work around it. Go on with the task without it, then give your full answer. If something could not be done because of the refusal, say so in it.`
+		: job.prompt;
 	return [
 		"--output-format",
 		"stream-json",
 		...(job.model ? [`--model=${job.model}`] : []),
+		...(goOn ? [`--conversation=${goOn.conversationId}`] : []),
 		...(job.permission === "full" ? ["--dangerously-skip-permissions"] : []),
 		// Attached with "=", the prompt is one value even when it starts with "-".
-		`-p=${job.prompt}`,
+		`-p=${prompt}`,
 	];
 }
 

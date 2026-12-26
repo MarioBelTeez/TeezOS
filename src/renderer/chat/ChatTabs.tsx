@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { History, Pause, Plus, X } from "lucide-react";
 import type { Workspace } from "../../main/settings/store.ts";
 import { useChats, type Chat } from "../state/chats.ts";
+import { activeWindow, confirmHere } from "../shell/windows.ts";
 import { useUi } from "../state/ui.ts";
 import { IconButton } from "../shell/IconButton.tsx";
 import { revealPanel } from "../shell/dock-actions.ts";
@@ -50,13 +51,13 @@ export function ChatTabs({
 	const active = activeChatId ? chats[activeChatId] : undefined;
 
 	const closeTab = (chat: Chat): void => {
-		if (chat.running && !window.confirm(`“${chat.title}” is still working. Close it and stop the turn?`)) return;
+		if (chat.running && !confirmHere(`“${chat.title}” is still working. Close it and stop the turn?`)) return;
 		const runningWorkers = chat.lead
 			? Object.values(useChats.getState().chats).filter((c) => c.leadChatId === chat.chatId && c.running)
 			: [];
 		if (runningWorkers.length > 0) {
 			const n = runningWorkers.length;
-			const stopWorkers = window.confirm(
+			const stopWorkers = confirmHere(
 				`“${chat.title}” has ${n} running ${n === 1 ? "worker" : "workers"}. Stop ${n === 1 ? "it" : "them"} too?\n\nOK stops ${n === 1 ? "the worker" : "them"}; Cancel keeps ${n === 1 ? "it" : "them"} running as normal tabs.`,
 			);
 			if (stopWorkers) {
@@ -76,7 +77,7 @@ export function ChatTabs({
 	const closeMany = (list: readonly Chat[], keep: Chat): void => {
 		if (list.length === 0) return;
 		const working = list.filter((c) => c.running).length;
-		if (working > 0 && !window.confirm(`${working === 1 ? "One of these chats is" : `${working} of these chats are`} still working. Close them and stop the turn?`)) return;
+		if (working > 0 && !confirmHere(`${working === 1 ? "One of these chats is" : `${working} of these chats are`} still working. Close them and stop the turn?`)) return;
 		const closingIds = new Set(list.map((c) => c.chatId));
 		const closingLeads = new Set(list.filter((c) => c.lead).map((c) => c.chatId));
 		const runningWorkers =
@@ -85,7 +86,7 @@ export function ChatTabs({
 				: [];
 		if (runningWorkers.length > 0) {
 			const n = runningWorkers.length;
-			const stopWorkers = window.confirm(
+			const stopWorkers = confirmHere(
 				`Closed Orchestrator tab(s) have ${n} running ${n === 1 ? "worker" : "workers"}. Stop ${n === 1 ? "it" : "them"} too?\n\nOK stops ${n === 1 ? "the worker" : "them"}; Cancel keeps ${n === 1 ? "it" : "them"} running as normal tabs.`,
 			);
 			if (stopWorkers) {
@@ -122,7 +123,7 @@ export function ChatTabs({
 	};
 
 	const openHistory = (): void => {
-		const rect = document.activeElement?.getBoundingClientRect();
+		const rect = activeWindow().document.activeElement?.getBoundingClientRect();
 		const newestFirst = [...tabs].reverse();
 		useUi.getState().openMenu(rect?.left ?? 600, (rect?.bottom ?? 40) + 4, [
 			...newestFirst.map((c) => ({

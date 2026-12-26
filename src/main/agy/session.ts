@@ -1,5 +1,5 @@
 import { execFile, spawn as nodeSpawn } from "node:child_process";
-import { wrapForAgy } from "../../shared/agent-context.ts";
+import { agyNote, wrapForAgy } from "../../shared/agent-context.ts";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import type { UiEvent } from "../claude/events.ts";
@@ -91,6 +91,15 @@ export function defaultKillTree(child: ChildLike): void {
 	} catch {
 		child.kill();
 	}
+}
+
+/** How many times one message is picked up again after a refusal cut it short. */
+const MAX_CONTINUES = 2;
+
+function continueNote(refused: readonly string[]): string {
+	return agyNote(
+		`This is TeezOS, not the user. Your turn was cut short because an action was refused (${refused.join(", ")}): this run cannot ask the user for permission. Do not try that action again or work around it. Go on with the user's task without it, then give your full answer. If something could not be done because of the refusal, say so in it.`,
+	);
 }
 
 export function permissionFlags(permission: string): string[] {
@@ -202,13 +211,14 @@ export class AgySession implements AgentSession {
 		];
 	}
 
-	#run(text: string, images: readonly ChatImage[] = []): void {
+	#run(text: string, images: readonly ChatImage[] = [], continues = 0): void {
 		const now = this.#deps.now ?? Date.now;
 		this.#stopped = false;
-		this.#startedAt = now();
+		if (continues === 0) this.#startedAt = now();
 		const converter = new AgyEventConverter({ model: this.#model });
 		const stderr: string[] = [];
 		let sawResult = false;
+		let goOn: string | null = null;
 		const written = writeTurnImages(images);
 		const asked = written ? appendAttachedImages(text, written.paths) : text;
 		const prompt = this.#deps.context && !this.#conversationId ? wrapForAgy(asked, this.#deps.context) : asked;
@@ -232,7 +242,13 @@ export class AgySession implements AgentSession {
 			} catch {
 				return;
 			}
-			for (const event of converter.push(parsed)) {
+			const converted = converter.push(parsed);
+			if (converter.cutShortBy.length > 0 && continues < MAX_CONTINUES && !this.#stopped) {
+				goOn = continueNote(converter.cutShortBy);
+				sawResult = true;
+				return;
+			}
+			for (const event of converted) {
 				if (event.kind === "turn-end" || (event.kind === "run-error" && event.reason === "agy-error")) sawResult = true;
 				if (event.kind === "tool-start" && event.name === "invoke_subagent") {
 					this.#pendingSubagents.add(event.toolUseId);
@@ -271,6 +287,10 @@ export class AgySession implements AgentSession {
 					reason: spawnError ? "agy-not-found" : "agy-exit",
 					message: [spawnError?.message ?? `Antigravity exited with code ${code ?? "?"}.`, ...stderr].join("\n"),
 				});
+			}
+			if (goOn !== null && !this.#stopped && !this.#disposed) {
+				this.#run(goOn, [], continues + 1);
+				return;
 			}
 			const next = this.#queue.shift();
 			if (next !== undefined && !this.#disposed) this.#run(next.text, next.images);

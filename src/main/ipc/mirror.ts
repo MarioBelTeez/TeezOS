@@ -1,4 +1,5 @@
 import { ipcMain, powerMonitor, powerSaveBlocker, type BrowserWindow } from "electron";
+import { appIsFocused } from "../popouts.ts";
 import { manualTokenCommand, PHONE_TOKEN_FILE } from "../../shared/phone-server.ts";
 import type { MirrorBridge } from "../mirror/bridge.ts";
 import { MirrorClient, type MirrorState } from "../mirror/client.ts";
@@ -39,7 +40,7 @@ export function registerMirrorIpc(store: SettingsStore, secrets: SecretStore, br
 	};
 	const isAway = (): boolean => {
 		const window = getWindow();
-		if (!window || window.isDestroyed() || !window.isFocused() || window.isMinimized()) return true;
+		if (!window || window.isDestroyed() || !appIsFocused()) return true;
 		return powerMonitor.getSystemIdleTime() >= IDLE_AWAY_SECONDS;
 	};
 

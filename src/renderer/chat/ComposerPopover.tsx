@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import { POP_IN } from "../shell/motion.ts";
 import { placeAbove } from "../shell/place-menu.ts";
+import { usePanelWindow } from "../shell/panel-window.ts";
 import { useSettings } from "../state/settings.ts";
 
 /**
@@ -25,6 +26,7 @@ export function ComposerPopover({
 	readonly children: React.ReactNode;
 }): React.JSX.Element {
 	const box = useRef<HTMLDivElement>(null);
+	const win = usePanelWindow();
 	// Drawn outside the chat panel, so it carries the chat's text size itself.
 	const textSize = useSettings((s) => s.settings?.modules.chat.textSize ?? "m");
 	const [style, setStyle] = useState<React.CSSProperties>({ left: 0, top: 0, visibility: "hidden" });
@@ -37,20 +39,20 @@ export function ComposerPopover({
 			const rect = target.getBoundingClientRect();
 			const width = Math.max(240, Math.min(MAX_WIDTH, rect.width - 24));
 			const height = element.getBoundingClientRect().height;
-			const { left, top } = placeAbove({ left: rect.left + 12, top: rect.top }, { width, height }, { width: window.innerWidth, height: window.innerHeight });
+			const { left, top } = placeAbove({ left: rect.left + 12, top: rect.top }, { width, height }, { width: win.innerWidth, height: win.innerHeight });
 			setStyle({ left, top, width });
 		};
 		place();
 		// Content that grows (a streaming answer) or a resized window moves it.
-		const observer = new ResizeObserver(place);
+		const observer = new win.ResizeObserver(place);
 		if (box.current) observer.observe(box.current);
 		if (anchor.current) observer.observe(anchor.current);
-		window.addEventListener("resize", place);
+		win.addEventListener("resize", place);
 		return () => {
 			observer.disconnect();
-			window.removeEventListener("resize", place);
+			win.removeEventListener("resize", place);
 		};
-	}, [anchor]);
+	}, [anchor, win]);
 
 	useEffect(() => {
 		const onMouseDown = (event: MouseEvent): void => {
@@ -65,13 +67,13 @@ export function ComposerPopover({
 			const target = event.target as Node;
 			if (box.current?.contains(target) || anchor.current?.contains(target)) onClose();
 		};
-		window.addEventListener("mousedown", onMouseDown);
-		window.addEventListener("keydown", onKey);
+		win.addEventListener("mousedown", onMouseDown);
+		win.addEventListener("keydown", onKey);
 		return () => {
-			window.removeEventListener("mousedown", onMouseDown);
-			window.removeEventListener("keydown", onKey);
+			win.removeEventListener("mousedown", onMouseDown);
+			win.removeEventListener("keydown", onKey);
 		};
-	}, [anchor, onClose]);
+	}, [anchor, onClose, win]);
 
 	return createPortal(
 		<div
@@ -87,6 +89,6 @@ export function ComposerPopover({
 				{children}
 			</motion.div>
 		</div>,
-		document.body,
+		win.document.body,
 	);
 }

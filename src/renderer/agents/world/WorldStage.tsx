@@ -3,6 +3,7 @@ import { useSettings } from "../../state/settings.ts";
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { THEME_EVENT } from "../../theme.ts";
+import { usePanelWindow } from "../../shell/panel-window.ts";
 import { useInView } from "../use-panel.ts";
 import { Engine, type Look } from "./engine.ts";
 import type { Spots } from "./layout.ts";
@@ -58,6 +59,7 @@ function useFit(members: readonly Member[], shape: StageProps["shape"], { width,
 export function WorldStage({ members, hidden, shape, label, panel, asking, start, known, onScreen, still, now, selected, onSelect }: StageProps): React.JSX.Element {
 	const fit = useFit(members, shape, panel);
 	const { arrangement, unit, labels } = fit;
+	const win = usePanelWindow();
 	const stage = useRef<HTMLDivElement>(null);
 	const behind = useRef<HTMLCanvasElement>(null);
 	const front = useRef<HTMLCanvasElement>(null);
@@ -66,7 +68,7 @@ export function WorldStage({ members, hidden, shape, label, panel, asking, start
 
 	useLayoutEffect(() => {
 		if (!behind.current || !front.current) return;
-		const created = new Engine(behind.current, front.current);
+		const created = new Engine(behind.current, front.current, win);
 		engine.current = created;
 		const repaint = (): void => created.repaint();
 		window.addEventListener(THEME_EVENT, repaint);
@@ -75,18 +77,20 @@ export function WorldStage({ members, hidden, shape, label, panel, asking, start
 			created.dispose();
 			engine.current = null;
 		};
-	}, []);
-	useLayoutEffect(() => engine.current?.setReduced(still), [still]);
-	useLayoutEffect(() => engine.current?.setAwake(awake), [awake]);
-	useLayoutEffect(() => engine.current?.setSelected(selected), [selected]);
+	}, [win]);
+	useLayoutEffect(() => engine.current?.setReduced(still), [still, win]);
+	useLayoutEffect(() => engine.current?.setAwake(awake), [awake, win]);
+	useLayoutEffect(() => engine.current?.setSelected(selected), [selected, win]);
 
 	const first = useRef(start);
 	const characters = useSettings(s => s.settings?.modules.agents.characters ?? DEFAULT_CHARACTERS);
 	const look = useMemo((): Look => ({ members, arrangement, asking, known, characters }), [members, arrangement, asking, known, characters]);
 	useLayoutEffect(() => {
 		if (engine.current?.isNew && first.current) engine.current.show({ ...look, members: first.current });
+		// Moved to another window later, the stage simply goes on there.
+		first.current = null;
 		engine.current?.show(look);
-	}, [look]);
+	}, [look, win]);
 
 	// The canvas has to start on a whole screen pixel, which a panel's edge at 150 % may not.
 	const [nudge, setNudge] = useState({ x: 0, y: 0 });

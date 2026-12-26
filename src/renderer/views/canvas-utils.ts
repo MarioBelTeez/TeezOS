@@ -2,24 +2,27 @@ import type { CanvasDocument } from "../state/ui.ts";
 
 export type ExtractedArtifact = Omit<CanvasDocument, "nonce"> & { readonly id: string };
 
+const FENCE_LABELS = { svg: "SVG", html: "HTML", scene3d: "3D" } as const;
+
 /**
- * Extracts renderable SVG and HTML code blocks from assistant markdown messages
- * so the Canvas Viewer can display agent drawings/mockups with one click.
+ * Extracts renderable SVG, HTML and scene3d code blocks from assistant markdown
+ * messages so the Canvas Viewer can display agent drawings, mockups and 3D
+ * models with one click.
  */
 export function extractArtifactsFromMarkdown(markdown: string, prefix = "chat"): ExtractedArtifact[] {
 	const results: ExtractedArtifact[] = [];
-	const fence = /```(svg|html)\s*\r?\n([\s\S]*?)```/gi;
+	const fence = /```(svg|html|scene3d)\s*\r?\n([\s\S]*?)```/gi;
 	let match: RegExpExecArray | null;
 	let index = 0;
 	while ((match = fence.exec(markdown)) !== null) {
-		const lang = (match[1] ?? "").toLowerCase();
+		const kind = (match[1] ?? "").toLowerCase() as keyof typeof FENCE_LABELS;
 		const body = (match[2] ?? "").trim();
 		if (!body) continue;
 		index += 1;
 		results.push({
-			id: `${prefix}-${lang}-${index}`,
-			title: lang === "svg" ? `Agent SVG #${index}` : `Agent HTML #${index}`,
-			kind: lang === "svg" ? "svg" : "html",
+			id: `${prefix}-${kind}-${index}`,
+			title: `Agent ${FENCE_LABELS[kind]} #${index}`,
+			kind,
 			content: body,
 		});
 	}
@@ -29,6 +32,8 @@ export function extractArtifactsFromMarkdown(markdown: string, prefix = "chat"):
 /** Detects Canvas Viewer document kind from a workspace file path. */
 export function canvasKindForPath(filePath: string): CanvasDocument["kind"] | null {
 	const lower = filePath.toLowerCase();
+	if (lower.endsWith(".scene3d.json")) return "scene3d";
+	if (/\.(glb|gltf|stl|obj)$/.test(lower)) return "model";
 	if (lower.endsWith(".svg")) return "svg";
 	if (lower.endsWith(".html") || lower.endsWith(".htm")) return "html";
 	if (lower.endsWith(".md") || lower.endsWith(".markdown") || lower.endsWith(".txt")) return "markdown";

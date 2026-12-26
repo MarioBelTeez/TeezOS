@@ -21,6 +21,9 @@ import { MODULE_IDS } from "../../shared/modules.ts";
 import { presetFromState, presetModulesPatch, type Preset } from "../../shared/presets.ts";
 import { agentPatchOf, presetChatOf } from "./preset-chat.ts";
 import { shouldSaveGrid } from "./grid-save.ts";
+import { dockedGrid, fullTabs, tabPlace, type PanelHome } from "./docked-grid.ts";
+import { isPopped, leaveWindow, poppedPanels } from "./popout-store.ts";
+import { activeWindow } from "./windows.ts";
 import { activeWorkspaceIdOf, useSettings } from "../state/settings.ts";
 import { useUi } from "../state/ui.ts";
 import { appTrail, recordDeskSwitch, viewEntry } from "../state/app-trail.ts";
@@ -53,10 +56,10 @@ export const PANEL_LABEL: Readonly<Record<PanelKind, string>> = {
 
 export const VIEW_PANEL: Readonly<Record<ViewId, PanelKind>> = { code: "editor", brain: "brain", feed: "feed", agents: "agents", browser: "browser", canvas: "canvas", server: "server", automations: "automations" };
 
-/** What is on the open desk, for anything that draws state (the left bar, the status bar, menus). */
+/** What is on the open desk or in a window of its own, for anything that draws state (the left bar, the status bar, menus). */
 type DeskState = {
 	readonly open: readonly PanelKind[];
-	/** Panels showing: the picked tab of each group. */
+	/** Panels showing: the picked tab of each group, and those in their own window. */
 	readonly visible: readonly PanelKind[];
 };
 
@@ -79,6 +82,8 @@ let loadedDeskId: string | null = null;
 let loading = false;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let startupApplied = false;
+/** Where the open desk's panels in their own window belong on it. */
+const homes = new Map<PanelKind, PanelHome>();
 
 const SAVE_DELAY_MS = 300;
 
@@ -87,7 +92,7 @@ function layout(): LayoutSettings | null {
 }
 
 /** Whether a panel may be on a desk: a disabled module's panels never are. Before settings load, everything is. */
-function allowed(panel: PanelKind): boolean {
+export function isAllowed(panel: PanelKind): boolean {
 	const modules = useSettings.getState().settings?.modules;
 	return !modules || panelEnabled(panel, modules);
 }
@@ -95,23 +100,31 @@ function allowed(panel: PanelKind): boolean {
 /** Panels that are not ours (an older version's) or whose module is off leave the grid. */
 function dropUnwanted(): void {
 	if (!api) return;
-	for (const panel of [...api.panels]) if (!isPanelKind(panel.id) || !allowed(panel.id)) panel.api.close();
+	for (const panel of poppedPanels()) if (!isAllowed(panel)) closePanel(panel);
+	for (const panel of [...api.panels]) if (!isPanelKind(panel.id) || !isAllowed(panel.id)) panel.api.close();
 }
 
 const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
 
 function refreshState(): void {
 	if (!api) return;
-	const open = api.panels.map((p) => p.id).filter(isPanelKind);
-	const visible = api.groups.map((g) => g.activePanel?.id).filter(isPanelKind);
+	const popped = poppedPanels();
+	const docked = (panel: PanelKind): boolean => !popped.includes(panel);
+	const open = [...api.panels.map((p) => p.id).filter(isPanelKind).filter(docked), ...popped];
+	const visible = [...api.groups.map((g) => g.activePanel?.id).filter(isPanelKind).filter(docked), ...popped];
 	const current = useDesk.getState();
 	if (!same(open, current.open) || !same(visible, current.visible)) useDesk.setState({ open, visible });
+}
+
+/** The open desk's grid to save: panels in their own window at their place on the desk. */
+function currentGrid(from: DockviewApi): unknown {
+	return dockedGrid(from.toJSON(), homes, (panel) => (isPanelKind(panel) ? PANEL_LABEL[panel] : panel));
 }
 
 /** The desks with the open one's grid as it is right now. */
 function desksWithCurrentGrid(desks: readonly Desk[]): Desk[] {
 	if (!api || !loadedDeskId) return [...desks];
-	const grid = api.toJSON();
+	const grid = currentGrid(api);
 	return desks.map((d) => (d.id === loadedDeskId ? { ...d, grid } : d));
 }
 
@@ -126,7 +139,7 @@ function saveNow(detaching = false): void {
 	const current = layout();
 	if (!current || !api || !loadedDeskId || attached?.api !== api) return;
 	const previous = current.desks.find((d) => d.id === loadedDeskId)?.grid ?? null;
-	const grid = api.toJSON();
+	const grid = currentGrid(api);
 	if (!shouldSaveGrid({ disposed: !attached.live, detaching, grid, previous })) return;
 	const openId = loadedDeskId;
 	useSettings.getState().setLayout({ desks: current.desks.map((d) => (d.id === openId ? { ...d, grid } : d)) });
@@ -141,12 +154,15 @@ function scheduleSave(): void {
 function addPanel(step: PlanStep): void {
 	if (!api || api.getPanel(step.panel)) return;
 	const { placement } = step;
+	// Without a place of its own it joins the group in front, which may be one hidden while its panel is in a window.
+	const front = api.activeGroup?.api.isVisible === false ? api.groups.find((group) => group.api.isVisible)?.id : undefined;
+	const nowhere = front ? { referenceGroup: front } : api.groups.length > 0 && api.groups.every((group) => !group.api.isVisible) ? { direction: "right" as const } : undefined;
 	const position = !placement
-		? undefined
+		? nowhere
 		: "reference" in placement
 			? api.getPanel(placement.reference)
 				? { referencePanel: placement.reference, direction: placement.direction }
-				: undefined
+				: nowhere
 			: { direction: placement.direction };
 	api.addPanel({
 		id: step.panel,
@@ -161,7 +177,7 @@ function addPanel(step: PlanStep): void {
 
 /** Lays out an empty grid step by step: a new desk's first layout and a plan preset both come through here. */
 function layOut(steps: readonly PlanStep[]): void {
-	for (const step of steps) if (allowed(step.panel)) addPanel(step);
+	for (const step of steps) if (isAllowed(step.panel)) addPanel(step);
 }
 
 function buildFirst(from: LayoutSettings | null): void {
@@ -180,6 +196,7 @@ function loadDesk(desk: Desk): void {
 	cancelSave();
 	loading = true;
 	try {
+		homes.clear();
 		api.clear();
 		if (desk.grid) {
 			try {
@@ -193,11 +210,67 @@ function loadDesk(desk: Desk): void {
 			buildFirst(layout());
 		}
 		dropUnwanted();
+		hidePopped();
 	} finally {
 		loading = false;
 	}
 	loadedDeskId = desk.id;
 	refreshState();
+}
+
+/** A desk just laid out: its panels that are in their own window stay there, whichever desk is open. */
+function hidePopped(): void {
+	for (const panel of poppedPanels()) takeOffDesk(panel);
+}
+
+/** A panel went to its own window: the desk closes up, and remembers where the panel goes back to. */
+export function takeOffDesk(panel: PanelKind): void {
+	const docked = api?.getPanel(panel);
+	if (api && docked) {
+		const { group } = docked;
+		if (api.hasMaximizedGroup()) api.exitMaximizedGroup();
+		const tabs = fullTabs(group.id, group.panels.map((tab) => tab.id), homes);
+		const before = tabs.slice(0, tabs.indexOf(panel));
+		if (group.panels.length === 1) {
+			homes.set(panel, { hidden: true, group: group.id, before });
+			group.api.setVisible(false);
+		} else {
+			homes.set(panel, { hidden: false, group: group.id, before });
+			api.removePanel(docked);
+		}
+		// The next panel opened must not join a hidden group.
+		if (api.activeGroup && !api.activeGroup.api.isVisible) api.groups.find((g) => g.api.isVisible)?.api.setActive();
+	}
+	refreshState();
+	scheduleSave();
+}
+
+/** The panel is back from its window: at its old place if that is still there, else where it would open. */
+export function returnToDesk(panel: PanelKind): boolean {
+	const home = homes.get(panel);
+	homes.delete(panel);
+	if (!api || !isAllowed(panel)) return false;
+	if (api.hasMaximizedGroup()) api.exitMaximizedGroup();
+	const docked = api.getPanel(panel);
+	const group = home && !home.hidden ? api.getGroup(home.group) : undefined;
+	if (docked) {
+		docked.group.api.setVisible(true);
+		docked.api.setActive();
+	} else if (group && home && !home.hidden) {
+		// The group may be hidden for another panel that went out after this one: that one keeps its place as a tab.
+		const tenants = group.api.isVisible ? [] : group.panels.filter((tenant) => isPanelKind(tenant.id) && isPopped(tenant.id));
+		api.addPanel({ id: panel, component: panel, title: PANEL_LABEL[panel], position: { referenceGroup: group.id, index: tabPlace(group.panels.map((tab) => tab.id), home.before) } });
+		for (const tenant of tenants) {
+			homes.set(tenant.id as PanelKind, { hidden: false, group: group.id, before: homes.get(tenant.id as PanelKind)?.before ?? [] });
+			api.removePanel(tenant);
+		}
+		group.api.setVisible(true);
+	} else {
+		openOnDesk(panel);
+	}
+	refreshState();
+	scheduleSave();
+	return !!api.getPanel(panel);
 }
 
 /** Tell the main process which project is in front (the window already knows, from the desk). */
@@ -297,7 +370,7 @@ export function newDesk(workspaceId?: string): void {
 		return;
 	}
 	const project = workspaceId ?? activeWorkspaceIdOf(useSettings.getState().settings) ?? "";
-	const desk: Desk = { id: `desk-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: "", workspaceId: project, grid: api ? api.toJSON() : null };
+	const desk: Desk = { id: `desk-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: "", workspaceId: project, grid: api ? currentGrid(api) : null };
 	const desks = insertDesk(desksWithCurrentGrid(current.desks), desk, current.activeDeskId);
 	cancelSave();
 	loadedDeskId = desk.id;
@@ -366,8 +439,18 @@ export function isPanelShown(panel: PanelKind): boolean {
 /** Bring a panel into view: its tab picked if it is on the desk, else opened where it belongs. */
 export function revealPanel(panel: PanelKind): void {
 	// A disabled module's panel (Ctrl+5 for a Browser that is off, say) is not shown.
-	if (!allowed(panel)) return;
+	if (!isAllowed(panel)) return;
+	if (isPopped(panel)) {
+		window.teez.popouts.focus(panel);
+		return;
+	}
 	if (useUi.getState().view === "settings") useUi.getState().setView("desk");
+	// Asked for from a panel's own window: the main one may be minimised, or behind it.
+	if (activeWindow() !== window) window.teez.popouts.focus(null);
+	openOnDesk(panel);
+}
+
+function openOnDesk(panel: PanelKind): void {
 	if (!api) return;
 	const existing = api.getPanel(panel);
 	if (existing) {
@@ -375,7 +458,7 @@ export function revealPanel(panel: PanelKind): void {
 		return;
 	}
 	const current = layout();
-	const has = (p: PanelKind): boolean => !!api?.getPanel(p);
+	const has = (p: PanelKind): boolean => api?.getPanel(p)?.group.api.isVisible === true;
 	const placement = placementFor(panel, has);
 	const edge = placement && !("reference" in placement) ? placement.direction : null;
 	addPanel({
@@ -389,11 +472,17 @@ export function revealPanel(panel: PanelKind): void {
 }
 
 export function closePanel(panel: PanelKind): void {
+	if (isPopped(panel)) {
+		leaveWindow(panel, false);
+		homes.delete(panel);
+	}
 	api?.getPanel(panel)?.api.close();
 }
 
 export function togglePanel(panel: PanelKind): void {
-	if (useUi.getState().view !== "settings" && isPanelShown(panel)) closePanel(panel);
+	// In its own window it is always showing: the shortcut goes to it rather than closing it.
+	if (isPopped(panel)) revealPanel(panel);
+	else if (useUi.getState().view !== "settings" && isPanelShown(panel)) closePanel(panel);
 	else revealPanel(panel);
 }
 
@@ -407,8 +496,10 @@ export function resetLayout(): void {
 	if (!api) return;
 	loading = true;
 	try {
+		homes.clear();
 		api.clear();
 		buildFirst(null);
+		hidePopped();
 	} finally {
 		loading = false;
 	}
@@ -431,6 +522,7 @@ export function applyPreset(preset: Preset): void {
 	cancelSave();
 	loading = true;
 	try {
+		homes.clear();
 		api.clear();
 		if (preset.layout.kind === "plan") {
 			layOut(preset.layout.steps);
@@ -445,6 +537,7 @@ export function applyPreset(preset: Preset): void {
 		dropUnwanted();
 		// Nothing left (every panel of it turned off): the first layout, never a blank desk.
 		if (api.panels.length === 0) buildFirst(layout());
+		hidePopped();
 	} finally {
 		loading = false;
 	}
@@ -463,7 +556,7 @@ export function presetFromCurrent(name: string): Preset {
 	return presetFromState({
 		id: `p-${randomId()}`,
 		name,
-		grid: api ? api.toJSON() : (desk?.grid ?? null),
+		grid: api ? currentGrid(api) : (desk?.grid ?? null),
 		enabled,
 		chat: settings ? presetChatOf(settings.agent) : null,
 	});

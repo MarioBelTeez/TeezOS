@@ -10,6 +10,40 @@ export type ChangelogEntry = { readonly version: string; readonly date: string; 
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
 	{
+		version: "1.3.0",
+		date: "2026-12-26",
+		sections: [
+			{
+				title: "Agents, by smoky0y",
+				items: [
+					"Live map: see your agents as small pixel characters at work around their orchestrator. Agents → Live map; the Tree is still there and stays the default.",
+					"Pick a character for each model in Settings → Agents → Characters.",
+					"An agent working in the background stays listed as running until it really ends, and the chat shows how many are working.",
+					"Long replies show their time in minutes and hours.",
+				],
+			},
+			{
+				title: "More than one screen",
+				items: ["Right-click a tab and pick Move to new window to put it on another monitor. Your windows come back the next time you start TeezOS."],
+			},
+			{
+				title: "Canvas",
+				items: ["Open 3D models in Canvas and turn them around, or ask your agent to build a 3D scene."],
+			},
+			{
+				title: "Looks, by smoky0y",
+				items: ["Twelve new themes, twenty in total: Settings → General → Appearance."],
+			},
+			{
+				title: "Fixes",
+				items: [
+					"Antigravity carries on with the rest of the job when one action is refused, instead of stopping there.",
+					"A project's main folder can no longer be deleted or renamed by mistake, and its .git folder stays off limits even through a link.",
+				],
+			},
+		],
+	},
+	{
 		version: "1.2.2",
 		date: "2026-12-25",
 		sections: [

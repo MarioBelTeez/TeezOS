@@ -33,6 +33,7 @@ export function teezosContext(options: {
 		"- Write file paths in inline code, full path when it is outside this folder: they can right-click one and choose View file location.",
 		"- Web links open in the built-in browser on left click and their own browser on middle click.",
 		"- A ```svg or ```html block shows up in Canvas, where they can view it, draw on it and send it back. Use it for diagrams and UI mockups. Pictures they sketch in Canvas arrive here as images.",
+		'- A ```scene3d block shows up in Canvas as a 3D model they can turn and save (.glb, .stl). Plain JSON, no code: {"name":"Lamp","parts":[{"shape":"cylinder","size":[1,0.1,1],"position":[0,0.05,0],"color":"#333333"},{"shape":"cone","size":[1,0.6,1],"position":[0,1.5,0],"rotation":[0,0,15],"color":"#e8b84a"}]}. y is up; size is [width,height,depth], centred on position; rotation is in degrees. Shapes: box, sphere, cylinder (top 0-1 tapers it), cone, torus (lies flat, height = thickness), plane, extrude (outline [[x,y],...], holes, depth), lathe (profile [[radius,y],...]), mesh (vertices, faces), group (parts). Optional: name, scale, opacity, metalness, roughness.',
 		`- ${others} may be working in this same folder in other chats. Changes you did not make may be theirs: leave them alone, and do not revert them.`,
 	];
 	if (options.agent === "agy") {
@@ -56,6 +57,11 @@ const CLOSE = "</TEEZOS_CONTEXT>";
 /** Antigravity's first message: the context, then what the user typed. */
 export function wrapForAgy(prompt: string, context: string): string {
 	return `${OPEN}\n${context}\n${CLOSE}\n\n${prompt}`;
+}
+
+/** A message TeezOS itself sends into an Antigravity conversation: nothing in it is the user's. */
+export function agyNote(note: string): string {
+	return `${OPEN}\n${note}\n${CLOSE}`;
 }
 
 /** The user's own words again, for history views. */

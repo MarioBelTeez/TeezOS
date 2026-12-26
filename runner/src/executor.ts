@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { WRITE_RULES_SCRIPT, agyArgs, agyRules, uncheckedTools, type AgyRules } from "./agy.ts";
+import { WRITE_RULES_SCRIPT, agyArgs, agyRules, uncheckedTools, type AgyContinue, type AgyRules } from "./agy.ts";
 import { RESTORE_SCRIPT, changedGitFiles, snapshotGitFiles } from "./git-guard.ts";
 import type { Store } from "./store.ts";
 import type { Job, Permission, Run, RunEvent } from "./types.ts";
@@ -128,6 +128,8 @@ function makeRestoreFile(jobUser: string | undefined) {
 }
 
 type Outcome = { readonly isError: boolean; readonly result: string; readonly costUsd: number; readonly error: string };
+/** How many times an Antigravity run is picked up again after a refusal cut it short. */
+const MAX_AGY_CONTINUES = 2;
 const EMPTY_OUTCOME: Outcome = { isError: false, result: "", costUsd: 0, error: "" };
 
 /** A refused action as agy names it: its display name, else its kind. */
@@ -356,35 +358,59 @@ export class Executor {
 			if (live.cancelled) return EMPTY_OUTCOME;
 
 			this.#note(live, `antigravity ${job.permission} in ${job.cwd}${job.model ? ` · ${job.model}` : ""}`);
-			const command = asJobUser(this.#deps.jobUser, job.cwd, agyPath, agyArgs(job));
-			let response = "";
-			let status = "";
-			let failure = "";
-			let denied: string[] = [];
-			const exit = await this.#runProcess(job, live, command, { ...process.env }, (message) => {
-				const init = message["event"] === "init" ? message["init"] : null;
-				if (job.permission !== "full" && typeof init === "object" && init !== null) {
-					const tools = (init as Record<string, unknown>)["tools"];
-					const unchecked = Array.isArray(tools) ? uncheckedTools(tools) : [];
-					if (unchecked.length > 0) this.#note(live, `Antigravity has tools these permission rules were not checked against: ${unchecked.join(", ")}. Check what they can do before trusting this level.`);
+			const deadline = Date.now() + job.timeoutMinutes * 60_000;
+			let goOn: AgyContinue | undefined;
+			for (let continues = 0; ; continues += 1) {
+				const command = asJobUser(this.#deps.jobUser, job.cwd, agyPath, agyArgs(job, goOn));
+				let conversationId = "";
+				// Headless agy stops at the first refusal and still says SUCCESS: with a
+				// tool as its last step, no answer came.
+				let endedOnTool = false;
+				let response = "";
+				let status = "";
+				let failure = "";
+				let denied: string[] = [];
+				const exit = await this.#runProcess(job, live, command, { ...process.env }, (message) => {
+					const init = message["event"] === "init" ? message["init"] : null;
+					if (job.permission !== "full" && typeof init === "object" && init !== null) {
+						const tools = (init as Record<string, unknown>)["tools"];
+						const unchecked = Array.isArray(tools) ? uncheckedTools(tools) : [];
+						if (unchecked.length > 0) this.#note(live, `Antigravity has tools these permission rules were not checked against: ${unchecked.join(", ")}. Check what they can do before trusting this level.`);
+					}
+					if (typeof message["conversation_id"] === "string") conversationId = message["conversation_id"];
+					const step = message["event"] === "step_update" ? message["step_update"] : null;
+					if (typeof step === "object" && step !== null) {
+						const s = step as Record<string, unknown>;
+						if (s["step_type"] === "tool") endedOnTool = true;
+						else if (s["step_type"] === "agent_response" && s["text_delta"]) endedOnTool = false;
+					}
+					const result = message["event"] === "result" ? message["result"] : null;
+					if (typeof result === "object" && result !== null) {
+						const r = result as Record<string, unknown>;
+						response = typeof r["response"] === "string" ? r["response"] : "";
+						status = typeof r["status"] === "string" ? r["status"] : "";
+						failure = typeof r["error"] === "string" ? r["error"] : "";
+						denied = Array.isArray(r["denied_actions"]) ? r["denied_actions"].map(deniedName).filter(Boolean) : [];
+					}
+					return true;
+				}, deadline - Date.now());
+				if (!exit) return null;
+				if (denied.length > 0) this.#note(live, `Antigravity was refused: ${denied.join(", ")}. A headless run cannot ask; give the job a wider permission level if it needs that.`);
+				if (exit.code !== 0 || status !== "SUCCESS") {
+					return { ...EMPTY_OUTCOME, isError: true, result: response, error: failure || exit.stderr || response || `agy exited with ${exit.code}${status ? ` (${status})` : ""}` };
 				}
-				const result = message["event"] === "result" ? message["result"] : null;
-				if (typeof result === "object" && result !== null) {
-					const r = result as Record<string, unknown>;
-					response = typeof r["response"] === "string" ? r["response"] : "";
-					status = typeof r["status"] === "string" ? r["status"] : "";
-					failure = typeof r["error"] === "string" ? r["error"] : "";
-					denied = Array.isArray(r["denied_actions"]) ? r["denied_actions"].map(deniedName).filter(Boolean) : [];
+				if (denied.length > 0 && endedOnTool) {
+					if (live.cancelled || live.timedOut) return { ...EMPTY_OUTCOME, result: response };
+					if (conversationId && continues < MAX_AGY_CONTINUES) {
+						this.#note(live, "That ended the turn early; going on without it.");
+						goOn = { conversationId, refused: denied };
+						continue;
+					}
+					return { ...EMPTY_OUTCOME, isError: true, result: response, error: `Antigravity was refused: ${denied.join(", ")}, and stopped before finishing.` };
 				}
-				return true;
-			});
-			if (!exit) return null;
-			if (denied.length > 0) this.#note(live, `Antigravity was refused: ${denied.join(", ")}. A headless run cannot ask; give the job a wider permission level if it needs that.`);
-			if (exit.code !== 0 || status !== "SUCCESS") {
-				return { ...EMPTY_OUTCOME, isError: true, result: response, error: failure || exit.stderr || response || `agy exited with ${exit.code}${status ? ` (${status})` : ""}` };
+				if (!response.trim() && denied.length > 0) return { ...EMPTY_OUTCOME, isError: true, error: `Antigravity was refused: ${denied.join(", ")}, and gave no answer.` };
+				return { ...EMPTY_OUTCOME, result: response };
 			}
-			if (!response.trim() && denied.length > 0) return { ...EMPTY_OUTCOME, isError: true, error: `Antigravity was refused: ${denied.join(", ")}, and gave no answer.` };
-			return { ...EMPTY_OUTCOME, result: response };
 		} finally {
 			release();
 		}
@@ -432,6 +458,7 @@ export class Executor {
 		command: { file: string; args: string[]; cwd: string },
 		env: NodeJS.ProcessEnv,
 		accept: (message: Record<string, unknown>) => boolean,
+		timeoutMs = job.timeoutMinutes * 60_000,
 	): Promise<{ code: number | null; stderr: string } | null> {
 		const spawn: Spawn = this.#deps.spawn ?? ((file, args, options) => nodeSpawn(file, [...args], { ...options, stdio: ["ignore", "pipe", "pipe"] }));
 		const child = spawn(command.file, command.args, { cwd: command.cwd, env });
@@ -440,7 +467,7 @@ export class Executor {
 		const timer = setTimeout(() => {
 			live.timedOut = true;
 			this.#stop(live);
-		}, job.timeoutMinutes * 60_000);
+		}, timeoutMs);
 
 		const stderr: string[] = [];
 		if (child.stdout) {

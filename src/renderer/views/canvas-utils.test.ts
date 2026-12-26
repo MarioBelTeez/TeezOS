@@ -32,6 +32,19 @@ describe("canvas-utils", () => {
 		expect(canvasKindForPath("main.ts")).toBeNull();
 	});
 
+	it("collects scene3d blocks, but not one that is still being written", () => {
+		const md = '```scene3d\n{"parts":[]}\n```\n```scene3d\n{"parts":[';
+		expect(extractArtifactsFromMarkdown(md, "m1")).toEqual([{ id: "m1-scene3d-1", title: "Agent 3D #1", kind: "scene3d", content: '{"parts":[]}' }]);
+		expect(extractArtifactsFromMarkdown("```scene3dx\n{}\n```")).toEqual([]);
+	});
+
+	it("tells 3D files and scenes from other files", () => {
+		for (const file of ["a.glb", "b/c.GLTF", "d.stl", "e.obj"]) expect(canvasKindForPath(file)).toBe("model");
+		expect(canvasKindForPath("lamp.scene3d.json")).toBe("scene3d");
+		expect(canvasKindForPath("package.json")).toBeNull();
+		expect(canvasKindForPath("glb")).toBeNull();
+	});
+
 	it("wraps SVG content cleanly for sandboxed iframe rendering", () => {
 		const doc = buildSandboxedSrcDoc("svg", "<svg></svg>");
 		expect(doc).toContain("<!doctype html>");

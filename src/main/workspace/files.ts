@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { readdir, readFile, stat, writeFile, mkdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { resolveInsideReal } from "./guard.ts";
@@ -11,6 +12,11 @@ import { resolveInsideReal } from "./guard.ts";
 
 export const MAX_TEXT_BYTES = 2 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+/** A 3D model for Canvas; 32 MB of binary STL is about 640,000 triangles. */
+export const MAX_MODEL_BYTES = 32 * 1024 * 1024;
+
+/** What `readModelFile` opens. It is not a way to read any other binary file. */
+const MODEL_TYPES = new Set([".glb", ".gltf", ".stl", ".obj"]);
 
 /** Never shown: git's internals are not something to browse or edit. */
 const HIDDEN = new Set([".git"]);
@@ -69,18 +75,36 @@ export type FileContent =
 	| { readonly ok: true; readonly kind: "too-large"; readonly size: number }
 	| Failure;
 
+export type ModelContent = { readonly ok: true; readonly bytes: Uint8Array } | Failure;
+
 export type WriteResult = { readonly ok: true } | Failure;
 
 const fail = (reason: string): Failure => ({ ok: false, reason });
 
 /** `.git` holds config and hooks git executes; it is never opened through the bridge. */
 function insideGitDir(relative: string): boolean {
-	return relative.split(/[\\/]+/).some((segment) => segment.toLowerCase() === ".git");
+	// Windows drops dots and spaces at the end of a name: ".git." opens .git.
+	return relative.split(/[\\/]+/).some((segment) => segment.toLowerCase().replace(/[. ]+$/, "") === ".git");
 }
+
+/** Where a path really leads inside the root, links followed; a file not there yet answers for its folder. */
+function realRelative(root: string, target: string): string {
+	const realRoot = realpathSync.native(root);
+	try {
+		return path.relative(realRoot, realpathSync.native(target));
+	} catch {
+		return path.relative(realRoot, path.join(realpathSync.native(path.dirname(target)), path.basename(target)));
+	}
+}
+
+const isRoot = (root: string, target: string): boolean => path.relative(root, target) === "";
 
 function guard(root: string, relative: string): ReturnType<typeof resolveInsideReal> {
 	if (insideGitDir(relative)) return { ok: false, reason: "Files inside .git are off limits." };
-	return resolveInsideReal(root, relative);
+	const guarded = resolveInsideReal(root, relative);
+	// A link inside the workspace can still point at .git.
+	if (guarded.ok && insideGitDir(realRelative(root, guarded.path))) return { ok: false, reason: "Files inside .git are off limits." };
+	return guarded;
 }
 
 function joinRelative(parent: string, name: string): string {
@@ -163,6 +187,23 @@ export async function readWorkspaceFile(root: string, relative: string): Promise
 	}
 }
 
+/** The bytes of a 3D model, for the Canvas viewer, which checks them itself. */
+export async function readModelFile(root: string, relative: string): Promise<ModelContent> {
+	const guarded = guard(root, relative);
+	if (!guarded.ok) return guarded;
+	try {
+		// The name that counts is the file's own: a link called model.glb can point at any file in the folder.
+		const target = realpathSync.native(guarded.path);
+		if (![guarded.path, target].every((name) => MODEL_TYPES.has(path.extname(name).toLowerCase()))) return fail("Not a 3D model.");
+		const info = await stat(target);
+		if (!info.isFile()) return fail("Not a file.");
+		if (info.size > MAX_MODEL_BYTES) return fail(`This model is too big for Canvas. The most is ${MAX_MODEL_BYTES / 1024 / 1024} MB.`);
+		return { ok: true, bytes: new Uint8Array(await readFile(target)) };
+	} catch (error) {
+		return fail(message(error));
+	}
+}
+
 /** Save over an existing file. New files go through `createEntry`. */
 export async function writeWorkspaceFile(
 	root: string,
@@ -208,6 +249,7 @@ export async function renameEntry(root: string, from: string, to: string): Promi
 	if (!source.ok) return source;
 	const target = guard(root, to);
 	if (!target.ok) return target;
+	if (isRoot(root, source.path) || isRoot(root, target.path)) return fail("The workspace root cannot be renamed.");
 	try {
 		await stat(target.path).then(
 			() => {
@@ -223,9 +265,10 @@ export async function renameEntry(root: string, from: string, to: string): Promi
 }
 
 export async function deleteEntry(root: string, relative: string): Promise<WriteResult> {
-	if (!relative.replace(/[\\/]/g, "")) return fail("The workspace root cannot be deleted.");
 	const guarded = guard(root, relative);
 	if (!guarded.ok) return guarded;
+	// Checked on the resolved path: "", "." and "./." all name the root.
+	if (isRoot(root, guarded.path)) return fail("The workspace root cannot be deleted.");
 	try {
 		await rm(guarded.path, { recursive: true });
 		return { ok: true };

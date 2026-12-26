@@ -393,6 +393,104 @@ describe("AgySession — subagent watcher", () => {
 	});
 });
 
+describe("a refused action", () => {
+	const line = (value: unknown): string => JSON.stringify(value);
+	const refused = [
+		line({ event: "init", conversation_id: "c", init: {} }),
+		line({ event: "step_update", step_update: { conversation_id: "c", step_index: 1, step_type: "agent_response", state: "DONE", text_delta: "Looking." } }),
+		line({ event: "step_update", step_update: { conversation_id: "c", step_index: 2, step_type: "tool", state: "ERROR", tool_name: "read_file", tool_info: { error: { message: "user denied permission" } } } }),
+		line({ event: "result", result: { conversation_id: "c", status: "SUCCESS", response: "Looking.", denied_actions: [{ action: "read_file", display_name: "ReadFile" }] } }),
+	].join("\n");
+	const answered = (extra: Record<string, unknown> = {}): string =>
+		[
+			line({ event: "init", conversation_id: "c", init: {} }),
+			line({ event: "step_update", step_update: { conversation_id: "c", step_index: 3, step_type: "agent_response", state: "DONE", text_delta: "Report." } }),
+			line({ event: "result", result: { conversation_id: "c", status: "SUCCESS", response: "Report.", ...extra } }),
+		].join("\n");
+
+	function setup() {
+		const children: FakeChild[] = [];
+		const args: string[][] = [];
+		const events: UiEvent[] = [];
+		const session = new AgySession({
+			agyPath: "agy.exe",
+			cwd: "C:\\ws",
+			model: "",
+			permission: "accept-edits",
+			effort: "medium",
+			onEvent: (e) => events.push(e),
+			spawn: (_file, given) => {
+				args.push([...given]);
+				const child = fakeChild();
+				children.push(child);
+				return child;
+			},
+		});
+		const prompt = (i: number): string => JSON.parse(children[i]?.input ?? "{}").message.content as string;
+		const ends = (): UiEvent[] => events.filter((e) => e.kind === "turn-end" || e.kind === "run-error");
+		return { children, args, events, session, prompt, ends };
+	}
+
+	test("that cut the turn short: the conversation goes on without it, with the same permissions", async () => {
+		const t = setup();
+		t.session.send("sweep the notes");
+		t.children[0]?.finish(`${refused}\n`);
+		await waitFor(() => (t.children[1]?.input.length ?? 0) > 0);
+		expect(t.ends()).toEqual([]);
+		expect(t.args[1]).toEqual(expect.arrayContaining(["--conversation", "c", "--mode", "accept-edits"]));
+		expect(t.args[1]).not.toContain("--dangerously-skip-permissions");
+		expect(t.prompt(1)).toContain("ReadFile");
+		// A note from TeezOS, so Past sessions does not show it as the user's words.
+		expect(stripTeezosContext(t.prompt(1))).toBe("");
+
+		t.children[1]?.finish(`${answered()}\n`);
+		await waitFor(() => t.ends().length > 0);
+		expect(t.ends()).toMatchObject([{ kind: "turn-end", ok: true, text: "Report." }]);
+	});
+
+	test("gives up after two tries and says what was refused", async () => {
+		const t = setup();
+		t.session.send("sweep");
+		for (let i = 0; i < 3; i += 1) {
+			await waitFor(() => (t.children[i]?.input.length ?? 0) > 0);
+			t.children[i]?.finish(`${refused}\n`);
+		}
+		await waitFor(() => t.ends().length > 1);
+		expect(t.children).toHaveLength(3);
+		expect(t.ends()).toMatchObject([{ kind: "turn-end" }, { kind: "run-error", reason: "agy-denied" }]);
+	});
+
+	test("a turn that still answered is not run again", async () => {
+		const t = setup();
+		t.session.send("sweep");
+		t.children[0]?.finish(`${answered({ denied_actions: [{ action: "read_file" }] })}\n`);
+		await waitFor(() => t.ends().length > 1);
+		await new Promise((r) => setTimeout(r, 30));
+		expect(t.children).toHaveLength(1);
+	});
+
+	test("stop ends it instead of going on; a queued message waits for the finished answer", async () => {
+		const stopped = setup();
+		stopped.session.send("sweep");
+		stopped.children[0]?.finish(`${refused}\n`);
+		await waitFor(() => stopped.children.length > 1);
+		await stopped.session.stop();
+		stopped.children[1]?.finish("");
+		await waitFor(() => stopped.events.some((e) => e.kind === "turn-cancelled"));
+		expect(stopped.children).toHaveLength(2);
+
+		const queued = setup();
+		queued.session.send("first");
+		queued.session.send("second");
+		queued.children[0]?.finish(`${refused}\n`);
+		await waitFor(() => (queued.children[1]?.input.length ?? 0) > 0);
+		expect(queued.prompt(1)).toContain("ReadFile");
+		queued.children[1]?.finish(`${answered()}\n`);
+		await waitFor(() => (queued.children[2]?.input.length ?? 0) > 0);
+		expect(queued.prompt(2)).toBe("second");
+	});
+});
+
 describe("permissionFlags", () => {
 	test("maps each mode to agy's flags", () => {
 		expect(permissionFlags("ask")).toEqual([]);

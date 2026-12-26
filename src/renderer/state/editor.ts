@@ -1,3 +1,4 @@
+import { confirmHere } from "../shell/windows.ts";
 import { create } from "zustand";
 import type * as Monaco from "monaco-editor";
 
@@ -201,7 +202,7 @@ export const useEditor = create<EditorState>((set, get) => {
 
 		close: (workspaceId, path) => {
 			const closing = (get().byWorkspace[workspaceId] ?? EMPTY).tabs.find((t) => t.path === path);
-			if (closing?.dirty && !window.confirm(`${path.split("/").at(-1) ?? path} has unsaved changes. Close it and lose them?`)) return;
+			if (closing?.dirty && !confirmHere(`${path.split("/").at(-1) ?? path} has unsaved changes. Close it and lose them?`)) return;
 			patch(workspaceId, (w) => {
 				const index = w.tabs.findIndex((t) => t.path === path);
 				const tabs = w.tabs.filter((t) => t.path !== path);

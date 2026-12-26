@@ -1,12 +1,19 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { motion } from "framer-motion";
-import { useUi } from "../state/ui.ts";
+import { useUi, type Toast } from "../state/ui.ts";
+import { usePlaces } from "./popout-store.ts";
 import { placeMenu } from "./place-menu.ts";
 import { POP_IN } from "./motion.ts";
 
+/** Drawn in a panel's own window when it belongs there. */
+export function inWindow(win: Window | null, node: React.JSX.Element): React.JSX.Element | React.ReactPortal {
+	return win && win !== window && !win.closed ? createPortal(node, win.document.body) : node;
+}
+
 /** The right-click menu, drawn at the pointer (or under a button) and kept on screen. */
-export function ContextMenu(): React.JSX.Element | null {
+export function ContextMenu(): React.JSX.Element | React.ReactPortal | null {
 	const menu = useUi((s) => s.menu);
 	const close = useUi((s) => s.closeMenu);
 	const box = useRef<HTMLDivElement>(null);
@@ -16,29 +23,31 @@ export function ContextMenu(): React.JSX.Element | null {
 		if (!menu || !box.current) return;
 		// Measured after mount, before paint: the menu's size is only known now.
 		const { width, height } = box.current.getBoundingClientRect();
-		setPosition(placeMenu(menu, { width, height }, { width: window.innerWidth, height: window.innerHeight }));
+		setPosition(placeMenu(menu, { width, height }, { width: menu.win.innerWidth, height: menu.win.innerHeight }));
 	}, [menu]);
 
 	useEffect(() => {
 		if (!menu) return;
+		const { win } = menu;
 		const dismiss = (event: Event): void => {
-			if (event instanceof KeyboardEvent && event.key !== "Escape") return;
-			if (event instanceof MouseEvent && box.current?.contains(event.target as Node)) return;
+			if (event.type === "keydown" && (event as KeyboardEvent).key !== "Escape") return;
+			if (event.type === "mousedown" && box.current?.contains(event.target as Node)) return;
 			close();
 		};
-		window.addEventListener("mousedown", dismiss);
-		window.addEventListener("keydown", dismiss);
-		window.addEventListener("blur", close);
+		win.addEventListener("mousedown", dismiss);
+		win.addEventListener("keydown", dismiss);
+		win.addEventListener("blur", close);
 		return () => {
-			window.removeEventListener("mousedown", dismiss);
-			window.removeEventListener("keydown", dismiss);
-			window.removeEventListener("blur", close);
+			win.removeEventListener("mousedown", dismiss);
+			win.removeEventListener("keydown", dismiss);
+			win.removeEventListener("blur", close);
 		};
 	}, [menu, close]);
 
 	if (!menu) return null;
 	// The outer box is measured and placed; the inner one animates, so its scale never skews the measurement.
-	return (
+	return inWindow(
+		menu.win,
 		<div ref={box} role="menu" className="fixed z-50 min-w-52 shadow-2xl shadow-black/60" style={position}>
 			<motion.div {...POP_IN} className="glass border border-red/20 py-1">
 				{menu.items.map((item, index) =>
@@ -75,12 +84,28 @@ export function ContextMenu(): React.JSX.Element | null {
 					),
 				)}
 			</motion.div>
-		</div>
+		</div>,
 	);
 }
 
+/** Each toast in the window that was in use when it came up; in the main one once that has closed. */
 export function Toasts(): React.JSX.Element {
 	const toasts = useUi((s) => s.toasts);
+	const popped = usePlaces((s) => s.popped);
+	const others = Object.values(popped).map((parts) => parts.win);
+	const elsewhere = (toast: Toast): boolean => others.some((win) => win === toast.win);
+	return (
+		<>
+			<ToastStack toasts={toasts.filter((toast) => !elsewhere(toast))} />
+			{Object.entries(popped).map(([panel, { win }]) => {
+				const here = toasts.filter((toast) => toast.win === win);
+				return here.length > 0 ? <Fragment key={panel}>{inWindow(win, <ToastStack toasts={here} />)}</Fragment> : null;
+			})}
+		</>
+	);
+}
+
+function ToastStack({ toasts }: { readonly toasts: readonly Toast[] }): React.JSX.Element {
 	const dismiss = useUi((s) => s.dismissToast);
 	return (
 		<div className="pointer-events-none fixed right-4 bottom-8 z-50 flex w-80 flex-col gap-2">

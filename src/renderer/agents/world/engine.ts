@@ -31,6 +31,8 @@ export type Look = {
 };
 
 export class Engine {
+	/** The window the stage is in: only its own frames keep coming while the main one is minimised. */
+	readonly #win: Window & typeof globalThis;
 	readonly #canvases: readonly HTMLCanvasElement[];
 	readonly #behind: CanvasRenderingContext2D | null;
 	readonly #front: CanvasRenderingContext2D | null;
@@ -44,7 +46,7 @@ export class Engine {
 	#readAt = 0;
 	#frame: number | null = null;
 	readonly #unsubscribe: () => void;
-	#timer: ReturnType<typeof setTimeout> | null = null;
+	#timer: ReturnType<Window["setTimeout"]> | null = null;
 
 	/** Nothing was shown yet. */
 	get isNew(): boolean {
@@ -52,7 +54,8 @@ export class Engine {
 	}
 
 	/** One canvas goes behind the names, the other in front of them. */
-	constructor(behind: HTMLCanvasElement, front: HTMLCanvasElement) {
+	constructor(behind: HTMLCanvasElement, front: HTMLCanvasElement, win: Window & typeof globalThis) {
+		this.#win = win;
 		this.#canvases = [behind, front];
 		this.#behind = behind.getContext("2d");
 		this.#front = front.getContext("2d");
@@ -161,8 +164,8 @@ export class Engine {
 	}
 
 	#stop(): void {
-		if (this.#frame !== null) cancelAnimationFrame(this.#frame);
-		if (this.#timer !== null) clearTimeout(this.#timer);
+		if (this.#frame !== null) this.#win.cancelAnimationFrame(this.#frame);
+		if (this.#timer !== null) (this.#win as Window).clearTimeout(this.#timer);
 		this.#frame = null;
 		this.#timer = null;
 	}
@@ -187,9 +190,9 @@ export class Engine {
 		};
 		const activity = this.#show.activity(this.#clock);
 		if (activity === "busy") {
-			this.#frame = requestAnimationFrame(run);
+			this.#frame = this.#win.requestAnimationFrame(run);
 		} else if (activity === "calm") {
-			this.#timer = setTimeout(run, CALM_MS);
+			this.#timer = (this.#win as Window).setTimeout(run, CALM_MS);
 		}
 	}
 }

@@ -1,3 +1,4 @@
+import { usePanelWindow } from "../shell/panel-window.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { UsageWindow } from "../../shared/usage.ts";
 import { useUsage } from "../state/usage.ts";
@@ -36,6 +37,7 @@ type Layout = RailLayout;
 /** How the empty space measures up, kept in step with the window by a ResizeObserver. */
 export function useRailLayout(row: React.RefObject<HTMLElement | null>, composer: React.RefObject<HTMLElement | null>): Layout | null {
 	const [layout, setLayout] = useState<Layout | null>(null);
+	const win = usePanelWindow();
 	useEffect(() => {
 		const rowElement = row.current;
 		const composerElement = composer.current;
@@ -51,12 +53,12 @@ export function useRailLayout(row: React.RefObject<HTMLElement | null>, composer
 				return { ...fit, composerWidth };
 			});
 		};
-		const observer = new ResizeObserver(measure);
+		const observer = new win.ResizeObserver(measure);
 		observer.observe(rowElement);
 		observer.observe(composerElement);
 		measure();
 		return () => observer.disconnect();
-	}, [row, composer]);
+	}, [row, composer, win]);
 	return layout;
 }
 
@@ -361,6 +363,7 @@ export function InlineUsage({
 	const shown = useMemo(() => columns.filter((c) => c.bars.some((b) => b.window !== null)), [columns]);
 	const activeOnly = useMemo(() => shown.filter((c) => c.active), [shown]);
 	const space = useRef<HTMLDivElement>(null);
+	const win = usePanelWindow();
 	const full = useRef<HTMLDivElement>(null);
 	const active = useRef<HTMLDivElement>(null);
 	const [placement, setPlacement] = useState<UsagePlacement>("strip");
@@ -373,11 +376,11 @@ export function InlineUsage({
 			const next = usagePlacement(false, spaceElement.clientWidth, full.current?.offsetWidth ?? 0, active.current?.offsetWidth ?? 0);
 			setPlacement((previous) => (previous === next ? previous : next));
 		};
-		const observer = new ResizeObserver(measure);
+		const observer = new win.ResizeObserver(measure);
 		for (const element of [spaceElement, full.current, active.current]) if (element) observer.observe(element);
 		measure();
 		return () => observer.disconnect();
-	}, []);
+	}, [win]);
 
 	// Also before paint: the composer drops (or brings back) the strip in the same frame.
 	useLayoutEffect(() => onPlacement(placement), [placement, onPlacement]);

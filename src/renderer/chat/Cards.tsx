@@ -1,3 +1,4 @@
+import { clipboardHere } from "../shell/windows.ts";
 import { memo, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -78,7 +79,7 @@ function CodeBox({ children }: { readonly children?: React.ReactNode }): React.J
 	const [copied, setCopied] = useState(false);
 	const copy = (): void => {
 		const text = (pre.current?.textContent ?? "").replace(/\n$/, "");
-		void navigator.clipboard.writeText(text).then(() => {
+		void clipboardHere().writeText(text).then(() => {
 			setCopied(true);
 			setTimeout(() => setCopied(false), 1500);
 		});
