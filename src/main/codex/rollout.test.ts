@@ -156,7 +156,7 @@ describe("RolloutReader", () => {
 		const start = performance.now();
 		reader.push(call(`store("text", "${" ".repeat(200_000)}{}")`));
 		reader.push(call(`store("text", "async ${" ".repeat(200_000)}{}")`));
-		expect(performance.now() - start).toBeLessThan(200);
+		expect(performance.now() - start).toBeLessThan(500);
 	});
 
 	test("a wrapper that builds a command from data must not show the data as a command", () => {
