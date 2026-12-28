@@ -106,8 +106,10 @@ function agyTitle(command: string): { readonly title: string; readonly model: st
 	const args = match ? command.slice(match.index + match[0].length) : command;
 	const prompt = agyPrompt(args);
 	const firstLine = prompt?.split(/\r?\n/, 1)[0]?.trim() ?? "";
-	const model = /(?:^|\s)(?:--model|-m)(?:\s+|=)["']?([\w.:-]+)/.exec(args)?.[1] ?? "";
-	const effort = effortOfModel(model) || (/(?:^|\s)--effort(?:\s+|=)["']?([a-z]+)/.exec(args)?.[1] ?? "");
+	// Its own options: not those a prompt talks about, nor another command's after it.
+	const options = args.replace(/"[^"]*\s[^"]*"|'[^']*\s[^']*'/g, '""').split(/&&|[;|\n]/, 1)[0]!;
+	const model = /(?:^|\s)(?:--model|-m)(?:\s+|=)["']?([\w.:-]+)/.exec(options)?.[1] ?? "";
+	const effort = effortOfModel(model) || (/(?:^|\s)--effort(?:\s+|=)["']?([a-z]+)/.exec(options)?.[1] ?? "");
 	return { title: firstLine ? firstLine.slice(0, AGY_TITLE_CHARS) : "Antigravity run", model, effort };
 }
 

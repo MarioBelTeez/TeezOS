@@ -502,6 +502,8 @@ export class EventConverter {
 
 	#result(message: Bag, sessionId: string): UiEvent[] {
 		this.#streamedText = false;
+		// A stopped turn leaves calls that never ran.
+		for (const [id, caller] of this.#callers) if (caller === null) this.#callers.delete(id);
 		const subtype = str(message["subtype"]);
 
 		if (subtype !== "success") {

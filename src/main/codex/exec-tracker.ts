@@ -552,7 +552,7 @@ export class ExecTracker {
 
 	#wake(run: Run, command: Command, call: ExecCall): void {
 		this.#closeTools(run);
-		Object.assign(run, { command, call, state: "running", startedAt: command.startedAt, durationMs: null, background: this.#inBackground(command), guess: null, over: false, resumes: 0, gate: gateOf(command, call), begun: false, again: false, polls: 0 });
+		Object.assign(run, { command, call, state: "running", startedAt: command.startedAt, durationMs: null, effort: "", background: this.#inBackground(command), guess: null, over: false, resumes: 0, gate: gateOf(command, call), begun: false, again: false, polls: 0 });
 		if (call.model) run.model = copied(call.model);
 		command.runs.push(run);
 		this.#runs.add(run);
