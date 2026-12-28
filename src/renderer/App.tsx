@@ -195,7 +195,7 @@ function Shell(): React.JSX.Element {
 				// Closed chats are dropped by the chats store; their late events are dropped here too.
 				if (chat) {
 					useAgentTree.getState().apply(
-						{ chatId: chat.chatId, title: chat.byLead ? `TeezAI › ${chat.title}` : chat.title, agent: chat.agent, model: chat.model || (chat.agent === "claude" ? "opus" : "") },
+						{ chatId: chat.chatId, title: chat.byLead ? `TeezAI › ${chat.title}` : chat.title, agent: chat.agent, model: chat.model || chat.sessionModel || (chat.agent === "claude" ? "opus" : "") },
 						event,
 					);
 				}
