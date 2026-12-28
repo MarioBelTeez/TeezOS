@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_CHARACTERS } from "../../../shared/agent-characters.ts";
 import { castFor } from "./cast.ts";
 import { ATLAS } from "./atlas.ts";
-import { eventsBetween } from "./events.ts";
+import { eventsBetween, isDelegation } from "./events.ts";
 import type { Member } from "./members.ts";
 import { randomFrom } from "./motion.ts";
 import { Show } from "./show.ts";
@@ -51,6 +51,20 @@ describe("events between looks", () => {
 		]);
 		expect(eventsBetween(after, [member("root", { status: "done", endedAt: 300 }), ...after.slice(1)], fresh).at(-1)?.type).toBe("workflow.completed");
 	});
+});
+
+it("treats starting a Codex run as handing work over", () => {
+	expect(isDelegation({ text: "Codex: Review the change", seq: 0, at: 1 })).toBe(true);
+	expect(isDelegation({ text: "Bash: codex exec", seq: 0, at: 1 })).toBe(false);
+});
+
+it("draws a Codex run whose model is not known yet as Codex, not as an unknown model", () => {
+	const show = new Show(ATLAS, randomFrom(9));
+	const spots = new Map([["root", { x: 160, y: 90 }], ["a", { x: 40, y: 90 }]]);
+	show.update([root, member("a", { kind: "codex", model: "" })], new Set(), [], spots, 0, 100);
+	expect(show.actors.get("a")?.cast).toBe("sprocket");
+	show.update([root, member("a", { kind: "codex", model: "gpt-6.3-astra" })], new Set(), [], spots, 10, 110);
+	expect(show.actors.get("a")?.cast).toBe("astra");
 });
 
 function stage() {

@@ -6,13 +6,14 @@ import { summarize } from "../chat/summarize.ts";
  * already receives and the automation runs it polls. Every open chat that
  * has worked is a root; a Claude `Agent`/`Task` call is a subagent under it
  * (and a subagent's own calls are that subagent's steps); a shell call that
- * runs `agy` is an Antigravity node; a run on the server is a root of its own.
+ * runs `agy` is an Antigravity node; a `codex exec` run is a Codex node, told by
+ * the log it writes; a run on the server is a root of its own.
  *
  * Events arrive once per token while a chat streams, so anything that does
  * not change the tree returns the very same object: no allocation, no render.
  */
 
-export type AgentNodeKind = "chat" | "subagent" | "antigravity" | "automation";
+export type AgentNodeKind = "chat" | "subagent" | "antigravity" | "codex" | "automation";
 export type AgentStatus = "running" | "done" | "failed" | "cancelled";
 /** `seq` counts up per node and survives the 200-step cap, so a list can key on it. */
 export type AgentStep = { readonly at: number; readonly text: string; readonly seq: number };
@@ -59,6 +60,8 @@ const MAX_DEPTH = 64;
 export const chatRootId = (chatId: string): string => `chat:${chatId}`;
 const toolId = (toolUseId: string): string => `tool:${toolUseId}`;
 const runId = (id: string): string => `run:${id}`;
+/** An agent a shell command runs; `run:` is the server's. */
+const agentRunId = (id: string): string => `run-agent:${id}`;
 
 /**
  * `agy` (or `agy.exe`, by path or the PowerShell call operator) in command
@@ -265,6 +268,68 @@ function toolStart(tree: AgentTree, meta: ChatMeta, event: Extract<UiEvent, { ki
 	return put(next, { ...logged, activeTools: { ...parent.activeTools, [id]: event.name } });
 }
 
+/**
+ * An agent run as its own log tells it, whole each time. It never restarts the
+ * chat's root: a background run goes on, and ends, after its turn.
+ */
+function agentRun(tree: AgentTree, meta: ChatMeta, event: Extract<UiEvent, { kind: "agent-run" }>, now: number): AgentTree {
+	const id = agentRunId(event.runId);
+	const { model, startedAt, background, state: status } = event;
+	const title = oneLine(event.title) || "Codex run";
+	const running = status === "running";
+	const durationMs = running ? undefined : event.durationMs;
+	const known = tree.nodes[id];
+	if (known) {
+		if (
+			known.status === status &&
+			known.title === title &&
+			known.model === model &&
+			known.startedAt === startedAt &&
+			known.background === background &&
+			known.durationMs === durationMs
+		) {
+			return tree;
+		}
+		const next = { ...known, title, model, status, startedAt, background, durationMs };
+		if (!running) return put(tree, { ...next, endedAt: known.startedAt === startedAt ? (known.endedAt ?? now) : now, activeTools: {} });
+		// Resumed, or still alive after its turn was stopped: its log goes on.
+		return put(tree, known.status === "running" ? next : { ...next, endedAt: null, current: "" });
+	}
+
+	const rootId = chatRootId(meta.chatId);
+	let next = tree;
+	if (!next.nodes[rootId]) {
+		// Only the phone's server gets here, restarted while a run went on: whether the chat works too is not known from this.
+		if (!running) return tree;
+		next = put(next, { ...newNode(rootId, null, "chat", meta.title, meta.model, now), status: "done", endedAt: now });
+	}
+	const parentKey = event.parentToolUseId ? toolId(event.parentToolUseId) : rootId;
+	const parent = next.nodes[parentKey] ?? next.nodes[rootId];
+	if (!parent) return tree;
+	next = put(next, withStep(parent, `Codex: ${title}`, now));
+	return put(next, { ...newNode(id, parent.id, "codex", title, model, startedAt), status, background, durationMs, endedAt: running ? null : now });
+}
+
+function agentRunStep(tree: AgentTree, event: Extract<UiEvent, { kind: "agent-run-step" }>, now: number): AgentTree {
+	const node = tree.nodes[agentRunId(event.runId)];
+	if (!node || node.status !== "running") return tree;
+	const step = event.step;
+	if (step.type === "says") {
+		const text = oneLine(step.text).slice(0, SAYS_CHARS);
+		return text ? put(tree, withStep(node, `says: ${text}`, now)) : tree;
+	}
+	const id = toolId(step.id);
+	if (step.type === "tool-start") {
+		if (node.activeTools?.[id]) return tree;
+		const summary = oneLine(summarize(step.input));
+		return put(tree, { ...withStep(node, summary ? `${step.name}: ${summary}` : step.name, now), activeTools: { ...node.activeTools, [id]: step.name } });
+	}
+	if (!node.activeTools?.[id]) return tree;
+	const activeTools = { ...node.activeTools };
+	delete activeTools[id];
+	return put(tree, { ...node, activeTools });
+}
+
 export function applyChatEvent(tree: AgentTree, meta: ChatMeta, event: UiEvent, now: number): AgentTree {
 	switch (event.kind) {
 		case "text-delta":
@@ -302,6 +367,10 @@ export function applyChatEvent(tree: AgentTree, meta: ChatMeta, event: UiEvent, 
 			const text = oneLine(event.text).slice(0, SAYS_CHARS);
 			return node && text ? put(tree, withStep(node, `says: ${text}`, now)) : tree;
 		}
+		case "agent-run":
+			return agentRun(tree, meta, event, now);
+		case "agent-run-step":
+			return agentRunStep(tree, event, now);
 		// A turn's end is a natural moment to let go of what finished long ago.
 		case "turn-end":
 			return endTurn(tree, meta.chatId, "done", now, event.durationMs);
