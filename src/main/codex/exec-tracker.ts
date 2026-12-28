@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { open, readFile, readdir, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type { AgentRunStep, TaskEnd, UiEvent } from "../claude/events.ts";
 import { codexRollouts } from "../sessions/transcript-file.ts";
 import { parseExecCommand, type ExecCall } from "./exec-command.ts";
@@ -15,49 +15,52 @@ import { RolloutReader, type RolloutItem } from "./rollout.ts";
  * it does to a log of its own, so each command's log is found, read as it
  * grows, and told as `agent-run` / `agent-run-step` events among the chat's own.
  *
- * Nothing names the log a command opened: it is told by its time, folder, model
- * and above all its prompt. Where those leave a doubt no log is taken: a run
- * without steps is better than one showing another agent's.
+ * Nothing names the log a command opened, and the user's own terminal writes
+ * its logs in the same place. So a log is taken on proof: its prompt is the
+ * command's. Where that leaves a doubt no log is taken: a run without steps is
+ * better than one showing another agent's.
  *
- * Polling is async. Only a command's end reads synchronously, and only what is
- * new, so that the run's end can go out before the event that ends the command.
+ * Reading is async, except when a command ends: then what is new in the logs
+ * its runs own is read at once, so that a run's end goes out before the event
+ * that ends its command.
  */
 
 const POLL_MS = 500;
-/** A log may look this much older than the command that opened it. */
-const SLACK_MS = 2000;
-/** A log that still shows no prompt after this long is judged without it. */
+/** The chat tells of a command before the shell runs it: its log is younger, but for the clock's grain. */
+const SLACK_MS = 250;
+/** A log that still shows no prompt after this long may have none (a review). */
 const NO_PROMPT_MS = 10_000;
-/** How long a run is watched for signs of life after its command ended. */
+/** Without proof, only a log opened this soon after the command can be its own. */
+const SOON_MS = 10_000;
+/** How long a run is watched for a log or signs of life after its command ended. */
 const AFTERLIFE_MS = 60_000;
 /** Lines written this soon after a kill are its last breath, not life. */
 const LAST_BREATH_MS = 5000;
-/** A run with no command to tell its end is over after this long without a line. */
+/** When a command may have left its run working: how long a silence says it did not. */
+const GRACE_MS = 5000;
+/** A run its command left behind is over after this long without a line. */
 const SILENT_MS = 30 * 60_000;
 const CHUNK = 64 * 1024;
-/** The most a command's end reads synchronously: the tail holds the end. */
-const MAX_SYNC = 4 * 1024 * 1024;
+/** The most one event may read synchronously, over all its logs: their tails hold the end. */
+const MAX_SYNC = 2 * 1024 * 1024;
 const MAX_PROMPT_FILE = 1024 * 1024;
-/** Shorter prompts are too alike to be compared by their letters only. */
+/** Fewer letters than this prove nothing, unless they are the whole prompt. */
 const MIN_LETTERS = 12;
 const MAX_LAST_LOOKUP = 100;
+/** Finished runs a chat remembers, for a resume. */
+const MAX_FINISHED = 200;
 
 const SHELLS = new Set(["Bash", "PowerShell", "run_command"]);
 const ROLLOUT = /^rollout-(\d{4})-(\d\d)-(\d\d)T(\d\d)-(\d\d)-(\d\d)-([0-9a-f-]{36})\.jsonl$/i;
 const WINDOWS = process.platform === "win32";
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
+/** A copy of its own: a slice would keep the whole text it was cut from in memory. */
+const copied = (value: string): string => Buffer.from(value, "utf8").toString("utf8");
 const firstLine = (value: string): string => {
 	const line = value.trim().split(/\r?\n/, 1)[0]!.trim();
-	return line.length > 60 ? `${line.slice(0, 59)}…` : line;
+	return copied(line.length > 60 ? `${line.slice(0, 59)}…` : line);
 };
-
-/** A Codex chat names the shell with each command (`"…\\pwsh.exe" -Command '…'`): what that shell is given. */
-function unwrapped(command: string): string {
-	const match = /^\s*(?:"[^"\n]*?(?:pwsh|powershell|bash|zsh|sh)(?:\.exe)?"|[^\s"']*?(?:pwsh|powershell|bash|zsh|sh)(?:\.exe)?)\s+(?:-(?:NoProfile|NoLogo|NonInteractive)\s+)*-(?:Command|c|lc)\s+(?:'([\s\S]*)'|"([\s\S]*)")\s*$/i.exec(command);
-	if (!match) return command;
-	return match[1]?.replaceAll("'\\''", "'") ?? match[2]!.replace(/\\(["\\$`])/g, "$1");
-}
 
 /** A path as this system writes it: Git Bash has its own `/c/`, `/tmp` and `~`. */
 function nativePath(path: string): string {
@@ -70,29 +73,35 @@ function folderKey(path: string): string {
 	const full = resolve(path.replace(/^\\\\\?\\/, ""));
 	return WINDOWS ? full.toLowerCase() : full;
 }
+/** Names a folder by itself, in words that can be compared: not a `~1` short name or a Git Bash mount. */
+const isPlace = (path: string): boolean => isAbsolute(path) && !/~\d/.test(path) && !(WINDOWS && /^[\\/](?![\\/])/.test(path));
 
 /** A prompt to compare: as written, and by its letters only, since shells change quotes, spaces and accents on the way. */
 type Prompt = { readonly exact: string; readonly letters: string };
-const promptOf = (value: string): Prompt => ({
-	exact: value.replace(/\s+/g, " ").trim(),
-	letters: value.replace(/[^a-z0-9]+/gi, "").toLowerCase(),
-});
+const lettersOf = (value: string): string => value.replace(/[^a-z0-9]+/gi, "").toLowerCase();
+const promptOf = (value: string): Prompt => ({ exact: value.replace(/\s+/g, " ").trim(), letters: lettersOf(value) });
+const samePrompt = (a: Prompt, b: Prompt): boolean => a.exact === b.exact || (a.letters.length >= MIN_LETTERS && a.letters === b.letters);
 
-/** How surely a log is a call's. */
-const NO = 0;
-/** Nothing speaks against it, and it ran in the chat's own folder. */
-const LIKELY = 1;
-/** Its prompt is in the command, or in a file the command names. */
-const COMMAND = 2;
-const LETTERS = 3;
-const EXACT = 4;
-
-function samePrompt(own: Prompt, log: Prompt): number {
-	// Given a prompt and piped text, Codex puts the text after it as <stdin>.
-	if (own.exact === log.exact || log.exact.startsWith(`${own.exact} <stdin>`)) return EXACT;
-	if (own.letters.length < MIN_LETTERS) return NO;
-	return own.letters === log.letters || log.letters.startsWith(`${own.letters}stdin`) ? LETTERS : NO;
+/** What Codex was piped besides its prompt, which it writes after that as `<stdin>`; null when the log's prompt is not that. */
+function pipedAfter(own: Prompt, log: Prompt): Prompt | null {
+	if (log.exact.startsWith(`${own.exact} <stdin>`)) {
+		const exact = log.exact.slice(own.exact.length + 8).replace(/<\/stdin>$/, "").trim();
+		return { exact, letters: lettersOf(exact) };
+	}
+	if (own.letters.length < MIN_LETTERS || !log.letters.startsWith(`${own.letters}stdin`)) return null;
+	const letters = log.letters.slice(own.letters.length + 5).replace(/stdin$/, "");
+	return { exact: letters, letters };
 }
+
+/** How a log was proved to be a call's. */
+type Proof = {
+	/** 3 the prompt as written, 2 its letters, 1 found in the command, or the command's words in it. */
+	readonly level: number;
+	/** All of the prompt is known and the same: only a twin of the call could have it too. */
+	readonly whole: boolean;
+	/** It is what the prompt file held when the command started, not what was written there since. */
+	readonly first: boolean;
+};
 
 /** When a session began: its id is a UUIDv7, whose first 48 bits are the time; else the file's name, in local time. */
 function createdAt(name: string): { readonly id: string; readonly at: number } | null {
@@ -112,6 +121,7 @@ class Tail {
 	constructor(readonly path: string) {}
 
 	async read(take: (line: string) => void, more: () => boolean): Promise<void> {
+		if (!more()) return;
 		const file = await open(this.path, "r");
 		try {
 			while (more()) {
@@ -127,20 +137,22 @@ class Tail {
 		}
 	}
 
-	readSync(take: (line: string) => void): void {
+	/** Read the rest at once, or its last `most` bytes. */
+	readSync(take: (line: string) => void, most: number): void {
 		const file = openSync(this.path, "r");
 		try {
 			const size = fstatSync(file).size;
-			if (size - this.#offset > MAX_SYNC) {
+			if (size - this.#offset > most) {
 				// The line this lands in is broken, and the reader skips it.
 				this.#partial = [];
-				this.#offset = size - MAX_SYNC;
+				this.#offset = size - most;
 			}
-			for (;;) {
-				const buffer = Buffer.allocUnsafe(CHUNK);
-				const count = readSync(file, buffer, 0, CHUNK, this.#offset);
+			while (this.#offset < size) {
+				const wanted = Math.min(CHUNK, size - this.#offset);
+				const buffer = Buffer.allocUnsafe(wanted);
+				const count = readSync(file, buffer, 0, wanted, this.#offset);
+				if (count === 0) return;
 				this.#lines(buffer.subarray(0, count), take);
-				if (count < CHUNK) return;
 			}
 		} finally {
 			closeSync(file);
@@ -149,6 +161,11 @@ class Tail {
 
 	skipToEnd(): void {
 		this.#offset = Math.max(this.#offset, statSync(this.path).size);
+		this.#partial = [];
+	}
+
+	/** Let go of a half line that will not be finished. */
+	rest(): void {
 		this.#partial = [];
 	}
 
@@ -170,7 +187,7 @@ type Log = {
 	readonly id: string;
 	readonly created: number;
 	readonly tail: Tail;
-	reader: RolloutReader;
+	reader: RolloutReader | null;
 	run: Run | null;
 	kept: RolloutItem[];
 	/** Null until its first line is read. */
@@ -180,11 +197,17 @@ type Log = {
 	prompt: Prompt | null;
 	/** It works, or ended: no prompt line is to come. */
 	begun: boolean;
-	ended: boolean;
 	polls: number;
 	/** The prompt files were read since its prompt was known. */
 	compared: boolean;
+	/** Two commands could have opened it, and nothing tells which: neither takes it without proof. */
+	contested: boolean;
+	/** Another chat resumed the session: what is written now is that one's. */
+	lost: boolean;
 };
+
+/** Whether a command that ended well can have left its run working (`codex exec … &`). */
+type Leaves = "no" | "maybe" | "yes";
 
 type Command = {
 	readonly chat: Chat;
@@ -192,22 +215,31 @@ type Command = {
 	readonly sessionId: string;
 	readonly parent: string | null;
 	readonly startedAt: number;
-	/** Where the shell most likely is: the command's own folder, else the chat's. */
+	/** The turn of the chat it was started in. */
+	readonly turn: number;
+	/** Where the shell is: as the event says, else the chat's folder, which is a guess. */
 	readonly folder: string;
+	/** The event named the folder, and the command does not leave it in a way that could not be read. */
+	readonly settledIn: boolean;
 	readonly title: string;
-	readonly letters: string;
-	readonly calls: readonly ExecCall[];
 	/** It may start more agents than `calls` says. */
 	readonly open: boolean;
-	/** The prompts written in the command. */
-	readonly inline: ReadonlyMap<ExecCall, Prompt>;
-	/** Files it names that may hold a prompt (`"$(cat x.md)"`), for the calls whose prompt is not known. */
-	readonly hints: readonly string[];
-	/** What was read in each file the command names, by its name there. */
+	readonly leaves: Leaves;
+	calls: readonly ExecCall[];
+	/** The rest serves to know its logs by, and is dropped once none is looked for. */
+	letters: string;
+	readonly inline: Map<ExecCall, Prompt>;
+	/** The fixed words of a prompt with variables in it, by their letters. */
+	readonly parts: Map<ExecCall, readonly string[]>;
+	/** Files it names that may hold a prompt: `"$(cat x.md)"`. */
+	hints: readonly string[];
+	/** What was read in each file the command names, by its name there, oldest first. */
 	readonly files: Map<string, Prompt[]>;
 	runs: Run[];
 	count: number;
 	background: boolean;
+	/** Its turn ended and it did not. */
+	outlived: boolean;
 	over: boolean;
 };
 
@@ -228,8 +260,13 @@ type Run = {
 	log: Log | null;
 	/** Set when the command's end stood in for the run's own: `from` is when a new line means it lives. */
 	guess: { readonly at: number; readonly from: number } | null;
-	/** Its command is over. */
+	/** Its command is over, since then. */
 	over: boolean;
+	overAt: number;
+	/** Once over: the silence after which it is let go, or first called ended. */
+	patience: number;
+	/** How many times its own command still resumes it. */
+	resumes: number;
 	/** The turn was stopped: what it does next must first say it still runs. */
 	again: boolean;
 	polls: number;
@@ -241,9 +278,12 @@ type Chat = {
 	readonly cwd: string;
 	readonly onEvent: (event: UiEvent) => void;
 	readonly commands: Map<string, Command>;
-	readonly runs: Run[];
+	runs: Run[];
 	/** Subagents and other tasks, to know which work on after the turn. */
 	readonly tasks: Map<string, { readonly parent: string | null; background: boolean }>;
+	turn: number;
+	/** Runs the event now being forwarded closes in the tree, though they work on. */
+	surviving: Run[];
 	disposed: boolean;
 };
 
@@ -259,8 +299,8 @@ export class ExecTracker {
 	readonly #runs = new Set<Run>();
 	/** Logs that may be some run's, by path. */
 	readonly #logs = new Map<string, Log>();
-	/** Logs that are a run's, and those that never can be. */
-	readonly #claimed = new Set<string>();
+	/** Logs that are a run's, and those that never can be, with when they were opened. */
+	readonly #claimed = new Map<string, number>();
 	#timer: ReturnType<typeof setTimeout> | null = null;
 	#polling = false;
 
@@ -272,7 +312,7 @@ export class ExecTracker {
 
 	/** Wraps one chat's events: pass each through `push`; `dispose` when the chat closes. */
 	chat(options: { readonly cwd: string; readonly onEvent: (event: UiEvent) => void }): ExecTrackerChat {
-		const chat: Chat = { cwd: options.cwd, onEvent: options.onEvent, commands: new Map(), runs: [], tasks: new Map(), disposed: false };
+		const chat: Chat = { cwd: options.cwd, onEvent: options.onEvent, commands: new Map(), runs: [], tasks: new Map(), turn: 0, surviving: [], disposed: false };
 		this.#chats.add(chat);
 		const safely = (work: () => void): void => {
 			if (chat.disposed) return;
@@ -292,7 +332,9 @@ export class ExecTracker {
 				chat.disposed = true;
 				this.#chats.delete(chat);
 				for (const run of chat.runs) this.#runs.delete(run);
+				chat.runs = [];
 				chat.commands.clear();
+				if (this.#seekers().length === 0) this.#logs.clear();
 				if (this.#idle() && this.#timer) {
 					clearTimeout(this.#timer);
 					this.#timer = null;
@@ -301,14 +343,20 @@ export class ExecTracker {
 		};
 	}
 
-	/** What must be known before the chat's event: how the runs it ends ended. */
+	/** What must be told before the chat's event: how the runs it ends ended, and which ones work on. */
 	#before(chat: Chat, event: UiEvent): void {
 		if (event.kind === "tool-end" && !event.launched) {
 			this.#ended(chat, event.toolUseId, event.isError ? "failed" : "done");
 		} else if (event.kind === "task-state" && event.state !== "running") {
 			this.#ended(chat, event.toolUseId, event.state);
-		} else if (event.kind === "turn-cancelled" || event.kind === "run-error") {
+		} else if (event.kind === "turn-end") {
+			// Codex lets a command go on after the turn that started it.
+			for (const command of chat.commands.values()) command.outlived = true;
+			this.#tellBackground(chat);
+			chat.turn += 1;
+		} else if (isStop(event)) {
 			this.#stopped(chat);
+			chat.turn += 1;
 		}
 	}
 
@@ -320,39 +368,55 @@ export class ExecTracker {
 			const command = chat.commands.get(event.toolUseId);
 			if (command) command.background = true;
 			else chat.tasks.set(event.toolUseId, { parent: chat.tasks.get(event.toolUseId)?.parent ?? null, background: true });
-			for (const run of chat.runs) {
-				if (run.over || run.state !== "running" || !this.#inBackground(run.command)) continue;
-				run.background = true;
-				this.#send(run);
-			}
+			this.#tellBackground(chat);
+		}
+		for (const run of chat.surviving.splice(0)) {
+			run.again = false;
+			run.sent = "";
+			this.#send(run);
+		}
+	}
+
+	#tellBackground(chat: Chat): void {
+		for (const run of chat.runs) {
+			if (run.over || run.state !== "running" || !this.#inBackground(run.command)) continue;
+			run.background = true;
+			this.#send(run);
 		}
 	}
 
 	#started(chat: Chat, event: Extract<UiEvent, { kind: "tool-start" }>): void {
-		const source = unwrapped(text(event.input["command"]) || text(event.input["CommandLine"]));
+		const source = text(event.input["command"]) || text(event.input["CommandLine"]);
 		// Most commands are not Codex's: do not parse those.
 		if (!/codex/i.test(source) || chat.commands.has(event.toolUseId)) return;
 		const parsed = parseExecCommand(source);
 		if (!parsed) return;
 		const { calls } = parsed;
-		const unknown = calls.some((call) => call.prompt === null && call.promptFile === null);
+		const unknown = calls.some((call) => call.kind === "review" || (call.prompt === null && call.promptFile === null));
+		const told = nativePath(text(event.input["cwd"]) || text(event.input["Cwd"]));
 		const command: Command = {
 			chat,
 			toolUseId: event.toolUseId,
 			sessionId: event.sessionId,
 			parent: event.parentToolUseId,
 			startedAt: this.#now(),
-			folder: nativePath(text(event.input["cwd"]) || text(event.input["Cwd"]) || chat.cwd),
+			turn: chat.turn,
+			folder: told ? resolve(chat.cwd, told) : chat.cwd,
+			settledIn: isPlace(told) && !movesUnread(source, calls),
 			title: firstLine(text(event.input["description"]) || text(event.input["toolSummary"])),
-			letters: unknown ? promptOf(source).letters : "",
-			calls,
 			open: parsed.open,
-			inline: new Map(calls.flatMap((call) => (call.prompt?.trim() ? [[call, promptOf(call.prompt)] as const] : []))),
-			hints: unknown ? promptFiles(source) : [],
+			leaves: leavesRunning(source),
+			calls,
+			letters: unknown ? lettersOf(source) : "",
+			// A review's prompt is written by Codex.
+			inline: new Map(calls.flatMap((call) => (call.kind !== "review" && call.prompt?.trim() ? [[call, promptOf(call.prompt)] as const] : []))),
+			parts: new Map(calls.flatMap((call) => (call.promptParts ? [[call, call.promptParts.map(lettersOf).filter(Boolean)] as const] : []))),
+			hints: unknown || source.includes("|") ? promptFiles(source) : [],
 			files: new Map(),
 			runs: [],
 			count: 0,
 			background: false,
+			outlived: false,
 			over: false,
 		};
 		chat.commands.set(event.toolUseId, command);
@@ -360,6 +424,7 @@ export class ExecTracker {
 		// A log judged for others may be this command's.
 		for (const log of this.#logs.values()) log.compared = false;
 		void this.#loadFiles(command, []);
+		this.#forget(command);
 		this.#schedule();
 	}
 
@@ -369,29 +434,37 @@ export class ExecTracker {
 			return;
 		}
 		// `codex exec a && codex exec resume --last b`: one agent, whose log simply goes on.
-		if (call.resumeLast && command.runs.some((run) => run.call.cwd === call.cwd)) return;
-		const known = this.#known(command, call);
-		if (known) {
-			this.#wake(known, command, call);
+		// Which of several it is, the log that goes on will tell.
+		const own = command.runs.filter((run) => (call.resumeId ? [run.log?.id, run.call.resumeId?.toLowerCase()].includes(call.resumeId.toLowerCase()) : run.call.cwd === call.cwd));
+		if (own.length > 0) {
+			for (const run of own) run.resumes = command.open ? Infinity : run.resumes + 1;
 			return;
 		}
-		const run = this.#newRun(command, call);
-		this.#send(run);
-		void this.#findSession(run, command, call).catch(() => undefined);
+		const known = this.#known(command, call);
+		if (known?.command === command) {
+			known.resumes += 1;
+		} else if (known) {
+			this.#wake(known, command, call);
+		} else {
+			const run = this.#newRun(command, call);
+			this.#send(run);
+			void this.#findSession(run, command, call).catch(() => undefined);
+		}
 	}
 
 	#newRun(command: Command, call: ExecCall): Run {
+		const { chat } = command;
 		const base = command.title || firstLine(call.prompt ?? "");
 		command.count += 1;
 		const run: Run = {
 			id: `codex-${randomUUID()}`,
-			chat: command.chat,
+			chat,
 			parent: command.parent,
 			command,
 			call,
 			title: (base || "Codex run") + (command.count > 1 ? ` (${command.count})` : ""),
 			named: base !== "",
-			model: call.model,
+			model: copied(call.model),
 			state: "running",
 			startedAt: command.startedAt,
 			durationMs: null,
@@ -399,14 +472,26 @@ export class ExecTracker {
 			log: null,
 			guess: null,
 			over: false,
+			overAt: 0,
+			patience: AFTERLIFE_MS,
+			resumes: 0,
 			again: false,
 			polls: 0,
 			tools: new Set(),
 			sent: "",
 		};
 		command.runs.push(run);
-		command.chat.runs.push(run);
+		chat.runs.push(run);
 		this.#runs.add(run);
+		let spare = chat.runs.filter((each) => each.over && each.state !== "running").length - MAX_FINISHED;
+		if (spare > 0) {
+			chat.runs = chat.runs.filter((each) => {
+				if (spare <= 0 || !each.over || each.state === "running") return true;
+				spare -= 1;
+				this.#letGo(each);
+				return false;
+			});
+		}
 		return run;
 	}
 
@@ -421,13 +506,14 @@ export class ExecTracker {
 
 	#wake(run: Run, command: Command, call: ExecCall): void {
 		this.#closeTools(run);
-		Object.assign(run, { command, call, state: "running", startedAt: command.startedAt, durationMs: null, background: this.#inBackground(command), guess: null, over: false, again: false, polls: 0 });
-		if (call.model) run.model = call.model;
-		if (!command.runs.includes(run)) command.runs.push(run);
+		Object.assign(run, { command, call, state: "running", startedAt: command.startedAt, durationMs: null, background: this.#inBackground(command), guess: null, over: false, resumes: 0, again: false, polls: 0 });
+		if (call.model) run.model = copied(call.model);
+		command.runs.push(run);
 		this.#runs.add(run);
 		const log = run.log;
 		if (log) {
-			log.reader = new RolloutReader();
+			log.reader = null;
+			this.#own(run, log);
 			try {
 				log.tail.skipToEnd();
 			} catch {
@@ -437,32 +523,41 @@ export class ExecTracker {
 		this.#send(run);
 	}
 
+	/** A session is one run's at a time: the last to resume it. */
+	#own(run: Run, log: Log): void {
+		for (const chat of this.#chats) for (const other of chat.runs) if (other !== run && other.log?.id === log.id) other.log.lost = true;
+		log.lost = false;
+		log.run = run;
+		run.log = log;
+	}
+
 	/** The log of a session this chat did not start, from its present end. */
 	async #findSession(run: Run, command: Command, call: ExecCall): Promise<void> {
-		const folder = folderKey(folderOf(command, call));
+		const folder = folderOf(command, call);
 		let looked = 0;
 		for await (const path of codexRollouts(this.#root)) {
 			const made = createdAt(basename(path));
 			if (!made) continue;
-			const log = newLog(path, made.id, made.at);
+			const log = newLog(path, made);
 			if (call.resumeId) {
 				if (made.id !== call.resumeId.toLowerCase()) continue;
 			} else {
 				if (!call.resumeLast || ++looked > MAX_LAST_LOOKUP) return;
 				await log.tail.read((line) => this.#take(log, line), () => log.exec === null).catch(() => undefined);
-				if (!log.cwd || folderKey(log.cwd) !== folder) continue;
+				if (!log.cwd || folderKey(log.cwd) !== folderKey(folder)) continue;
 			}
 			if (run.log || run.over || run.command !== command || run.chat.disposed) return;
 			log.tail.skipToEnd();
-			Object.assign(log, { reader: new RolloutReader(), kept: [], cwd: log.cwd || folder, run });
-			this.#claimed.add(path);
-			run.log = log;
+			Object.assign(log, { reader: null, kept: [], cwd: log.cwd || folder });
+			this.#claimed.set(path, made.at);
+			this.#logs.delete(path);
+			this.#own(run, log);
 			return;
 		}
 	}
 
 	#inBackground(command: Command): boolean {
-		if (command.background) return true;
+		if (command.background || command.outlived) return true;
 		const seen = new Set<string>();
 		for (let id = command.parent; id && !seen.has(id); ) {
 			seen.add(id);
@@ -477,84 +572,92 @@ export class ExecTracker {
 	#ended(chat: Chat, toolUseId: string, result: TaskEnd): void {
 		const command = chat.commands.get(toolUseId);
 		if (command) {
-			this.#finish(command, result);
+			this.#finish([command], result);
 			return;
 		}
-		// A subagent's commands in the background tell their own end.
 		const under = (id: string | null, depth = 0): boolean => id !== null && depth < 20 && (id === toolUseId || under(chat.tasks.get(id)?.parent ?? null, depth + 1));
-		for (const each of [...chat.commands.values()]) if (!each.background && under(each.parent)) this.#finish(each, result);
-		chat.tasks.delete(toolUseId);
+		// A subagent's commands in the background tell their own end.
+		this.#finish([...chat.commands.values()].filter((each) => !each.background && under(each.parent)), result);
+		chat.surviving = chat.runs.filter((run) => run.state === "running" && under(run.parent));
+		for (const run of chat.surviving) run.again = true;
+		// What is above them must stay known while they work.
+		if (chat.surviving.length === 0) chat.tasks.delete(toolUseId);
 	}
 
 	/** Stop, or the turn failed: its own runs are over, those in the background may work on. */
 	#stopped(chat: Chat): void {
-		for (const command of [...chat.commands.values()]) if (!this.#inBackground(command)) this.#finish(command, "cancelled");
+		this.#finish([...chat.commands.values()].filter((command) => !this.#inBackground(command)), "cancelled");
 		const now = this.#now();
 		for (const run of chat.runs) {
 			if (run.state === "running") run.again = true;
 			// Stop ends the command with an error first, which looked like a failure.
-			else if (run.state === "failed" && run.guess && !run.background && now - run.guess.at < LAST_BREATH_MS) {
+			else if (run.state === "failed" && run.guess && !run.background && run.command.turn === chat.turn && now - run.guess.at < LAST_BREATH_MS) {
 				run.state = "cancelled";
 				this.#send(run);
 			}
 		}
 	}
 
-	#finish(command: Command, result: TaskEnd): void {
-		command.over = true;
-		command.chat.commands.delete(command.toolUseId);
-		const runs = command.runs.filter((run) => run.command === command);
-		try {
-			if (runs.some(isLooking)) this.#lookNow(command, runs);
-			for (const run of runs) if (run.log) run.log.tail.readSync((line) => this.#take(run.log!, line));
-		} catch {
-			// What was read until now decides.
-		}
-		for (const run of command.runs.filter((each) => each.command === command)) {
-			run.over = true;
-			run.polls = 0;
-			if (run.state === "running") {
-				const now = this.#now();
-				// A command that ended well may have left it working; one that was stopped did not mean to.
-				run.guess = { at: now, from: result === "done" ? now : now + LAST_BREATH_MS };
-				run.state = run.log && result === "done" ? "failed" : result;
-				this.#closeTools(run);
-				this.#send(run);
+	#finish(commands: readonly Command[], result: TaskEnd): void {
+		const runs = commands.flatMap((command) => command.runs.filter((run) => run.command === command));
+		const owned = runs.flatMap((run) => (run.log && !run.log.lost ? [run.log] : []));
+		for (const log of owned) {
+			try {
+				log.tail.readSync((line) => this.#take(log, line), Math.floor(MAX_SYNC / owned.length));
+			} catch {
+				// What was read until now decides.
 			}
-			if (!run.guess || (!run.log && (result !== "done" || run.call.kind === "resume"))) this.#runs.delete(run);
+		}
+		const now = this.#now();
+		for (const run of runs) {
+			const leaves = result === "done" ? run.command.leaves : "no";
+			Object.assign(run, { over: true, overAt: now, polls: 0, patience: AFTERLIFE_MS });
+			if (run.state === "running") {
+				if (leaves === "no") this.#guess(run, result === "done" && isFollowed(run) ? "failed" : result, result === "done" ? now : now + LAST_BREATH_MS);
+				else {
+					run.background = true;
+					run.patience = leaves === "maybe" ? GRACE_MS : isFollowed(run) ? SILENT_MS : AFTERLIFE_MS;
+					this.#send(run);
+				}
+			}
+			if (!run.guess && run.state !== "running") this.#letGo(run);
+		}
+		for (const command of commands) {
+			command.over = true;
+			command.chat.commands.delete(command.toolUseId);
+			this.#forget(command);
 		}
 	}
 
-	/** The command is over and a run of it has no log yet: look once more, at once. */
-	#lookNow(command: Command, runs: readonly Run[]): void {
-		for (const dir of this.#days()) {
-			let names: string[];
-			try {
-				names = readdirSync(dir);
-			} catch {
-				continue;
-			}
-			this.#consider(dir, names);
+	/** Nothing told the run's own end: say what its command's end, or its silence, makes of it. */
+	#guess(run: Run, state: TaskEnd, from: number): void {
+		run.guess = { at: this.#now(), from };
+		run.state = state;
+		this.#closeTools(run);
+		this.#send(run);
+	}
+
+	/** Stop following a run. Kept is what a resume needs: whose log it is, and how far it was read. */
+	#letGo(run: Run): void {
+		this.#runs.delete(run);
+		run.call = NO_CALL;
+		run.tools.clear();
+		const log = run.log;
+		if (log) {
+			Object.assign(log, { reader: null, prompt: null, kept: [] });
+			log.tail.rest();
 		}
-		for (const log of this.#logs.values()) {
-			try {
-				if (!this.#settled(log) || !log.ended) log.tail.readSync((line) => this.#take(log, line));
-			} catch {
-				// Unreadable: as if it were not there.
-			}
-		}
-		for (const [name, path] of this.#filesOf(command, [...this.#logs.values()])) {
-			try {
-				if (statSync(path).size <= MAX_PROMPT_FILE) keepFile(command, name, readFileSync(path, "utf8"));
-			} catch {
-				// Not there: another way to tell must do.
-			}
-		}
-		this.#match();
-		// Several logs could be this command's, but only the one that ended with it is.
-		const waiting = runs.filter(isLooking);
-		const ended = [...this.#logs.values()].filter((log) => log.exec && log.ended && waiting.some((run) => this.#grade(run.command, run.call, log) === LIKELY));
-		if (ended.length <= waiting.length) ended.sort(byCreation).forEach((log, i) => this.#claim(waiting[i]!, log));
+		this.#forget(run.command);
+	}
+
+	/** Drop the texts of a command whose logs are all found, or no longer looked for. */
+	#forget(command: Command): void {
+		if ((command.open && !command.over) || command.runs.some((run) => run.command === command && this.#runs.has(run) && isLooking(run))) return;
+		for (const run of command.runs) if (run.command === command) run.call = { ...NO_CALL, kind: run.call.kind };
+		Object.assign(command, { calls: [], letters: "", hints: [] });
+		command.inline.clear();
+		command.parts.clear();
+		command.files.clear();
 	}
 
 	#idle(): boolean {
@@ -580,12 +683,11 @@ export class ExecTracker {
 
 	async #poll(): Promise<void> {
 		if (this.#seekers().length > 0) await this.#look();
-		else this.#logs.clear();
 
 		await Promise.all(
 			[...this.#runs].map(async (run) => {
 				const log = run.log;
-				if (log) await log.tail.read((line) => this.#take(log, line), () => !run.chat.disposed && this.#runs.has(run)).catch(() => undefined);
+				if (log) await log.tail.read((line) => this.#take(log, line), () => !log.lost && this.#runs.has(run)).catch(() => undefined);
 			}),
 		);
 
@@ -593,24 +695,35 @@ export class ExecTracker {
 		for (const run of this.#runs) {
 			if (!run.over) continue;
 			run.polls += 1;
-			const silent = run.polls * this.#pollMs;
-			if (run.state === "running" && silent > SILENT_MS) {
+			// Its log was found after all, and has no end.
+			if (run.guess && run.state === "done" && isFollowed(run)) {
 				run.state = "failed";
 				this.#closeTools(run);
 				this.#send(run);
-				this.#runs.delete(run);
-			} else if (run.state !== "running" && (!run.guess || silent > AFTERLIFE_MS)) this.#runs.delete(run);
+			}
+			if (run.state !== "running" && !run.guess) this.#letGo(run);
+			else if (run.polls * this.#pollMs > run.patience) {
+				if (run.state === "running") {
+					const gaveUp = run.patience === SILENT_MS;
+					this.#guess(run, run.log ? "failed" : "done", run.overAt);
+					Object.assign(run, { polls: 0, patience: run.log ? SILENT_MS : AFTERLIFE_MS });
+					if (gaveUp) this.#letGo(run);
+				} else this.#letGo(run);
+			}
 		}
+		if (this.#seekers().length === 0) this.#logs.clear();
 	}
 
 	/** Look for the logs of the runs that lack one. */
 	async #look(): Promise<void> {
+		// From before the folders are listed: a log made after that is not in the list.
+		const asOf = this.#now();
 		for (const dir of this.#days()) this.#consider(dir, await readdir(dir).catch(() => []));
 		await Promise.all(
 			[...this.#logs.values()].map(async (log) => {
 				log.polls += 1;
 				// Once it shows whose it is, the rest can wait for the run that takes it.
-				await log.tail.read((line) => this.#take(log, line), () => log.run === null && log.exec !== false && !this.#settled(log)).catch(() => undefined);
+				await log.tail.read((line) => this.#take(log, line), () => log.run === null && log.exec !== false && !log.prompt && !log.begun).catch(() => undefined);
 			}),
 		);
 		const fresh = [...this.#logs.values()].filter((log) => log.prompt && !log.compared);
@@ -618,7 +731,7 @@ export class ExecTracker {
 			for (const log of fresh) log.compared = true;
 			await Promise.all(this.#seekers().map((command) => this.#loadFiles(command, fresh)));
 		}
-		this.#match();
+		this.#match(asOf);
 	}
 
 	/** The commands that may still open a log. */
@@ -643,15 +756,12 @@ export class ExecTracker {
 	#consider(dir: string, names: readonly string[]): void {
 		const since = Math.min(...this.#seekers().map((command) => command.startedAt)) - SLACK_MS;
 		for (const [path, log] of this.#logs) if (log.created < since) this.#logs.delete(path);
+		for (const [path, created] of this.#claimed) if (created < since) this.#claimed.delete(path);
 		for (const name of names) {
 			const made = createdAt(name);
 			const path = join(dir, name);
-			if (made && made.at >= since && !this.#claimed.has(path) && !this.#logs.has(path)) this.#logs.set(path, newLog(path, made.id, made.at));
+			if (made && made.at >= since && !this.#claimed.has(path) && !this.#logs.has(path)) this.#logs.set(path, newLog(path, made));
 		}
-	}
-
-	#settled(log: Log): boolean {
-		return log.exec !== null && (log.prompt !== null || log.begun || log.polls * this.#pollMs > NO_PROMPT_MS);
 	}
 
 	/** The files whose text may be a prompt of this command, under each folder a relative name may mean. */
@@ -665,7 +775,11 @@ export class ExecTracker {
 		await Promise.all(
 			this.#filesOf(command, logs).map(async ([name, path]) => {
 				try {
-					if ((await stat(path)).size <= MAX_PROMPT_FILE) keepFile(command, name, await readFile(path, "utf8"));
+					if ((await stat(path)).size > MAX_PROMPT_FILE) return;
+					const prompt = promptOf((await readFile(path, "utf8")).replace(/^\uFEFF/, ""));
+					const kept = command.files.get(name) ?? [];
+					// The command may write the file itself: what it held before counts too.
+					if (command.calls.length > 0 && prompt.exact && !kept.some((each) => each.exact === prompt.exact)) command.files.set(name, [...kept, prompt]);
 				} catch {
 					// Not there, or not yet: the command may write it first.
 				}
@@ -677,68 +791,118 @@ export class ExecTracker {
 	#possible(command: Command, call: ExecCall, log: Log): boolean {
 		if (log.exec !== true || log.created < command.startedAt - SLACK_MS) return false;
 		if (call.model && log.model && call.model.toLowerCase() !== log.model.toLowerCase()) return false;
-		// A `~1` short name or a Git Bash mount cannot be compared.
-		if (!call.cwd || !log.cwd || /~\d/.test(call.cwd) || (WINDOWS && /^\/(?!tmp\b|[a-z](?:\/|$))/i.test(call.cwd))) return true;
-		return folderKey(folderOf(command, call)) === folderKey(log.cwd);
+		const certain = call.cwd && isPlace(nativePath(call.cwd)) ? true : command.settledIn;
+		return !certain || !log.cwd || folderKey(folderOf(command, call)) === folderKey(log.cwd);
 	}
 
-	#grade(command: Command, call: ExecCall, log: Log): number {
-		if (!this.#possible(command, call, log)) return NO;
-		const own = ownPrompts(command, call);
-		const prompt = log.prompt;
-		if (own.length > 0) return prompt ? Math.max(...own.map((each) => samePrompt(each, prompt))) : NO;
-		if (prompt && prompt.letters.length >= MIN_LETTERS) {
-			const holds = (name: string): boolean => (command.files.get(name) ?? []).some((file) => samePrompt(file, prompt) || (file.letters.length >= MIN_LETTERS && prompt.letters.includes(file.letters)));
-			const hint = command.hints.findIndex(holds);
+	#prove(command: Command, call: ExecCall, log: Log): Proof | null {
+		const { prompt } = log;
+		if (!prompt || !this.#possible(command, call, log)) return null;
+		const files = (call.promptFile && command.files.get(call.promptFile)) || [];
+		const level = (own: Prompt): number => (own.exact === prompt.exact ? 3 : 2);
+
+		const inline = command.inline.get(call);
+		if (inline) {
+			if (samePrompt(inline, prompt)) return { level: level(inline), whole: !call.promptFile && command.hints.length === 0, first: true };
+			const piped = pipedAfter(inline, prompt);
+			if (!piped) return null;
+			const found = files.findIndex((file) => samePrompt(file, piped));
+			// Another file's text: another call's.
+			if (found < 0 && files.length > 0) return null;
+			const known = found >= 0 || command.hints.some((name) => command.files.get(name)?.some((file) => samePrompt(file, piped)));
+			return { level: prompt.exact.startsWith(inline.exact) ? 3 : 2, whole: known, first: found <= 0 };
+		}
+		if (files.length > 0 && call.kind !== "review") {
+			const found = files.findIndex((file) => samePrompt(file, prompt));
+			return found < 0 ? null : { level: level(files[found]!), whole: true, first: found === 0 };
+		}
+
+		const parts = command.parts.get(call) ?? [];
+		if (!inOrder(parts, prompt.letters)) return null;
+		if (prompt.letters.length >= MIN_LETTERS) {
+			const holds = (file: Prompt): boolean => samePrompt(file, prompt) || (file.letters.length >= MIN_LETTERS && prompt.letters.includes(file.letters));
+			const hint = command.hints.findIndex((name) => command.files.get(name)?.some(holds));
 			if (hint >= 0) {
 				// As many files as calls without a prompt: each call has its own.
-				const unknown = command.calls.filter((each) => ownPrompts(command, each).length === 0);
-				return unknown.length === command.hints.length && unknown[hint] !== call ? NO : COMMAND;
+				const unknown = command.calls.filter((each) => !command.inline.has(each) && !each.promptFile);
+				if (unknown.length === command.hints.length && unknown[hint] !== call) return null;
+				return { level: 1, whole: true, first: command.files.get(command.hints[hint]!)!.findIndex(holds) === 0 };
 			}
-			if (command.letters.includes(prompt.letters)) return COMMAND;
+			if (command.letters.includes(prompt.letters)) return { level: 1, whole: false, first: true };
 		}
-		return log.cwd && folderKey(folderOf(command, call)) === folderKey(log.cwd) ? LIKELY : NO;
+		return lettersIn(parts) >= MIN_LETTERS ? { level: 1, whole: false, first: true } : null;
 	}
 
-	/** Give each log to the run it surely belongs to, the surest first. */
-	#match(): void {
-		const grade = (run: Run, log: Log): number => this.#grade(run.command, run.call, log);
-		// A run whose command is over comes last: only a sure log brings it back.
-		const waiting = (): Run[] => [...this.#runs].filter(isLooking).sort((a, b) => Number(a.over) - Number(b.over));
-		const free = (): Log[] => [...this.#logs.values()].filter((log) => log.exec === true).sort(byCreation);
-		const settled = (): Log[] => free().filter((log) => this.#settled(log));
+	/** The call's prompt cannot be known, and nothing else speaks against the log. */
+	#plausible(command: Command, call: ExecCall, log: Log): boolean {
+		if (!this.#possible(command, call, log) || this.#expects(command, call) || folderKey(folderOf(command, call)) !== folderKey(log.cwd)) return false;
+		return !log.prompt || inOrder(command.parts.get(call) ?? [], log.prompt.letters);
+	}
 
-		for (const level of [EXACT, LETTERS, COMMAND]) {
-			for (const log of settled()) {
-				const fits = waiting().filter((run) => grade(run, log) === level);
-				// The same prompt twice: the logs go in their order, so an earlier one must be known first.
-				if (fits.length > 1 && free().some((other) => other.created < log.created && !this.#settled(other))) continue;
-				if (fits[0]) this.#claim(fits[0], log);
+	/** Its log would have to prove itself. */
+	#expects(command: Command, call: ExecCall): boolean {
+		if (command.inline.has(call) || lettersIn(command.parts.get(call) ?? []) >= MIN_LETTERS) return true;
+		return [...(call.promptFile ? [call.promptFile] : []), ...command.hints].some((name) => command.files.has(name));
+	}
+
+	/** Give each log to the run that opened it, where that is sure. `asOf`: when the logs were listed. */
+	#match(asOf: number): void {
+		const settled = (log: Log): boolean => log.prompt !== null || log.begun || log.polls * this.#pollMs > NO_PROMPT_MS;
+		const free = (): Log[] => [...this.#logs.values()].filter((log) => log.exec === true).sort((a, b) => a.created - b.created);
+		const waiting = [...this.#runs].filter(isLooking);
+		// A command that is over, and left nothing working, opened its logs before that.
+		const inTime = (run: Run, log: Log): boolean => run.log === null && (!run.over || run.state === "running" || log.created <= run.overAt);
+
+		for (const level of [3, 2, 1]) {
+			for (const log of free()) {
+				const fits = waiting.flatMap((run) => {
+					const proof = inTime(run, log) ? this.#prove(run.command, run.call, log) : null;
+					return proof?.level === level ? [{ run, proof, rank: rankOf(run, proof, log) }] : [];
+				});
+				const top = Math.max(...fits.map((fit) => fit.rank));
+				const best = fits.filter((fit) => fit.rank === top);
+				const [one] = best;
+				if (!one) continue;
+				if (best.length > 1) {
+					// The same prompt twice: the logs go in their order, so an earlier one must be known first.
+					if (!best.every((fit) => isTwin(one, fit)) || free().some((other) => other.created < log.created && !settled(other))) continue;
+				}
+				this.#claim(one.run, log);
 			}
 		}
 
-		for (const log of settled()) {
-			const runs = waiting();
-			const fits = runs.filter((run) => !run.over && grade(run, log) === LIKELY);
-			const command = fits[0]?.command;
-			if (!command || fits.some((run) => run.command !== command)) continue;
-			// It shows no prompt, and someone waits for one: it may be theirs.
-			if (!log.prompt && runs.some((run) => ownPrompts(run.command, run.call).length > 0 && this.#possible(run.command, run.call, log))) continue;
-			// More logs than runs: one is somebody else's, and nothing tells which.
-			const rivals = free().filter((other) => fits.some((run) => (this.#settled(other) ? grade(run, other) === LIKELY : this.#possible(command, run.call, other))));
-			if (command.open || rivals.length <= fits.length) this.#claim(fits[0]!, log);
+		// Without proof only a log no other command could have opened, alone in its folder and time.
+		const seekers = this.#seekers();
+		for (const log of free()) {
+			if (seekers.filter((command) => command.calls.some((call) => call.kind !== "resume" && this.#plausible(command, call, log))).length > 1) log.contested = true;
+		}
+		for (const run of waiting) {
+			const { command, call } = run;
+			if (run.log || command.open || this.#expects(command, call)) continue;
+			// Its own log may come second: wait until any that could be its is there.
+			if (asOf <= command.startedAt + SOON_MS) continue;
+			const near = [...this.#logs.values()].filter((log) => {
+				if (log.exec === false || log.created < command.startedAt - SLACK_MS || log.created > command.startedAt + SOON_MS || !inTime(run, log)) return false;
+				return log.exec === null ? log.polls * this.#pollMs <= NO_PROMPT_MS : this.#plausible(command, call, log);
+			});
+			const log = near[0];
+			if (near.length !== 1 || !log || log.exec === null || log.contested || !settled(log)) continue;
+			// It shows no prompt yet, and someone waits for one: it may be theirs.
+			if (!log.prompt && waiting.some((other) => !other.log && this.#expects(other.command, other.call) && this.#possible(other.command, other.call, log))) continue;
+			this.#claim(run, log);
 		}
 
-		for (const log of settled()) {
-			if (waiting().some((run) => grade(run, log) > NO)) continue;
-			const offers = this.#seekers()
+		for (const log of free()) {
+			if (waiting.some((run) => inTime(run, log) && this.#prove(run.command, run.call, log))) continue;
+			const offers = seekers
 				.filter((command) => command.open && !command.over)
-				.flatMap((command) => command.calls.filter((call) => call.kind !== "resume").map((call) => ({ command, call, level: this.#grade(command, call, log) })))
-				.filter((offer) => offer.level > NO)
-				.sort((a, b) => b.level - a.level);
-			const best = offers[0];
-			if (!best || (best.level === LIKELY && offers.some((offer) => offer.command !== best.command))) continue;
-			const run = this.#newRun(best.command, best.call);
+				.flatMap((command) => {
+					const call = command.calls.find((each) => each.kind !== "resume" && this.#prove(command, each, log));
+					return call ? [{ command, call }] : [];
+				});
+			const [offer] = offers;
+			if (!offer || offers.length > 1) continue;
+			const run = this.#newRun(offer.command, offer.call);
 			run.startedAt = log.created;
 			this.#claim(run, log);
 		}
@@ -746,27 +910,28 @@ export class ExecTracker {
 
 	#claim(run: Run, log: Log): void {
 		this.#logs.delete(log.tail.path);
-		this.#claimed.add(log.tail.path);
-		run.log = log;
-		log.run = run;
+		this.#claimed.set(log.tail.path, log.created);
+		this.#own(run, log);
 		if (log.model) run.model = log.model;
+		if (run.over && run.state === "running" && run.command.leaves === "yes") run.patience = SILENT_MS;
 		const kept = log.kept;
 		log.kept = [];
 		if (!run.sent) this.#send(run);
 		for (const item of kept) this.#apply(run, item);
+		this.#forget(run.command);
 	}
 
 	#take(log: Log, line: string): void {
+		if (log.lost) return;
+		log.reader ??= new RolloutReader();
 		for (const item of log.reader.push(line)) {
 			if (item.type === "meta" && log.exec === null) {
 				log.exec = item.exec;
 				log.cwd = item.cwd;
-				if (!item.exec && this.#logs.delete(log.tail.path)) this.#claimed.add(log.tail.path);
+				if (!item.exec && this.#logs.delete(log.tail.path)) this.#claimed.set(log.tail.path, log.created);
 			} else if (item.type === "model") log.model = item.model;
-			else if (item.type === "prompt") log.prompt ??= promptOf(item.text);
-			else if (item.type === "step") log.begun = true;
-			log.ended = item.type === "ended" || (log.ended && item.type !== "started");
-			log.begun ||= log.ended;
+			else if (item.type === "prompt" && !log.run) log.prompt ??= promptOf(item.text);
+			else if (item.type === "step" || item.type === "ended") log.begun = true;
 			if (log.run) this.#apply(log.run, item);
 			else log.kept.push(item);
 		}
@@ -791,10 +956,8 @@ export class ExecTracker {
 			if (run.guess) {
 				if (item.at < run.guess.from) {
 					// Read late: when it began is still worth knowing.
-					if (item.type === "started") {
-						run.startedAt = item.at;
-						this.#send(run);
-					}
+					if (item.type === "started") run.startedAt = item.at;
+					this.#send(run);
 					return;
 				}
 				// Its command is over and it still works.
@@ -802,10 +965,12 @@ export class ExecTracker {
 				run.state = "running";
 				run.background = true;
 			} else if (run.state !== "running") {
-				// The same command resumed it. Any other way it is not this chat's doing.
-				if (item.type !== "started" || run.over) return;
+				// Its own command resumed it. Any other way it is not this run's doing.
+				if (item.type !== "started" || run.over || run.resumes === 0) return;
+				run.resumes -= 1;
 				run.state = "running";
 			}
+			if (run.over && item.at > run.overAt) run.patience = SILENT_MS;
 			if (item.type === "started") {
 				run.startedAt = item.at;
 				run.durationMs = null;
@@ -856,32 +1021,71 @@ export class ExecTracker {
 	}
 }
 
-const isLooking = (run: Run): boolean => run.log === null && run.call.kind !== "resume";
-const byCreation = (a: Log, b: Log): number => a.created - b.created;
+const NO_CALL: ExecCall = { kind: "run", model: "", prompt: null, promptParts: null, promptFile: null, cwd: null, resumeId: null, resumeLast: false };
 
-function newLog(path: string, id: string, created: number): Log {
-	return { id, created, tail: new Tail(path), reader: new RolloutReader(), run: null, kept: [], exec: null, cwd: "", model: "", prompt: null, begun: false, ended: false, polls: 0, compared: false };
+const isLooking = (run: Run): boolean => run.log === null && run.call.kind !== "resume";
+const isFollowed = (run: Run): boolean => run.log !== null && !run.log.lost;
+/** A refused image ends no turn: one that runs carries on. */
+const isStop = (event: UiEvent): boolean => event.kind === "turn-cancelled" || (event.kind === "run-error" && event.reason !== "bad-image");
+
+function newLog(path: string, made: { readonly id: string; readonly at: number }): Log {
+	return { id: made.id, created: made.at, tail: new Tail(path), reader: null, run: null, kept: [], exec: null, cwd: "", model: "", prompt: null, begun: false, polls: 0, compared: false, contested: false, lost: false };
 }
 
 const folderOf = (command: Command, call: ExecCall): string => (call.cwd ? resolve(command.folder, nativePath(call.cwd)) : command.folder);
 
-/** What the call asked, when it can be known. A review's prompt is written by Codex. */
-function ownPrompts(command: Command, call: ExecCall): readonly Prompt[] {
-	if (call.kind === "review") return [];
-	const inline = command.inline.get(call);
-	if (inline) return [inline];
-	return (call.promptFile && command.files.get(call.promptFile)) || [];
+const lettersIn = (parts: readonly string[]): number => parts.reduce((sum, part) => sum + part.length, 0);
+function inOrder(parts: readonly string[], letters: string): boolean {
+	let from = 0;
+	for (const part of parts) {
+		const at = letters.indexOf(part, from);
+		if (at < 0) return false;
+		from = at + part.length;
+	}
+	return true;
 }
 
-function keepFile(command: Command, name: string, content: string): void {
-	const prompt = promptOf(content.replace(/^\uFEFF/, ""));
-	const kept = command.files.get(name) ?? [];
-	// The command may write the file itself: what it held before counts too.
-	if (prompt.exact && !kept.some((each) => each.exact === prompt.exact)) command.files.set(name, [...kept, prompt]);
+/** Among calls a log is proved for equally: the one whose file, folder and model fit best. */
+function rankOf(run: Run, proof: Proof, log: Log): number {
+	const own = folderKey(folderOf(run.command, run.call));
+	const theirs = folderKey(log.cwd);
+	// The shell may have moved before: then only the folder named in the command is seen in the log's.
+	const under = run.call.cwd && !isPlace(nativePath(run.call.cwd)) ? folderKey(join(sep, run.call.cwd)).replace(/^[a-z]:/, "") : "";
+	const folder = own === theirs ? 2 : under.length > 1 && theirs.endsWith(under) ? 1 : 0;
+	return (proof.first ? 100 : 0) + folder * 10 + (run.call.model && log.model ? 1 : 0);
 }
 
-/** Text files a command names: `"$(cat task.md)"`, `Get-Content 'my task.txt' | codex exec -`. */
+type Fit = { readonly run: Run; readonly proof: Proof };
+/** Two calls nothing known tells apart, so that either log is as much the one's as the other's. */
+function isTwin(a: Fit, b: Fit): boolean {
+	if (a.run === b.run) return true;
+	if (a.run.call.model !== b.run.call.model || folderKey(folderOf(a.run.command, a.run.call)) !== folderKey(folderOf(b.run.command, b.run.call))) return false;
+	if (a.proof.whole && b.proof.whole) return true;
+	const known = ({ run: { call } }: Fit): string => JSON.stringify([call.prompt, call.promptParts, call.promptFile]);
+	return a.run.command === b.run.command && known(a) === known(b);
+}
+
+/** The command changes folder in a way the parser could not follow (`cd "$dir"`): a call without a folder may be anywhere. */
+const movesUnread = (source: string, calls: readonly ExecCall[]): boolean => calls.some((call) => !call.cwd) && /(?:^|[\s;&|({"'])(?:cd|chdir|pushd|sl|set-location|push-location|-C|--cd)(?:[\s=]|$)/im.test(source);
+
+/** Whether a command can end while its `codex exec` works on. */
+function leavesRunning(source: string): Leaves {
+	let leaves: Leaves = /\b(?:nohup|setsid|disown|start-process|start-job)\b|\bstart\s+(?:\/|"")/i.test(source) ? "maybe" : "no";
+	for (const { index } of source.matchAll(/(?<![&>|<])&(?![&>])/g)) {
+		let before = index - 1;
+		while (before >= 0 && /[ \t]/.test(source[before]!)) before -= 1;
+		// PowerShell's call operator: `& "C:\x\codex.exe" exec`.
+		if (before < 0 || /[\n;|({=]/.test(source[before]!)) continue;
+		leaves = "maybe";
+		if (/^&[ \t]*(?:$|[\r\n)}]|(?:echo|printf|sleep|disown|codex)\b)/.test(source.slice(index, index + 40)) && !/\bwait\b/i.test(source)) return "yes";
+	}
+	return leaves;
+}
+
+/** Text files a command names: `"$(cat task.md)"`, `Get-Content 'my task.txt' | codex exec -`. Not those it writes. */
 function promptFiles(source: string): string[] {
-	const names = source.slice(0, 20_000).matchAll(/"([^"\n$]{1,260}\.(?:md|txt|prompt))"|'([^'\n]{1,260}\.(?:md|txt|prompt))'|([^\s"'`|<>()=;&$]{1,260}\.(?:md|txt|prompt))(?!\w)/gi);
-	return [...new Set([...names].map((match) => match[1] ?? match[2] ?? match[3] ?? ""))].slice(0, 8);
+	const head = source.slice(0, 20_000);
+	const names = head.matchAll(/"([^"\n$]{1,260}\.(?:md|txt|prompt))"|'([^'\n]{1,260}\.(?:md|txt|prompt))'|([^\s"'`|<>()=;&$]{1,260}\.(?:md|txt|prompt))(?!\w)/gi);
+	const written = /(?:>|\s-o|--output-last-message|\btee(?:-object)?|\bout-file)[\s=]*$/i;
+	return [...new Set([...names].filter((match) => !written.test(head.slice(Math.max(0, match.index - 40), match.index))).map((match) => match[1] ?? match[2] ?? match[3] ?? ""))].slice(0, 8);
 }
