@@ -2,10 +2,11 @@ import { describe, expect, test } from "vitest";
 import type { AgentRunStep, UiEvent } from "../../main/claude/events.ts";
 import { EMPTY_CHAT, reduceChat } from "../chat/reduce.ts";
 import { treeWants } from "../state/agent-tree.ts";
-import { KIND_COLOR, KIND_ICON, KIND_LABEL, elapsedOf } from "./AgentCard.tsx";
+import { KIND_COLOR, KIND_ICON, KIND_LABEL, elapsedOf, stepOf } from "./AgentCard.tsx";
 import { EMPTY_TREE, HIDE_AFTER_MS, MAX_STEPS, applyChatEvent, endChat, visibleRoots, type AgentTree } from "./tree.ts";
 import { castFor } from "./world/cast.ts";
 import { restOf } from "./world/character.ts";
+import { currentStep } from "./world/NameTag.tsx";
 
 type RunEvent = Extract<UiEvent, { kind: "agent-run" }>;
 
@@ -38,6 +39,15 @@ function working(tree: AgentTree): number {
 }
 
 describe("agent tree: a codex exec run", () => {
+	// Claude Code runs commands one by one: a second agent's can wait long before Codex starts.
+	test("says that it waits until its first step, on the card and on the map", () => {
+		const seen = (tree: AgentTree) => [stepOf(tree.nodes[ID]!), currentStep(tree.nodes[ID]!)];
+		const started = play([command, run()]);
+		expect(seen(started)).toEqual(["Waiting for its first step…", "Waiting for its first step…"]);
+		expect(seen(play([says("On it")], started, 9))).toEqual(["says: On it", "says: On it"]);
+		expect(seen(play([run({ state: "done", durationMs: 5 })], started, 9))).toEqual(["", ""]);
+	});
+
 	test("appears under its chat at once, with a step in the chat's log", () => {
 		const t = play([command, run({ startedAt: 1 })]);
 		expect(t.nodes[ID]).toMatchObject({ parentId: "chat:c1", kind: "codex", title: "Fix the tests", model: "", status: "running", startedAt: 1, endedAt: null, background: false, steps: [] });
