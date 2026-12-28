@@ -3,6 +3,8 @@ import { fileChangeInput } from "./events.ts";
 
 export type RolloutItem =
 	| { readonly type: "meta"; readonly id: string; readonly cwd: string; readonly at: number; readonly exec: boolean }
+	/** The session is a code review (`codex exec review`). */
+	| { readonly type: "review" }
 	| { readonly type: "started"; readonly at: number }
 	| { readonly type: "model"; readonly model: string }
 	| { readonly type: "prompt"; readonly text: string }
@@ -139,7 +141,8 @@ export class RolloutReader {
 				case "session_meta": {
 					const id = str(payload["id"]);
 					const cwd = str(payload["cwd"]);
-					const exec = payload["source"] === "exec" || payload["originator"] === "codex_exec";
+					// A session Codex opened for a helper of its own names its parent there.
+				const exec = !isBag(payload["source"]) && (payload["source"] === "exec" || payload["originator"] === "codex_exec");
 					return id && cwd ? [{ type: "meta", id, cwd, exec, at }] : [];
 				}
 				case "turn_context": {
@@ -223,6 +226,7 @@ export class RolloutReader {
 
 	#completed(item: Bag, at: number): RolloutItem[] {
 		const type = item["type"];
+		if (type === "EnteredReviewMode") return [{ type: "review" }];
 		if (type === "UserMessage" || type === "AgentMessage") {
 			const content = item["content"];
 			if (!Array.isArray(content)) return [];

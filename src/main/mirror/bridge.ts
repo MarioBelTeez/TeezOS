@@ -35,8 +35,8 @@ export type MirrorChatMeta = {
 };
 
 type AgentRunEvent = Extract<UiEvent, { kind: "agent-run" }>;
-/** A chat keeps the state of its newest agent runs. */
-const MAX_RUNS = 50;
+/** A chat keeps the state of its newest agent runs, and of those that still work. */
+const MAX_RUNS = 200;
 
 /** `sent`: the model, role and Lead the phone server last heard, as one key. `runs`: the agents it started by command, as last told. */
 type Entry = { readonly meta: MirrorChatMeta; view: ChatView; title: string; updatedAt: number; sent: string; readonly runs: Map<string, AgentRunEvent> };
@@ -101,6 +101,11 @@ export class MirrorBridge {
 		// An agent the chat started works on by itself: the chat is as old as its own last event.
 		if (event.kind === "agent-run") this.#keepRun(entry, event);
 		else if (event.kind !== "agent-run-step") entry.updatedAt = this.now();
+		// The tree ends them with the turn; one that works on is told again.
+		if (event.kind === "turn-cancelled" || (event.kind === "run-error" && event.reason !== "bad-image")) {
+			const state = event.kind === "run-error" ? "failed" : "cancelled";
+			for (const run of [...entry.runs.values()]) if (run.state === "running") this.#keepRun(entry, { ...run, state });
+		}
 		this.refresh(chatId);
 		this.#emit({ type: "event", chatId, event, title: entry.title, updatedAt: entry.updatedAt });
 	}
@@ -110,9 +115,13 @@ export class MirrorBridge {
 	}
 
 	#keepRun(entry: Entry, event: AgentRunEvent): void {
+		// When it ended is only known now: a phone that hears of it later would count until then.
+		const ended = event.state !== "running" && event.durationMs === undefined;
 		entry.runs.delete(event.runId);
-		entry.runs.set(event.runId, event);
-		if (entry.runs.size > MAX_RUNS) entry.runs.delete(entry.runs.keys().next().value as string);
+		entry.runs.set(event.runId, ended ? { ...event, durationMs: Math.max(0, this.now() - event.startedAt) } : event);
+		if (entry.runs.size <= MAX_RUNS) return;
+		const oldest = [...entry.runs.values()].find((run) => run.state !== "running") ?? event;
+		entry.runs.delete(oldest.runId);
 	}
 
 	/**
