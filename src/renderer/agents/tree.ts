@@ -234,6 +234,12 @@ function ensureRunning(tree: AgentTree, meta: ChatMeta, now: number): AgentTree 
 	return put(tree, { ...root, durationMs: undefined, title: meta.title, model: meta.model, status: "running", startedAt: now, endedAt: null, current: "" });
 }
 
+/** A subagent's own messages say which model it runs on. The same tree when that is known. */
+function withModel(tree: AgentTree, parentToolUseId: string | null, model: string | undefined): AgentTree {
+	const node = parentToolUseId && model ? tree.nodes[toolId(parentToolUseId)] : undefined;
+	return node && model && node.kind === "subagent" && node.model !== model ? put(tree, { ...node, model }) : tree;
+}
+
 function toolStart(tree: AgentTree, meta: ChatMeta, event: Extract<UiEvent, { kind: "tool-start" }>, now: number): AgentTree {
 	const id = toolId(event.toolUseId);
 	if (tree.nodes[id]) return tree;
@@ -248,7 +254,10 @@ function toolStart(tree: AgentTree, meta: ChatMeta, event: Extract<UiEvent, { ki
 	if (event.name === "Agent" || event.name === "Task") {
 		const title = str(input["description"]) || str(input["subagent_type"]) || "Subagent";
 		next = put(next, withStep(parent, `${event.name}: ${oneLine(title)}`, now));
-		return put(next, newNode(id, parentId, "subagent", oneLine(title), str(input["model"]), now));
+		// With none named it runs on its parent's, until its first message says otherwise.
+		const named = str(input["model"]);
+		const model = named && named !== "inherit" ? named : parent.model;
+		return put(next, newNode(id, parentId, "subagent", oneLine(title), model, now));
 	}
 	if (event.name === "invoke_subagent") {
 		const title = str(input["Role"]) || str(input["TypeName"]) || str(input["description"]) || "Subagent";
@@ -338,7 +347,7 @@ export function applyChatEvent(tree: AgentTree, meta: ChatMeta, event: UiEvent, 
 		case "text-delta":
 			return ensureRunning(tree, meta, now);
 		case "tool-start":
-			return toolStart(tree, meta, event, now);
+			return toolStart(withModel(tree, event.parentToolUseId, event.model), meta, event, now);
 		case "tool-end": {
 			const owner = tree.nodes[event.parentToolUseId ? toolId(event.parentToolUseId) : chatRootId(meta.chatId)];
 			if (owner?.activeTools?.[toolId(event.toolUseId)]) {
@@ -366,9 +375,10 @@ export function applyChatEvent(tree: AgentTree, meta: ChatMeta, event: UiEvent, 
 			return put(tree, { ...node, background: true, durationMs: undefined, status: "running", startedAt: now, endedAt: null, current: "" });
 		}
 		case "subagent-text": {
-			const node = tree.nodes[toolId(event.parentToolUseId)];
+			const known = withModel(tree, event.parentToolUseId, event.model);
+			const node = known.nodes[toolId(event.parentToolUseId)];
 			const text = oneLine(event.text).slice(0, SAYS_CHARS);
-			return node && text ? put(tree, withStep(node, `says: ${text}`, now)) : tree;
+			return node && text ? put(known, withStep(node, `says: ${text}`, now)) : known;
 		}
 		case "agent-run":
 			return agentRun(tree, meta, event, now);
