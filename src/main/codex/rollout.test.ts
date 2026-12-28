@@ -119,6 +119,46 @@ describe("RolloutReader", () => {
 		expect(reader.push(call("await eval(load('p'))(load('vit'))", "b"))).toEqual([bash("npx vitest run", "b")]);
 	});
 
+	const exec = (command: string, code = 0) => item({ type: "CommandExecution", id: `i-${command}`, command, status: "completed", exit_code: code });
+
+	test("a command that outlives its call ends once, with its own result", () => {
+		const reader = new RolloutReader();
+		expect(reader.push(call('tools.exec_command({cmd:"npm test"})', "a"))).toEqual([bash("npm test", "a")]);
+		expect(reader.push(line("response_item", { type: "custom_tool_call_output", call_id: "a", output: [{ type: "input_text", text: '{"wall_time_seconds":10,"session_id":94567,"output":"..."}' }] }))).toEqual([]);
+		expect(reader.push(call('tools.exec_command({cmd:"git log"})', "b"))).toEqual([bash("git log", "b")]);
+		expect(reader.push(exec("npm test", 1))).toEqual([end("a", true)]);
+		expect(reader.push(exec("git log"))).toEqual([end("b", false)]);
+	});
+
+	test("a completion that comes after another call started is not a second step", () => {
+		const reader = new RolloutReader();
+		reader.push(call('tools.exec_command({cmd:"npm test"})', "a"));
+		expect(reader.push(line("response_item", { type: "custom_tool_call_output", call_id: "a", output: "" }))).toEqual([end("a", false)]);
+		reader.push(call('tools.exec_command({cmd:"git log"})', "b"));
+		expect(reader.push(exec("npm test"))).toEqual([]);
+	});
+
+	test("a command never ends another that only starts the same", () => {
+		const reader = new RolloutReader();
+		reader.push(call('tools.exec_command({cmd:"git status"}); tools.exec_command({cmd: x})', "a"));
+		expect(reader.push(exec("git status --short", 1))).toEqual([bash("git status --short", "i-git status --short"), end("i-git status --short", true)]);
+		expect(reader.push(exec("git status"))).toEqual([end("a", false)]);
+	});
+
+	test("a template with parts to fill in waits for the real command", () => {
+		const reader = new RolloutReader();
+		expect(reader.push(call("tools.exec_command({cmd: `Get-Content -LiteralPath ${file}`})", "a"))).toEqual([]);
+		expect(reader.push(exec("Get-Content -LiteralPath README.md"))).toHaveLength(2);
+	});
+
+	test("stored text full of spaces is read in no time", () => {
+		const reader = new RolloutReader();
+		const start = performance.now();
+		reader.push(call(`store("text", "${" ".repeat(200_000)}{}")`));
+		reader.push(call(`store("text", "async ${" ".repeat(200_000)}{}")`));
+		expect(performance.now() - start).toBeLessThan(200);
+	});
+
 	test("a wrapper that builds a command from data must not show the data as a command", () => {
 		const reader = new RolloutReader();
 		reader.push(call("store('read', `path => (${load('ps')})('cat ' + path)`)"));

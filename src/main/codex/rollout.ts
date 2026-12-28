@@ -33,20 +33,17 @@ function literal(token = ""): string {
 		code.length > 2 ? String.fromCharCode(parseInt(code.slice(1), 16)) : escapes[code] ?? code);
 }
 
-/** A literal, or a template as written when enough of it is fixed to read as the command. */
-function text(token = ""): string {
-	if (!token.startsWith("`") || !token.includes("${")) return literal(token);
-	const raw = token.slice(1, -1);
-	return raw.indexOf("${") >= 20 ? raw : "";
-}
-
-/** What the run stored for later calls: helpers that run a command, and plain text such as a command itself. */
+/** What the run stored for later calls: helpers that run a command, and short texts such as a command itself. */
 type Stored = { readonly helpers: Set<string>; readonly texts: Map<string, string> };
+/** Longer stored text is data, not a command. */
+const MAX_TEXT = 2000;
+const MAX_STORED = 50;
+const MAX_RECENT = 20;
 
 /** True for a stored function that runs commands, itself or through another helper. */
 function runsCommands(body: string, helpers: ReadonlySet<string>): boolean {
 	// Its first argument has to be the command: a path or a name it builds one from is not.
-	const parameter = /^\s*(?:async\s*)?\(?\s*(\w+)/.exec(body)?.[1] ?? "";
+	const parameter = /^(?:async\b)?\W{0,20}(\w+)/.exec(body.slice(0, 200).trimStart())?.[1] ?? "";
 	if (!/^(?:c|s|cmd|command|script|code)$/i.test(parameter)) return false;
 	if (body.includes("tools.exec_command")) return true;
 	return [...body.matchAll(/load\(\\?["'`](\w*)\\?["'`]\)/g)].some((load) => helpers.has(load[1]!));
@@ -67,12 +64,13 @@ function commands(input: string, { helpers, texts }: Stored): string[] {
 			helpers.delete(key);
 			texts.delete(key);
 			if (runsCommands(body, helpers)) helpers.add(key);
-			else if (body && !body.includes("tools.")) texts.set(key, body);
+			else if (body && body.length <= MAX_TEXT && !body.includes("tools.")) texts.set(key, body);
+			for (const kept of [helpers, texts]) if (kept.size > MAX_STORED) kept.delete(kept.keys().next().value as string);
 		}
 		if (t === "eval" && tokens.slice(i + 1, i + 4).join("") === "(load(" && tokens.slice(i + 5, i + 8).join("") === "))(") {
 			if (!helpers.has(literal(tokens[i + 4]))) continue;
 			const stored = tokens[i + 8] === "load" && tokens[i + 9] === "(";
-			const cmd = stored ? texts.get(literal(tokens[i + 10])) : text(tokens[i + 8]);
+			const cmd = stored ? texts.get(literal(tokens[i + 10])) : literal(tokens[i + 8]);
 			if (cmd && [")", ","].includes(tokens[i + (stored ? 12 : 9)]!)) found.push(cmd);
 		}
 		if (t !== "tools" || tokens.slice(i + 1, i + 5).join("") !== ".exec_command({") continue;
@@ -80,7 +78,7 @@ function commands(input: string, { helpers, texts }: Stored): string[] {
 			const key = tokens[j]!;
 			if (["{", "}", "(", ")", "["].includes(key)) break;
 			if ((key !== "cmd" && literal(key) !== "cmd") || tokens[j + 1] !== ":") continue;
-			const cmd = text(tokens[j + 2]);
+			const cmd = literal(tokens[j + 2]);
 			if (cmd && ["}", ","].includes(tokens[j + 3]!)) found.push(cmd);
 			break;
 		}
@@ -112,16 +110,22 @@ function matches(tool: OpenTool, name: string, command: string): boolean {
 	if (tool.name !== name) return false;
 	if (command === tool.command) return true;
 	if (name !== "Bash") return false;
-	// A helper adds its own setup around what it was given, and a template fills in its `${...}` parts.
-	const given = tool.command.split("${", 1)[0]!.replace(/\s+/g, " ").trim().slice(0, 200);
-	return given.length > 0 && command.replace(/\s+/g, " ").includes(given);
+	// A helper puts its own setup before what it was given.
+	const given = tool.command.replace(/\s+/g, " ").trim();
+	return given.length > 0 && command.replace(/\s+/g, " ").trim().endsWith(given);
+}
+
+/** An output that says its command still runs: its end comes with a later line. */
+function stillRuns(output: unknown): boolean {
+	const said = Array.isArray(output) ? output.map((part) => (isBag(part) ? str(part["text"]) : "")).join("\n") : str(output);
+	return /\bsession_id"?\s*:\s*\d/.test(said) && !/\bexit_code"?\s*:\s*-?\d/.test(said);
 }
 
 /** One reader per rollout. */
 export class RolloutReader {
 	readonly #calls = new Map<string, OpenTool[]>();
 	readonly #stored: Stored = { helpers: new Set(["cmd", "ps", "p", "sh", "shell", "run", "exec"]), texts: new Map() };
-	// A completion can trail the output. Keep only that last batch until the next call.
+	/** Tools closed by their call's output. Their own completion can still follow, and is not a new step. */
 	#recent: OpenTool[] = [];
 
 	push(line: string): RolloutItem[] {
@@ -169,6 +173,7 @@ export class RolloutReader {
 				const items: RolloutItem[] = [];
 				for (const id of this.#calls.keys()) items.push(...this.#close(id, at, state !== "done"));
 				this.#recent = [];
+				this.#stored.texts.clear();
 				items.push({ type: "ended", at, state, durationMs, error: isBag(error) ? str(error["message"]) : str(error) });
 				return items;
 			}
@@ -192,11 +197,11 @@ export class RolloutReader {
 		if (type === "custom_tool_call_output" || type === "function_call_output") {
 			const open = this.#calls.get(id);
 			if (!open) return [];
-			this.#recent = open;
+			if (open.some((tool) => tool.name === "Bash") && stillRuns(payload["output"])) return [];
+			this.#recent = [...this.#recent, ...open].slice(-MAX_RECENT);
 			return this.#close(id, at, failed(payload) || outputFailed(payload["output"]));
 		}
 		if (type !== "custom_tool_call" && type !== "function_call") return [];
-		this.#recent = [];
 		const tools: { name: string; input: Bag }[] = [];
 		if (type === "custom_tool_call" && name === "exec") {
 			for (const command of commands(str(payload["input"]), this.#stored)) tools.push({ name: "Bash", input: { command } });
