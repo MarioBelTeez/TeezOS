@@ -135,9 +135,9 @@ describe("agent tree: what a codex exec run does", () => {
 		expect(pose(play([tool("t"), toolEnd("t")], t, 5))).toBe("thinking");
 	});
 
-	test("a step for an unknown or an ended run, or one that says nothing, changes nothing", () => {
+	test("a step for an unknown run, or one that says nothing, changes nothing", () => {
 		const t = play([command, run(), run({ state: "done" })]);
-		for (const event of [tool("t"), says("late"), toolEnd("t"), step({ type: "says", text: "x" }, "other")]) expect(play([event], t, 9)).toBe(t);
+		for (const event of [toolEnd("t"), step({ type: "says", text: "x" }, "other")]) expect(play([event], t, 9)).toBe(t);
 		const live = play([command, run()]);
 		expect(play([says(" \n ")], live, 9)).toBe(live);
 	});
@@ -214,4 +214,10 @@ test("an end told late closes a run that was thought to work, and adds none that
 	const fresh = applyChatEvent(EMPTY_TREE, chat, { kind: "text-delta", sessionId: "s", text: "a" }, later);
 	expect(applyChatEvent(fresh, chat, ended, later)).toBe(fresh);
 	expect(applyChatEvent(fresh, chat, ended, 5000).nodes["run-agent:r1"]).toMatchObject({ endedAt: 1500 });
+});
+
+test("steps told after a run's end are kept, and leave it ended", () => {
+	const t = play([command, run(), run({ state: "done" }), tool("t"), says("ok"), toolEnd("t"), run({ state: "done", durationMs: 7 })]);
+	expect(t.nodes[ID]).toMatchObject({ status: "done", durationMs: 7, activeTools: {} });
+	expect(t.nodes[ID]?.steps.map((each) => each.text)).toEqual(["Bash: npm test", "says: ok"]);
 });
