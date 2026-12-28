@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { useModelLabel } from "../../state/agents.ts";
-import { KIND_LABEL } from "../AgentCard.tsx";
+import { KIND_LABEL, stepOf } from "../AgentCard.tsx";
 import type { AgentNode } from "../tree.ts";
 import type { Member } from "./members.ts";
 import type { Labels } from "./scale.ts";
@@ -29,7 +29,7 @@ export function statusColor(node: AgentNode, asks: boolean): string {
 }
 
 /** What it is doing just now, or nothing once it is over. */
-export const currentStep = (node: AgentNode): string => node.current || (node.status === "running" ? (node.kind === "automation" ? "Running on the server" : "Thinking…") : "");
+export const currentStep = (node: AgentNode): string => stepOf(node) || (node.status === "running" ? (node.kind === "automation" ? "Running on the server" : "Thinking…") : "");
 
 /** Bebas Neue's capitals are about this wide, as a share of the font size. */
 const LETTER_WIDTH = 0.42;

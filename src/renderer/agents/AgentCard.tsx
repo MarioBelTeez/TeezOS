@@ -10,6 +10,9 @@ const BADGE_COLOR: Partial<Readonly<Record<AgentNodeKind, string>>> = {
 	codex: "border-[#10a37f]/50 text-[#10a37f]",
 };
 
+/** What it is doing now. A Codex run shows before Codex starts, and its command may have to wait for its turn. */
+export const stepOf = (node: AgentNode): string => node.current || (node.kind === "codex" && node.status === "running" ? "Waiting for its first step…" : "");
+
 /** A finished node dims after this long, so what still works stands out. */
 const DIM_AFTER_MS = 60_000;
 
@@ -111,7 +114,7 @@ export function AgentCard({
 					<span className="w-14 text-right font-mono text-[10.5px] tabular-nums text-muted">{formatElapsed(elapsedOf(node, now))}</span>
 				</span>
 			</span>
-			{node.current ? <span className="truncate pl-[22px] font-mono text-[10.5px] text-muted">{node.current}</span> : null}
+			{stepOf(node) ? <span className="truncate pl-[22px] font-mono text-[10.5px] text-muted">{stepOf(node)}</span> : null}
 		</button>
 	);
 }
