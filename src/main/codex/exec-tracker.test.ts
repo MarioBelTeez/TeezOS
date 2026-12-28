@@ -1,9 +1,15 @@
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stat } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UiEvent } from "../claude/events.ts";
 import { ExecTracker } from "./exec-tracker.ts";
+
+vi.mock("node:fs/promises", async (original) => {
+	const real = await original<typeof import("node:fs/promises")>();
+	return { ...real, stat: vi.fn(real.stat) };
+});
 
 type RunEvent = Extract<UiEvent, { kind: "agent-run" }>;
 type StepEvent = Extract<UiEvent, { kind: "agent-run-step" }>;
@@ -45,7 +51,7 @@ function idAt(at: number): string {
 	return `${hex.slice(0, 8)}-${hex.slice(8)}-7000-8000-${String(++serial).padStart(12, "0")}`;
 }
 
-type LogOptions = { readonly at?: number; readonly cwd?: string; readonly prompt?: string; readonly model?: string; readonly exec?: boolean };
+type LogOptions = { readonly at?: number; readonly cwd?: string; readonly prompt?: string; readonly model?: string; readonly exec?: boolean; readonly review?: boolean };
 
 /** A real log, moved to another time and folder, written as far as a test wants. */
 class Log {
@@ -57,6 +63,10 @@ class Log {
 		this.id = idAt(at);
 		const raw = readFileSync(new URL(`./__fixtures__/exec-${name}.jsonl`, import.meta.url), "utf8").trimEnd().split("\n");
 		const entries = raw.map((line) => JSON.parse(line));
+		if (options.review) {
+			const item = { type: "EnteredReviewMode", id: "r", target: { type: "uncommittedChanges" }, user_facing_hint: "current changes" };
+			entries.splice(1, 0, { timestamp: entries[0].timestamp, type: "event_msg", payload: { type: "item_completed", item } });
+		}
 		const first = Date.parse(entries[0].payload.timestamp);
 		const oldId = entries[0].payload.id;
 		this.lines = entries.map((entry) => {
@@ -75,6 +85,14 @@ class Log {
 		const dir = join(root, ...date);
 		mkdirSync(dir, { recursive: true });
 		this.file = join(dir, `rollout-${date.join("-")}T${two(day.getHours())}-${two(day.getMinutes())}-${two(day.getSeconds())}-${this.id}.jsonl`);
+	}
+	/** What is not written yet happens this much later. */
+	later(ms: number): this {
+		for (const [i, line] of this.lines.entries()) {
+			const entry = JSON.parse(line);
+			this.lines[i] = `${JSON.stringify({ ...entry, timestamp: new Date(Date.parse(entry.timestamp) + ms).toISOString() })}\n`;
+		}
+		return this;
 	}
 	/** Write the next `count` lines (all that are left by default). */
 	write(count = this.lines.length): this {
@@ -682,10 +700,10 @@ describe("ExecTracker: resume", () => {
 	it("follows a session of an earlier day from its present end", async () => {
 		const log = new Log("resumed", { at: Date.now() - 5 * 86_400_000 }).write(6);
 		const chat = openChat(newTracker());
-		chat.start("t1", `codex exec resume ${log.id} "Which word?"`);
+		chat.start("t1", `codex exec resume ${log.id} "Which word? One word."`);
 		await settle();
 		expect(chat.steps()).toHaveLength(0);
-		log.write();
+		log.later(5 * 86_400_000).write();
 		await until(() => chat.last()?.state === "done");
 		expect(chat.last()?.durationMs).toBe(4800);
 		expect(chat.says()).toEqual(["plum"]);
@@ -695,11 +713,195 @@ describe("ExecTracker: resume", () => {
 		const log = new Log("resumed", { at: Date.now() - 3_600_000 }).write(6);
 		new Log("edit", { at: Date.now() - 60_000, cwd: "C:\\elsewhere" }).write();
 		const chat = openChat(newTracker());
-		chat.start("t1", 'codex exec resume --last "Which word?"');
+		chat.start("t1", 'codex exec resume --last "Which word? One word."');
 		await settle();
-		log.write();
+		log.later(3_600_000).write();
 		await until(() => chat.last()?.state === "done");
 		expect(chat.says()).toEqual(["plum"]);
+	});
+});
+
+/** What a review of the tracker found: sessions of others that were shown, and steps that were lost. */
+describe("ExecTracker: only what the chat's own command did", () => {
+	const PLUM = 'codex exec "Remember the word plum. Then edit nothing and answer: ok"';
+
+	it("gives one prompt asked by two chats in one folder to neither, also once one of them is over", async () => {
+		const tracker = newTracker();
+		const one = openChat(tracker);
+		const other = openChat(tracker);
+		one.start("t1", `sleep 5; codex exec "${EDIT_PROMPT}"`);
+		other.start("t1", `codex exec "${EDIT_PROMPT}"`);
+		new Log("edit").write();
+		await settle();
+		other.end("t1");
+		other.dispose();
+		await settle();
+		expect([one.steps(), other.steps()]).toEqual([[], []]);
+	});
+
+	it("takes no log with piped text for a command that pipes nothing", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", 'codex exec "Review this"');
+		new Log("edit", { prompt: "Review this\n\n<stdin>\nsecret\n</stdin>" }).write();
+		await settle();
+		expect(chat.steps()).toEqual([]);
+	});
+
+	it("takes the file in the command's own folder for its prompt, not another folder's of that name", () =>
+		inFolder(async (files) => {
+			const [own, other] = [join(files, "own"), join(files, "other")];
+			for (const dir of [own, other]) mkdirSync(dir);
+			writeFileSync(join(own, "task.md"), "Do the thing this chat asked for");
+			writeFileSync(join(other, "task.md"), EDIT_PROMPT);
+			const chat = openChat(newTracker(), own);
+			chat.start("t1", "codex exec - < task.md");
+			await settle();
+			new Log("edit", { cwd: other }).write();
+			await settle();
+			expect(chat.steps()).toEqual([]);
+		}));
+
+	it("never touches a file on another computer that a command names", async () => {
+		vi.mocked(stat).mockClear();
+		const chat = openChat(newTracker());
+		chat.start("t1", "codex exec - < //fileserver/share/task.md");
+		chat.start("t2", "cat '\\\\fileserver\\share\\task.md' | codex exec -");
+		new Log("edit").write();
+		await settle();
+		expect(vi.mocked(stat).mock.calls.filter(([path]) => /fileserver/.test(String(path)))).toEqual([]);
+	});
+
+	it("takes only a review's log for a review, and that for nothing else", async () => {
+		let now = Date.now();
+		const tracker = newTracker(() => now);
+		const [review, theirs, unread] = [openChat(tracker, "C:\\a"), openChat(tracker, "C:\\b"), openChat(tracker, "C:\\c")];
+		review.start("t1", "codex exec review --uncommitted");
+		theirs.start("t1", "codex exec review --uncommitted");
+		unread.start("t1", 'codex exec "$PROMPT"');
+		new Log("edit", { at: now, cwd: "C:\\a", review: true }).write();
+		new Log("edit", { at: now, cwd: "C:\\b" }).write();
+		new Log("edit", { at: now, cwd: "C:\\c", review: true }).write();
+		now += 11_000;
+		await until(() => review.steps().length > 0);
+		await settle();
+		expect([theirs.steps(), unread.steps()]).toEqual([[], []]);
+	});
+
+	it("shows the steps of a run that was over before its log was found", async () => {
+		let now = Date.now();
+		const chat = openChat(newTracker(() => now));
+		chat.start("t1", PLUM);
+		new Log("resumed", { at: now }).write(6);
+		now += 20_000;
+		chat.end("t1");
+		await until(() => chat.last()?.durationMs === 7832);
+		expect(chat.last()?.state).toBe("done");
+		expect(chat.says()).toEqual(["ok"]);
+	});
+
+	it("shows both halves of a run and its resume that were over before the log was found", async () => {
+		let now = Date.now();
+		const chat = openChat(newTracker(() => now));
+		chat.start("t1", `${PLUM} && codex exec resume --last "Which word? One word."`);
+		new Log("resumed", { at: now }).write();
+		now += 20_000;
+		chat.end("t1");
+		await until(() => chat.last()?.durationMs === 4800);
+		await settle();
+		expect(chat.says()).toEqual(["ok", "plum"]);
+		expect(chat.last()?.state).toBe("done");
+	});
+
+	it("does not show what another terminal makes of the session after Stop", async () => {
+		let now = Date.now();
+		const chat = openChat(newTracker(() => now));
+		chat.start("t1", PLUM);
+		const log = new Log("resumed", { at: now }).write(5);
+		await until(() => chat.steps().length > 0);
+		chat.push(STOPPED);
+		const seen = chat.events.length;
+		now += 9000;
+		// It was killed: its end is never written.
+		log.lines.shift();
+		log.write();
+		await settle();
+		expect(chat.says()).not.toContain("plum");
+		expect(chat.events.slice(seen).filter((e) => e.kind === "agent-run" && e.state === "running")).toEqual([]);
+	});
+
+	it("leaves a finished run's model alone when the session goes on elsewhere", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", `${PLUM} && sleep 60`);
+		const log = new Log("resumed").write(6);
+		await until(() => chat.last()?.state === "done");
+		const seen = chat.events.length;
+		for (const [i, line] of log.lines.entries()) log.lines[i] = line.replaceAll(ASTRA, "gpt-5.5");
+		log.write();
+		await settle();
+		expect(chat.events).toHaveLength(seen);
+	});
+
+	it("shows nothing of the session --last names until its own prompt is there", async () => {
+		const log = new Log("resumed", { at: Date.now() - 3_600_000, exec: false }).write(6);
+		const chat = openChat(newTracker());
+		chat.start("t1", 'sleep 30; codex exec resume --last "Go on with it"');
+		await settle();
+		log.later(3_600_000).write();
+		await settle();
+		expect(chat.steps()).toEqual([]);
+		chat.end("t1");
+		expect(chat.last()?.state).toBe("done");
+	});
+
+	it("keeps a run that still works apart from another chat's resume of its session", async () => {
+		const tracker = newTracker();
+		const one = openChat(tracker);
+		const other = openChat(tracker);
+		one.start("t1", PLUM);
+		const log = new Log("resumed").write(4);
+		await until(() => one.last()?.model === ASTRA);
+		other.start("t1", `codex exec resume ${log.id} "Which word? One word."`);
+		await settle();
+		log.write(2);
+		await until(() => one.last()?.state === "done");
+		await settle();
+		expect([one.says(), other.says()]).toEqual([["ok"], []]);
+		log.write();
+		await until(() => other.last()?.state === "done");
+		expect([one.says(), other.says()]).toEqual([["ok"], ["plum"]]);
+	});
+
+	it("shows a session another subagent resumes under that subagent", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", PLUM, { parent: "a" });
+		const log = new Log("resumed").write(6);
+		await until(() => chat.last()?.state === "done");
+		chat.end("t1");
+		chat.start("t2", `codex exec resume ${log.id} "Which word? One word."`, { parent: "b" });
+		await settle();
+		log.write();
+		await until(() => chat.ids().length === 2 && chat.last(chat.ids()[1])?.state === "done");
+		expect(chat.ids().map((id) => chat.last(id)?.parentToolUseId)).toEqual(["a", "b"]);
+		expect(chat.says(chat.ids()[1])).toEqual(["plum"]);
+	});
+
+	it("ends every run when Codex itself is gone", () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", 'codex exec "check tests"');
+		chat.push(TURN_END);
+		expect(chat.last()?.state).toBe("running");
+		chat.push({ kind: "run-error", sessionId: "s", reason: "codex-exited", message: "Codex stopped." });
+		expect(chat.last()?.state).toBe("cancelled");
+	});
+
+	it("leaves a run that failed well before Stop a failure", () => {
+		let now = Date.now();
+		const chat = openChat(newTracker(() => now));
+		chat.start("t1", 'codex exec "check tests"');
+		chat.end("t1", { isError: true });
+		now += 4000;
+		chat.push(STOPPED);
+		expect(chat.last()?.state).toBe("failed");
 	});
 });
 
