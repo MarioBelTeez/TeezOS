@@ -2,7 +2,10 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { MAX_CONNECTIONS, formatToolHelp, formatToolResult, formatTools, parseConnection, parseToolArgs, type Connection, type ToolInfo } from "../../shared/connections.ts";
+import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
+import { TOOLS } from "./tools.ts";
+import { OAUTH_PREFIX, TOKENS, authProvider, browserSignIn, forgetSignIn } from "./oauth.ts";
+import { MAX_CONNECTIONS, PRESETS, formatToolHelp, formatToolResult, formatTools, parseConnection, parseToolArgs, type Connection, type ToolInfo } from "../../shared/connections.ts";
 
 /**
  * Runs the user's connections. Each is an MCP server: started (stdio) or
@@ -29,7 +32,7 @@ export type McpClient = {
 	readonly close: () => Promise<void>;
 };
 
-export type Connect = (connection: Connection, secrets: Readonly<Record<string, string>>) => Promise<McpClient>;
+export type Connect = (connection: Connection, secrets: Readonly<Record<string, string>>, signedIn?: OAuthClientProvider) => Promise<McpClient>;
 
 type Live = { readonly client: Promise<McpClient>; tools: readonly ToolInfo[] | null; timer: ReturnType<typeof setTimeout> | null };
 
@@ -44,7 +47,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<
 }
 
 /** The real connector: the MCP SDK's client over stdio or Streamable HTTP. */
-export const connectMcp: Connect = async (connection, secrets) => {
+export const connectMcp: Connect = async (connection, secrets, signedIn) => {
 	const client = new Client({ name: "TeezOS", version: "1" });
 	if (connection.transport === "stdio") {
 		const env: Record<string, string> = { ...getDefaultEnvironment() };
@@ -54,7 +57,7 @@ export const connectMcp: Connect = async (connection, secrets) => {
 		const token = connection.bearerKey ? secrets[connection.bearerKey] : undefined;
 		const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 		// The SDK's own class, typed looser than `exactOptionalPropertyTypes` accepts.
-		const transport = new StreamableHTTPClientTransport(new URL(connection.url ?? ""), { requestInit: { headers } });
+		const transport = new StreamableHTTPClientTransport(new URL(connection.url ?? ""), { requestInit: { headers }, ...(signedIn && !token ? { authProvider: signedIn } : {}) });
 		await client.connect(transport as unknown as Parameters<typeof client.connect>[0]);
 	}
 	return {
@@ -81,8 +84,12 @@ export class ConnectionManager {
 	readonly #connect: Connect;
 	readonly #live = new Map<string, Live>();
 	#list: Connection[];
+	readonly #signingIn = new Set<string>();
 
-	constructor(file: string, secrets: SecretsAccess, connect: Connect = connectMcp) {
+	readonly #find: (preset: string) => string | null;
+
+	constructor(file: string, secrets: SecretsAccess, connect: Connect = connectMcp, find: (preset: string) => string | null = () => null) {
+		this.#find = find;
 		this.#file = file;
 		this.#secrets = secrets;
 		this.#connect = connect;
@@ -131,7 +138,35 @@ export class ConnectionManager {
 	/** Which of a connection's keys are set (never their values). */
 	keysSet(id: string): readonly string[] {
 		const values = this.#secrets.get(id);
-		return Object.keys(values).filter((k) => values[k]);
+		return Object.keys(values).filter((k) => values[k] && !k.startsWith(OAUTH_PREFIX));
+	}
+
+	signedIn(id: string): boolean {
+		return Boolean(this.#secrets.get(id)[TOKENS]);
+	}
+
+	/** Settings → Sign in. `open` shows the service's page in the user's browser. */
+	async signIn(id: string, open: (url: URL) => void, run: typeof browserSignIn = browserSignIn): Promise<Answer> {
+		const connection = this.#list.find((c) => c.id === id);
+		if (!connection || connection.transport !== "http") return { text: "That connection has no sign-in.", failed: true };
+		if (this.#signingIn.has(id)) return { text: "A sign-in is already open in your browser.", failed: true };
+		this.#signingIn.add(id);
+		try {
+			await run(id, connection.url ?? "", this.#secrets, open);
+			// Removed or pointed elsewhere while the browser was open: keep no token.
+			if (this.#list.find((c) => c.id === id)?.url !== connection.url) {
+				forgetSignIn(id, this.#secrets);
+				return { text: "That connection changed during the sign-in, so it was not kept.", failed: true };
+			}
+			this.#list = this.#list.map((c) => (c.id === id ? { ...c, enabled: true } : c));
+			this.#save();
+			await this.#drop(id);
+			return { text: "Signed in.", failed: false };
+		} catch (cause) {
+			return { text: describe(cause, connection), failed: true };
+		} finally {
+			this.#signingIn.delete(id);
+		}
 	}
 
 	/**
@@ -151,7 +186,9 @@ export class ConnectionManager {
 			else current[key] = value.trim();
 		}
 		// Keys the connection no longer lists go.
-		for (const key of Object.keys(current)) if (!connection.secretKeys.includes(key)) delete current[key];
+		// A sign-in belongs to one address: it must not follow the connection to another.
+		const moved = index < 0 || this.#list[index]?.url !== connection.url;
+		for (const key of Object.keys(current)) if (key.startsWith(OAUTH_PREFIX) ? moved : !connection.secretKeys.includes(key)) delete current[key];
 		this.#secrets.set(connection.id, current);
 		this.#list = index < 0 ? [...this.#list, connection] : this.#list.map((c, i) => (i === index ? connection : c));
 		this.#save();
@@ -175,7 +212,7 @@ export class ConnectionManager {
 			return { text: `Connected: ${tools.length} tools (${tools.slice(0, 6).map((t) => t.name).join(", ")}${tools.length > 6 ? ", …" : ""}).`, failed: false };
 		} catch (cause) {
 			void this.#drop(id);
-			return { text: describe(cause), failed: true };
+			return { text: describe(cause, connection), failed: true };
 		}
 	}
 
@@ -207,14 +244,25 @@ export class ConnectionManager {
 			return formatToolResult(result);
 		} catch (cause) {
 			void this.#drop(id);
-			return { text: `${connection.name}: ${describe(cause)}`, failed: true };
+			return { text: `${connection.name}: ${describe(cause, connection)}`, failed: true };
 		}
+	}
+
+	/** A program TeezOS knows is run by its full path, so PATH does not matter. */
+	#located(connection: Connection): Connection {
+		const found = connection.command === TOOLS[connection.preset]?.command ? this.#find(connection.preset) : null;
+		return found ? { ...connection, command: found } : connection;
+	}
+
+	/** Only once signed in: before that, a 401 is reported rather than starting a sign-in. */
+	#provider(connection: Connection): OAuthClientProvider | undefined {
+		return connection.transport === "http" && this.signedIn(connection.id) ? authProvider(connection.id, this.#secrets, "http://127.0.0.1/callback") : undefined;
 	}
 
 	async #tools(connection: Connection): Promise<readonly ToolInfo[]> {
 		let live = this.#live.get(connection.id);
 		if (!live) {
-			const client = withTimeout(this.#connect(connection, this.#secrets.get(connection.id)), CONNECT_MS, `Connecting to ${connection.name}`);
+			const client = withTimeout(this.#connect(this.#located(connection), this.#secrets.get(connection.id), this.#provider(connection)), CONNECT_MS, `Connecting to ${connection.name}`);
 			live = { client, tools: null, timer: null };
 			this.#live.set(connection.id, live);
 		}
@@ -248,8 +296,12 @@ export class ConnectionManager {
 	}
 }
 
-function describe(cause: unknown): string {
+function describe(cause: unknown, connection: Connection): string {
 	const message = cause instanceof Error ? cause.message : String(cause);
+	const requires = PRESETS.find((p) => p.id === connection.preset)?.requires;
+	if (requires && /ENOENT|not recognized|Connection closed/i.test(message)) return `${connection.name} isn't installed or did not start. ${requires}`;
+	if (connection.transport === "http" && !connection.bearerKey && /invalid_(grant|client)|InvalidGrant|InvalidClient/i.test(`${cause instanceof Error ? cause.constructor.name : ""} ${message}`)) return "Sign in again in Settings → Connections.";
+	if (connection.transport === "http" && !connection.bearerKey && /401|unauthori[sz]ed/i.test(message)) return "Sign in in Settings → Connections.";
 	if (/ENOENT|not recognized|spawn .* ENOENT/i.test(message)) return `Its program was not found (${message}). For npx servers, Node.js must be installed.`;
 	if (/401|unauthori[sz]ed|invalid.*token/i.test(message)) return `The service refused the key (${message.slice(0, 200)}).`;
 	return message.slice(0, 400);

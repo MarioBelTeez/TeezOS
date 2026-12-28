@@ -10,6 +10,7 @@ import { registerWorkspaceIpc } from "./ipc/workspace.ts";
 import { registerChatIpc } from "./ipc/chat.ts";
 import { registerAgentsIpc } from "./ipc/agents.ts";
 import { ghStatus } from "./github/gh.ts";
+import { findTool } from "./connections/tools.ts";
 import { connectionSecrets, registerConnectionsIpc } from "./ipc/connections.ts";
 import { ConnectionManager } from "./connections/manager.ts";
 import { providerKeys, registerProvidersIpc } from "./ipc/providers.ts";
@@ -465,8 +466,9 @@ if (gotSingleInstanceLock) void app.whenReady().then(() => {
 	// Every chat, as the phone mirror would send it; it only leaves the PC while mirroring is on.
 	const mirror = new MirrorBridge();
 	// Outside services every chat can call through `teezos`; their keys stay in the encrypted store.
-	const connections = new ConnectionManager(join(app.getPath("userData"), "connections.json"), connectionSecrets(new SecretStore(join(app.getPath("userData"), "secrets.json"))));
-	registerConnectionsIpc(connections);
+	const toolHost = { root: join(app.getPath("userData"), "tools"), env: process.env, platform: process.platform, arch: process.arch };
+	const connections = new ConnectionManager(join(app.getPath("userData"), "connections.json"), connectionSecrets(new SecretStore(join(app.getPath("userData"), "secrets.json"))), undefined, (preset) => findTool(preset, toolHost));
+	registerConnectionsIpc(connections, toolHost);
 	const providers = new ProviderManager(join(app.getPath("userData"), "providers.json"), providerKeys(new SecretStore(join(app.getPath("userData"), "secrets.json"))));
 	registerProvidersIpc(providers);
 	app.on("will-quit", () => providers.close());

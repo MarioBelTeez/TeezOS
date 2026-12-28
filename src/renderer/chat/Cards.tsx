@@ -12,6 +12,7 @@ import { summarize } from "./summarize.ts";
 import { needsLogin } from "./agent-options.ts";
 import { browserEnabled, openInBrowser } from "../browser/open.ts";
 import { parseQuestionInput, QuestionCard } from "./QuestionCard.tsx";
+import { isBlankAnswers } from "../../shared/questions.ts";
 import { turnDuration } from "./turn-duration.ts";
 
 /**
@@ -232,7 +233,7 @@ export const CardView = memo(function CardView({
 						<QuestionCard
 							questions={questions}
 							agentName={agentName}
-							settledText={card.status === "done" && card.result ? card.result : undefined}
+							settledText={card.status === "done" && card.result && !isBlankAnswers(card.result) ? card.result : undefined}
 							onSubmit={(answers) => {
 								const formatted = Object.entries(answers)
 									.map(([q, a]) => `${q}\n→ ${a}`)

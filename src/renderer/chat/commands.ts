@@ -7,7 +7,7 @@ import { fuzzyScore } from "../../shared/fuzzy.ts";
  * ones. Pure, so the merge and the filter are tested without a window.
  */
 
-export type CommandAction = "insert" | "clear" | "model" | "mode" | "effort" | "context" | "cost" | "resume" | "btw" | "orchestrator" | "plain";
+export type CommandAction = "insert" | "clear" | "model" | "mode" | "effort" | "context" | "cost" | "resume" | "btw" | "orchestrator" | "plain" | "council";
 
 export type CommandItem = {
 	readonly name: string;
@@ -25,6 +25,7 @@ const TEEZ_COMMANDS: readonly TeezCommand[] = [
 	{ name: "clear", description: "New chat tab with the same agent, model, mode and effort", action: "clear", claudeOnly: false },
 	{ name: "context", description: "How full the context is, and the cost so far", action: "context", claudeOnly: true },
 	{ name: "cost", description: "Session cost and turns", action: "cost", claudeOnly: true },
+	{ name: "council", description: "Five advisors on any AI judge a decision (turns the chat into an Orchestrator)", action: "council", argumentHint: "<question>", claudeOnly: false },
 	{ name: "effort", description: "Pick how hard the agent thinks", action: "effort", claudeOnly: false },
 	{ name: "mode", description: "Pick what the agent may do on its own", action: "mode", claudeOnly: false },
 	{ name: "model", description: "Pick the model", action: "model", claudeOnly: false },

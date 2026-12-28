@@ -1,4 +1,7 @@
 import type { UiEvent } from "../claude/events.ts";
+import type { AgyQuestion } from "./question.ts";
+
+type QuestionAt = (conversationId: string, stepIndex: number) => AgyQuestion | null;
 
 /**
  * Convert Antigravity's stream-json into the same events a Claude chat emits,
@@ -30,9 +33,11 @@ export class AgyEventConverter {
 	#endedOnTool = false;
 	#cutShortBy: readonly string[] = [];
 	readonly #model: string;
+	readonly #questionAt: QuestionAt | undefined;
 
-	constructor(options: { readonly model: string }) {
+	constructor(options: { readonly model: string; readonly questionAt?: QuestionAt }) {
 		this.#model = options.model;
+		this.#questionAt = options.questionAt;
 	}
 
 	get conversationId(): string {
@@ -117,6 +122,17 @@ export class AgyEventConverter {
 					// agy's stream-json does not say which steps a subagent ran.
 					parentToolUseId: null,
 				},
+			];
+		}
+
+		// How `ask_question` arrives: no name, no questions (see question.ts).
+		if (type === "unknown" && state === "DONE") {
+			const asked = this.#questionAt?.(sessionId, num(step["step_index"]));
+			if (!asked) return [];
+			const toolUseId = `${sessionId}#${num(step["step_index"])}`;
+			return [
+				{ kind: "tool-start", sessionId, toolUseId, name: "ask_question", input: asked.input, parentToolUseId: null },
+				{ kind: "tool-end", sessionId, toolUseId, isError: false, content: asked.answer, parentToolUseId: null },
 			];
 		}
 

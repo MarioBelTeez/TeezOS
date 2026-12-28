@@ -4,6 +4,7 @@ import type { Workspace } from "../../main/settings/store.ts";
 import { useChats, type Chat } from "../state/chats.ts";
 import { useUi, type ComposerMenu } from "../state/ui.ts";
 import { MAX_IMAGES } from "../../shared/images.ts";
+import { councilPrompt } from "../../shared/council.ts";
 import { IMAGE_TYPES, prepareImage, type PastedImage } from "./pasted-images.ts";
 import { agentName } from "./agent-options.ts";
 import { ComposerBar, useOrchestrate } from "./ComposerBar.tsx";
@@ -165,6 +166,22 @@ export function Composer({
 			case "resume":
 				setMenu(null);
 				revealPanel("sessions");
+				return;
+			case "council":
+				setMenu(null);
+				if (!argument) {
+					// Picked from the menu: the question is still to be typed.
+					setDraft((previous) => (previous.trim() ? `/council ${previous}` : "/council "));
+					area.current?.focus();
+					return;
+				}
+				void orchestrate(true).then(() => {
+					// The switch may have moved the conversation to a new tab.
+					const { chats, activeByWorkspace } = useChats.getState();
+					const lead = chats[activeByWorkspace[workspace.id] ?? ""];
+					if (lead?.lead) send(lead.chatId, councilPrompt(argument));
+					else setDraft(`/council ${argument}`);
+				});
 				return;
 			case "orchestrator":
 			case "plain":

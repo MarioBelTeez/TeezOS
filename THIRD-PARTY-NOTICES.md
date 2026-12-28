@@ -37,3 +37,7 @@ Runs the Kokoro model inside TeezOS. https://onnxruntime.ai
 ## three.js (MIT)
 
 Draws 3D models in Canvas. https://threejs.org
+
+## Simple Icons (CC0-1.0)
+
+Service logos in Settings → Connections come from https://simpleicons.org. The logos are trademarks of their owners.

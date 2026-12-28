@@ -23,7 +23,7 @@ import type { KokoroProgress } from "../main/voice/kokoro-model.ts";
 import type { ModelChoices } from "../main/ipc/feed.ts";
 import type { AgyUsage, ClaudeUsage } from "../shared/usage.ts";
 import type { ChatSpawned } from "../shared/orchestrator.ts";
-import type { ConnectionsState } from "../main/ipc/connections.ts";
+import type { ConnectionsState, RegistryResult } from "../main/ipc/connections.ts";
 import type { ProvidersState } from "../main/ipc/providers.ts";
 import type { ProviderTest } from "../main/providers/manager.ts";
 import type { ExtrasStatus, InstallResult, LoginResult, ProviderId, ProviderState } from "../main/agents/setup.ts";
@@ -452,6 +452,9 @@ const teez = {
 			ipcRenderer.invoke("connections:save", connection, secrets),
 		removeConnection: (id: string): Promise<ConnectionsState> => ipcRenderer.invoke("connections:remove", id),
 		testConnection: (id: string): Promise<{ text: string; failed: boolean }> => ipcRenderer.invoke("connections:test", id),
+		signInConnection: (id: string): Promise<{ text: string; failed: boolean; state: ConnectionsState }> => ipcRenderer.invoke("connections:sign-in", id),
+		installConnection: (id: string): Promise<{ text: string; failed: boolean; state: ConnectionsState }> => ipcRenderer.invoke("connections:install", id),
+		searchRegistry: (query: string): Promise<RegistryResult> => ipcRenderer.invoke("connections:registry", query),
 		/** Settings → Local & API models. A key is sent to be saved, never read back. */
 		providers: (): Promise<ProvidersState> => ipcRenderer.invoke("providers:list"),
 		saveProvider: (provider: unknown, key?: string): Promise<{ ok: boolean; error?: string; state: ProvidersState }> => ipcRenderer.invoke("providers:save", provider, key),

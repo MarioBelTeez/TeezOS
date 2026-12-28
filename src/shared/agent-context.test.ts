@@ -30,8 +30,9 @@ describe("teezosContext", () => {
 		expect(teezosContext({ agent: "codex", vaultPath: null })).not.toContain("GitHub CLI");
 	});
 
-	test("Antigravity is told to ask in plain text (its question tool comes back blank)", () => {
-		expect(teezosContext({ agent: "agy", vaultPath: null })).toMatch(/plain text/i);
+	test("Antigravity is told to end its turn after asking (the answer is the next message)", () => {
+		expect(teezosContext({ agent: "agy", vaultPath: null })).toMatch(/end your turn/i);
+		expect(teezosContext({ agent: "claude", vaultPath: null })).not.toMatch(/end your turn/i);
 	});
 });
 

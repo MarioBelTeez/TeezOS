@@ -6,6 +6,8 @@
  * and the Settings page (which edits them).
  */
 
+import { CATALOG, type Category } from "./catalog.ts";
+
 export type ConnectionTransport = "stdio" | "http";
 
 export type Connection = {
@@ -41,50 +43,14 @@ export type Preset = {
 	readonly bearerKey?: string;
 	/** Where to make the key. */
 	readonly keyUrl?: string;
+	readonly category: Category;
+	/** How you get in: browser sign-in, a pasted key, or nothing. */
+	readonly auth: "oauth" | "key" | "none";
+	/** Shown when a program the user installs themselves is missing. */
+	readonly requires?: string;
 };
 
-export const PRESETS: readonly Preset[] = [
-	{
-		id: "github",
-		name: "GitHub",
-		blurb: "Repos, issues, pull requests and Actions, through GitHub's own MCP server.",
-		transport: "http",
-		url: "https://api.githubcopilot.com/mcp/",
-		secrets: [{ key: "GITHUB_TOKEN", label: "Personal access token", hint: "Fine-grained, with only the repos and rights you want AIs to have." }],
-		bearerKey: "GITHUB_TOKEN",
-		keyUrl: "https://github.com/settings/personal-access-tokens/new",
-	},
-	{
-		id: "supabase",
-		name: "Supabase",
-		blurb: "Your projects' tables, SQL, logs and docs. Read-only: AIs can look, not change.",
-		transport: "stdio",
-		command: "npx",
-		args: ["-y", "@supabase/mcp-server-supabase@latest", "--read-only"],
-		secrets: [{ key: "SUPABASE_ACCESS_TOKEN", label: "Access token", hint: "Account → Access Tokens in the Supabase dashboard." }],
-		keyUrl: "https://supabase.com/dashboard/account/tokens",
-	},
-	{
-		id: "brave-search",
-		name: "Brave Search",
-		blurb: "Web, news and image search for AIs that have no search of their own.",
-		transport: "stdio",
-		command: "npx",
-		args: ["-y", "@brave/brave-search-mcp-server"],
-		secrets: [{ key: "BRAVE_API_KEY", label: "API key", hint: "The free plan is enough to start." }],
-		keyUrl: "https://api-dashboard.search.brave.com/app/keys",
-	},
-	{
-		id: "context7",
-		name: "Context7",
-		blurb: "Current docs and code examples for libraries and frameworks. Works without a key.",
-		transport: "http",
-		url: "https://mcp.context7.com/mcp",
-		secrets: [{ key: "CONTEXT7_API_KEY", label: "API key", hint: "Optional: raises the rate limit.", optional: true }],
-		bearerKey: "CONTEXT7_API_KEY",
-		keyUrl: "https://context7.com/dashboard",
-	},
-];
+export { CATALOG as PRESETS };
 
 export const MAX_CONNECTIONS = 30;
 const ID = /^[a-z][a-z0-9-]{0,31}$/;

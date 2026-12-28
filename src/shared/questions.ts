@@ -15,6 +15,16 @@ export type NormalizedQuestion = {
 	readonly options: readonly NormalizedOption[];
 };
 
+/**
+ * A headless Antigravity run cannot ask anyone: `ask_question` comes back at
+ * once as empty "A1:", "A2:" lines (sometimes under timestamps). That is not an
+ * answer, so the card must stay open for the user.
+ */
+export function isBlankAnswers(result: string): boolean {
+	const lines = result.split("\n").map((line) => line.trim()).filter((line) => line && !/^(Created|Completed) At:/.test(line));
+	return lines.length > 0 && lines.every((line) => /^A\d+:( User Skipped)?$/.test(line));
+}
+
 /** Parses either Claude's `AskUserQuestion` or Antigravity's `ask_question` input shape. */
 export function parseQuestionInput(input: Readonly<Record<string, unknown>>): readonly NormalizedQuestion[] {
 	const raw = input["questions"];

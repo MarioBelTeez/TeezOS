@@ -10,6 +10,33 @@ export type ChangelogEntry = { readonly version: string; readonly date: string; 
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
 	{
+		version: "1.4.0",
+		date: "2026-12-28",
+		sections: [
+			{
+				title: "LLM Council",
+				items: ["Type /council and a question: five advisors argue it from different sides, then you get one verdict. It runs in Teez Orchestrator, so it uses your plan limits faster than a normal message."],
+			},
+			{
+				title: "Connections",
+				items: [
+					"Browse 25 services with search and categories, instead of a short list: Settings → Connections.",
+					"Sign in to services like Notion, Linear or Vercel in your browser, with no key to copy.",
+					"Search the official MCP registry for more. Nothing there is checked, so only add what you trust.",
+					"Obscura, a browser your AIs can drive, is found by itself, and can be installed from its card on Windows.",
+				],
+			},
+			{
+				title: "Phone",
+				items: ["Notifications are tried again after a lost connection.", "The phone app's background is pure black."],
+			},
+			{
+				title: "Fixes",
+				items: ["Antigravity's questions show as cards you can answer.", "Antigravity replies show how long they really took."],
+			},
+		],
+	},
+	{
 		version: "1.3.0",
 		date: "2026-12-26",
 		sections: [

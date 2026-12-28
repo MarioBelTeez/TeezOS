@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 import { ExternalLink } from "lucide-react";
-import type { ConnectionsState, ConnectionView } from "../../../main/ipc/connections.ts";
+import type { ConnectionsState, ConnectionView, RegistryResult } from "../../../main/ipc/connections.ts";
 import { connectionFromPreset, type Preset } from "../../../shared/connections.ts";
+import { CATEGORIES } from "../../../shared/catalog.ts";
+import { registryId, type RegistryEntry } from "../../../shared/registry.ts";
 import { useUi } from "../../state/ui.ts";
 import { Button, Note, Row, Section, Toggle } from "./controls.tsx";
+import { ServiceIcon } from "./ServiceIcon.tsx";
 
 /**
  * Outside services every AI in TeezOS can use with `teezos NAME TOOL`. Keys
@@ -16,6 +19,7 @@ const input = "w-full border border-border bg-surface px-2 py-1 font-mono text-[
 export function ConnectionsPage(): React.JSX.Element {
 	const [state, setState] = useState<ConnectionsState | null>(null);
 	const [adding, setAdding] = useState<"custom" | null>(null);
+	const [tab, setTab] = useState<"browse" | "registry">("browse");
 
 	useEffect(() => {
 		void window.teez.agents.connections().then(setState);
@@ -23,13 +27,12 @@ export function ConnectionsPage(): React.JSX.Element {
 
 	if (!state) return <Section title="Connections">{null}</Section>;
 	const used = new Set(state.connections.map((c) => c.id));
-	const offered = state.presets.filter((p) => !used.has(p.id));
 
 	return (
 		<>
 			<Section title="Connections">
 				<Note>
-					Services every AI here can use, Claude, Codex and Antigravity alike: they run <span className="text-text">teezos NAME TOOL</span> and only read a service's tools when they need them, so nothing is added to every message. Keys stay encrypted in TeezOS; AIs never see them. Chats opened after a change see it.
+					Services every AI here can use, Claude, Codex and Antigravity alike: they run <span className="text-text">teezos NAME TOOL</span> and only read a service's tools when they need them, so nothing is added to every message. Keys and sign-ins stay encrypted in TeezOS; AIs never see them. Chats opened after a change see it.
 				</Note>
 				{state.connections.length === 0 ? <p className="font-mono text-[11px] text-muted">None yet. Add one below.</p> : null}
 				{state.connections.map((c) => (
@@ -37,20 +40,11 @@ export function ConnectionsPage(): React.JSX.Element {
 				))}
 			</Section>
 			<Section title="Add">
-				{offered.map((preset) => (
-					<Row key={preset.id} label={preset.name} hint={preset.blurb}>
-						<Button
-							onClick={() =>
-								void window.teez.agents.saveConnection({ ...connectionFromPreset(preset), enabled: preset.secrets.every((s) => s.optional) }, {}).then((r) => {
-									setState(r.state);
-									if (!r.ok) useUi.getState().toast(r.error ?? "Could not add it.", "error");
-								})
-							}
-						>
-							Add
-						</Button>
-					</Row>
-				))}
+				<div className="flex gap-1.5">
+					<Chip on={tab === "browse"} onClick={() => setTab("browse")}>Browse</Chip>
+					<Chip on={tab === "registry"} onClick={() => setTab("registry")}>Registry</Chip>
+				</div>
+				{tab === "browse" ? <Browse presets={state.presets} used={used} onState={setState} /> : <Registry used={used} onState={setState} />}
 				<Row label="Your own MCP server" hint="Any MCP server: a program TeezOS starts (stdio) or an https address.">
 					<Button onClick={() => setAdding("custom")}>Add custom…</Button>
 				</Row>
@@ -60,16 +54,127 @@ export function ConnectionsPage(): React.JSX.Element {
 	);
 }
 
+function Chip({ on, onClick, children }: { readonly on: boolean; readonly onClick: () => void; readonly children: React.ReactNode }): React.JSX.Element {
+	return (
+		<button type="button" aria-pressed={on} onClick={onClick} className={`border px-2 py-0.5 font-condensed text-xs uppercase tracking-wider ${on ? "border-red bg-red/20 text-text" : "border-border text-muted hover:text-text"}`}>
+			{children}
+		</button>
+	);
+}
+
+const HOW: Readonly<Record<Preset["auth"], string>> = { oauth: "Sign in", key: "API key", none: "No key" };
+
+function Tile({ icon, title, badge, text, detail, added, onAdd }: { readonly icon: string; readonly title: string; readonly badge: string; readonly text: string; readonly detail?: string; readonly added: boolean; readonly onAdd: () => void }): React.JSX.Element {
+	return (
+		<div className="flex flex-col gap-1 border border-border bg-surface/40 p-2.5">
+			<span className="flex items-center gap-2 font-condensed text-sm font-semibold uppercase tracking-wider text-text">
+				<ServiceIcon id={icon} name={title} />
+				{title}
+			</span>
+			{detail ? <span className="break-all font-mono text-[10px] text-muted">{detail}</span> : null}
+			<span className="flex-1 font-mono text-[10.5px] text-muted">{text}</span>
+			<div className="flex items-center justify-between gap-2">
+				<span className="font-mono text-[10px] uppercase text-muted">{badge}</span>
+				{added ? <span className="font-mono text-[10.5px] text-muted">Added</span> : <Button onClick={onAdd}>Add</Button>}
+			</div>
+		</div>
+	);
+}
+
+function save(connection: unknown, onState: (s: ConnectionsState) => void): void {
+	void window.teez.agents.saveConnection(connection, {}).then((r) => {
+		onState(r.state);
+		if (!r.ok) useUi.getState().toast(r.error ?? "Could not add it.", "error");
+		else useUi.getState().toast("Added. Finish setting it up at the top of this page.", "info");
+	});
+}
+
+const grid = "grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-2";
+
+function Browse({ presets, used, onState }: { readonly presets: readonly Preset[]; readonly used: ReadonlySet<string>; readonly onState: (s: ConnectionsState) => void }): React.JSX.Element {
+	const [query, setQuery] = useState("");
+	const [category, setCategory] = useState<string | null>(null);
+	const words = query.trim().toLowerCase();
+	const shown = presets.filter((p) => (!category || p.category === category) && (!words || `${p.name} ${p.blurb} ${p.category}`.toLowerCase().includes(words)));
+	return (
+		<div className="space-y-2">
+			<input className={input} aria-label="Search services" placeholder="Search services…" value={query} onChange={(e) => setQuery(e.target.value)} />
+			<div className="flex flex-wrap gap-1.5">
+				<Chip on={category === null} onClick={() => setCategory(null)}>All</Chip>
+				{CATEGORIES.map((c) => (
+					<Chip key={c} on={category === c} onClick={() => setCategory(c)}>{c}</Chip>
+				))}
+			</div>
+			<div className={grid}>
+				{shown.map((p) => (
+					<Tile
+						key={p.id}
+						icon={p.id}
+						title={p.name}
+						badge={p.requires ? "Needs a program" : HOW[p.auth]}
+						text={p.blurb}
+						added={used.has(p.id)}
+						// Off until it has its key or its sign-in.
+						onAdd={() => save({ ...connectionFromPreset(p), enabled: p.auth === "none" && !p.requires }, onState)}
+					/>
+				))}
+			</div>
+			{shown.length === 0 ? <p className="font-mono text-[11px] text-muted">Nothing here. Try the Registry tab.</p> : null}
+		</div>
+	);
+}
+
+function Registry({ used, onState }: { readonly used: ReadonlySet<string>; readonly onState: (s: ConnectionsState) => void }): React.JSX.Element {
+	const [query, setQuery] = useState("");
+	const [result, setResult] = useState<RegistryResult | null>(null);
+	const [busy, setBusy] = useState(false);
+
+	const search = async (): Promise<void> => {
+		setBusy(true);
+		try {
+			setResult(await window.teez.agents.searchRegistry(query));
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const add = (entry: RegistryEntry): void => {
+		const what = entry.transport === "http" ? entry.url : [entry.command, ...(entry.args ?? [])].join(" ");
+		const warning = entry.transport === "http" ? "Your AIs will send requests to this address." : "This program will run on your PC with your rights.";
+		if (!window.confirm(`Add ${entry.name}?\n\n${what}\n\n${warning} Nobody has checked it. Only add it if you trust the publisher.`)) return;
+		const { name, title, description: _description, ...how } = entry;
+		save({ ...how, id: registryId(name, used), name: title, preset: "registry", enabled: false }, onState);
+	};
+
+	return (
+		<div className="space-y-2">
+			<Note>The official MCP registry. Anyone can publish there and nothing is checked. Your search words are sent to it.</Note>
+			<div className="flex gap-2">
+				<input className={input} aria-label="Search the registry" placeholder="Search the registry…" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void search(); }} />
+				<Button disabled={busy || !query.trim()} onClick={() => void search()}>{busy ? "Searching…" : "Search"}</Button>
+			</div>
+			{result?.error ? <p className="font-mono text-[11px] text-red-hot">{result.error}</p> : null}
+			{result?.ok && result.entries.length === 0 ? <p className="font-mono text-[11px] text-muted">No matches.</p> : null}
+			<div className={grid}>
+				{result?.entries.map((entry) => (
+					<Tile key={entry.name} icon="" title={entry.title} detail={`${entry.name} · ${entry.url ?? entry.args?.join(" ") ?? ""}`} badge="Unchecked" text={entry.description} added={false} onAdd={() => add(entry)} />
+				))}
+			</div>
+		</div>
+	);
+}
+
 function ConnectionCard({ connection, preset, onState }: { readonly connection: ConnectionView; readonly preset: Preset | undefined; readonly onState: (s: ConnectionsState) => void }): React.JSX.Element {
 	const [values, setValues] = useState<Record<string, string>>({});
 	const [result, setResult] = useState<{ text: string; failed: boolean } | null>(null);
 	const [busy, setBusy] = useState(false);
 	const toast = useUi((s) => s.toast);
 	const fields = connection.secretKeys.map((key) => preset?.secrets.find((s) => s.key === key) ?? { key, label: key, hint: "" });
+	const canSignIn = connection.transport === "http" && (preset ? preset.auth === "oauth" : !connection.bearerKey);
 	const missing = fields.some((f) => !("optional" in f && f.optional) && !connection.keysSet.includes(f.key));
 
 	const save = async (patch: Partial<ConnectionView> = {}): Promise<boolean> => {
-		const { keysSet: _ignored, ...plain } = { ...connection, ...patch };
+		const { keysSet: _ignored, signedIn: _signedIn, installed: _installed, canInstall: _canInstall, ...plain } = { ...connection, ...patch };
 		const r = await window.teez.agents.saveConnection(plain, values);
 		onState(r.state);
 		if (!r.ok) toast(r.error ?? "Could not save.", "error");
@@ -88,9 +193,36 @@ function ConnectionCard({ connection, preset, onState }: { readonly connection: 
 		}
 	};
 
+	const needsInstall = Boolean(preset?.requires) && !connection.installed;
+	const install = async (): Promise<void> => {
+		if (!window.confirm(`Download ${connection.name} from its GitHub releases and install it for TeezOS?`)) return;
+		setBusy(true);
+		setResult({ text: "Downloading…", failed: false });
+		try {
+			const r = await window.teez.agents.installConnection(connection.id);
+			onState(r.state);
+			setResult(r);
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const signIn = async (): Promise<void> => {
+		setBusy(true);
+		setResult({ text: "Finish signing in in your browser…", failed: false });
+		try {
+			const r = await window.teez.agents.signInConnection(connection.id);
+			onState(r.state);
+			setResult(r);
+		} finally {
+			setBusy(false);
+		}
+	};
+
 	return (
 		<div className="cut-corner space-y-2 border border-border bg-surface/40 p-3">
 			<div className="flex items-center gap-2">
+				<ServiceIcon id={connection.preset} name={connection.name} />
 				<span className="font-condensed text-sm font-semibold uppercase tracking-wider text-text">{connection.name}</span>
 				<span className="font-mono text-[10.5px] text-muted">teezos {connection.id}</span>
 				<div className="flex-1" />
@@ -116,7 +248,10 @@ function ConnectionCard({ connection, preset, onState }: { readonly connection: 
 			))}
 			<div className="flex flex-wrap items-center gap-2">
 				{Object.keys(values).length > 0 ? <Button tone="hot" onClick={() => void save()}>Save key</Button> : null}
-				<Button disabled={busy || (missing && Object.keys(values).length === 0)} onClick={() => void test()}>
+				{needsInstall && connection.canInstall ? <Button tone="hot" disabled={busy} onClick={() => void install()}>Install</Button> : null}
+				{needsInstall ? <span className="font-mono text-[10.5px] text-muted">Not installed{connection.canInstall ? "" : `. ${preset?.requires}`}</span> : null}
+				{canSignIn ? <Button tone={connection.signedIn ? "plain" : "hot"} disabled={busy} onClick={() => void signIn()}>{connection.signedIn ? "Sign in again" : "Sign in"}</Button> : null}
+				<Button disabled={busy || needsInstall || (missing && Object.keys(values).length === 0)} onClick={() => void test()}>
 					{busy ? "Testing…" : "Test"}
 				</Button>
 				{preset?.keyUrl ? (

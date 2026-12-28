@@ -37,7 +37,7 @@ export function teezosContext(options: {
 		`- ${others} may be working in this same folder in other chats. Changes you did not make may be theirs: leave them alone, and do not revert them.`,
 	];
 	if (options.agent === "agy") {
-		lines.push("- Ask questions in plain text: your question tool shows up blank in TeezOS.");
+		lines.push("- Your question tool returns at once as skipped, but the user still gets your question as a clickable card: after calling it, end your turn. Their answer arrives as the next message.");
 	}
 	if (options.vaultPath) {
 		lines.push(

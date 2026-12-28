@@ -8,6 +8,7 @@ import type { ChatImage } from "../../shared/images.ts";
 import { appendAttachedImages, writeTurnImages } from "../agents/turn-images.ts";
 import type { AgentSession, SlashCommandInfo } from "../agents/registry.ts";
 import { AgyEventConverter } from "./events.ts";
+import { readAgyQuestion } from "./question.ts";
 import { agyLaunch } from "./launch.ts";
 import { AgySubagentWatcher, parseSubagentLaunch, type AgySubagentWatcherOptions, type SubagentWatcherLike } from "./subagents.ts";
 
@@ -215,7 +216,7 @@ export class AgySession implements AgentSession {
 		const now = this.#deps.now ?? Date.now;
 		this.#stopped = false;
 		if (continues === 0) this.#startedAt = now();
-		const converter = new AgyEventConverter({ model: this.#model });
+		const converter = new AgyEventConverter({ model: this.#model, questionAt: readAgyQuestion });
 		const stderr: string[] = [];
 		let sawResult = false;
 		let goOn: string | null = null;
@@ -262,7 +263,8 @@ export class AgySession implements AgentSession {
 						}
 					}
 				}
-				this.#emit(event);
+				// agy's duration_seconds counts from the conversation's start, not this turn's.
+				this.#emit(event.kind === "turn-end" ? { ...event, durationMs: now() - this.#startedAt } : event);
 			}
 			if (converter.conversationId) this.#conversationId = converter.conversationId;
 		});
