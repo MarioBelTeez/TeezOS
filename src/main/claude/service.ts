@@ -350,7 +350,8 @@ export class ClaudeSession {
 					if (event.kind === "session-ready") this.#sessionId = event.sessionId;
 					if (
 						event.kind === "turn-end" ||
-						event.kind === "turn-cancelled" ||
+						// What is queued behind a stopped turn is answered next: idle says when that is done.
+						(event.kind === "turn-cancelled" && !event.goesOn) ||
 						event.kind === "run-error" ||
 						(event.kind === "session-state" && event.state === "idle")
 					) {
