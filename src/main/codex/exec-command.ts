@@ -4,6 +4,8 @@ export type ExecCall = {
 	readonly kind: "run" | "review" | "resume";
 	readonly model: string;
 	readonly prompt: string | null;
+	/** Ordered literal fragments of an interpolated prompt, when available. */
+	readonly promptParts: readonly string[] | null;
 	readonly promptFile: string | null;
 	readonly cwd: string | null;
 	readonly resumeId: string | null;
@@ -16,19 +18,37 @@ export type ExecCommand = {
 	readonly open: boolean;
 };
 
-type Word = { text: string; dynamic: boolean };
-type Input = { file: string | null; body: string | null };
-type Part = { words: Word[]; input: Input; end: string };
+type Word = { text: string; dynamic: boolean; parts?: string[]; substitutions?: string[]; hereString?: boolean };
+type Token = Word & { raw: string };
+type Input = { file: string | null; body: Word | null };
+type Part = { words: Token[]; input: Input; end: string };
 
-function literal(word: Word | undefined): string | null {
+function literal(word: Word | null | undefined): string | null {
 	return word && !word.dynamic ? word.text : null;
 }
 
-/** A folder named from another one; null when it cannot be known from the command alone. */
-function folderFrom(base: string | null, value: string | null): string | null {
-	const path = normalizePath(value);
-	if (!path || win32.isAbsolute(path)) return path;
-	return base ? (/^[a-z]:/i.test(base) ? win32 : posix).join(base, path) : null;
+// undefined is the caller's starting directory, null is an unknown cd target.
+type Folder = { path: string; parent?: Folder } | null | undefined;
+
+function folderFrom(base: Folder, value: string | null): Folder {
+	if (!value) return null;
+	const path = normalizePath(value) ?? value;
+	if (base === undefined || win32.isAbsolute(path) || path.startsWith("~")) return { path };
+	return base && { path, parent: base };
+}
+
+// Materialize once per call. Joining after each cd repeatedly copies a growing path.
+function folderPath(folder: Folder): string | null {
+	if (!folder) return null;
+	if (!folder.parent) return folder.path;
+	const paths = [folder.path];
+	while (folder.parent) {
+		folder = folder.parent;
+		paths.push(folder.path);
+	}
+	const format = /^[a-z]:/i.test(folder.path) || folder.path.includes("\\") ? win32 : posix;
+	const path = paths.reverse().join(format.sep);
+	return win32.isAbsolute(folder.path) ? format.normalize(path) : path;
 }
 
 function normalizePath(value: string | null): string | null {
@@ -38,56 +58,108 @@ function normalizePath(value: string | null): string | null {
 	return value[1]!.toUpperCase() + ":" + value.slice(2).replaceAll("/", "\\");
 }
 
-// Keep substitutions opaque. Separators inside a prompt must never start another run.
-function readWord(source: string, start: number): { word: Word; next: number } {
-	let text = "";
-	let dynamic = false;
+// Match nested expansions iteratively, even for incomplete or deeply nested input.
+function expansionEnd(source: string, start: number): number {
+	const closes = [source[start + 1] === "(" ? ")" : "}"];
+	const quotes = [""];
 	let quote = "";
-	const outerQuotes: string[] = [];
+	for (let i = start + 2; i < source.length; i++) {
+		const c = source[i]!;
+		if (quote !== "'" && (c === "\\" || c === "`")) {
+			i++;
+		} else if (c === quote || (!quote && (c === "'" || c === '"'))) {
+			quote = quote ? "" : c;
+		} else if (quote !== "'" && c === "$" && (source[i + 1] === "(" || source[i + 1] === "{")) {
+			closes.push(source[++i] === "(" ? ")" : "}");
+			quotes.push(quote);
+			quote = "";
+		} else if (!quote && c === "(" && closes.at(-1) === ")") {
+			closes.push(")");
+			quotes.push("");
+		} else if (!quote && c === closes.at(-1)) {
+			closes.pop();
+			if (!closes.length) return i + 1;
+			quote = quotes.pop()!;
+		}
+	}
+	return -1;
+}
+
+const variable = /\$(?:(?:env|global|script|local|private):\w+|[a-z_]\w*|[\d@?*#$!])|%\w+%/iy;
+
+// Keep expansions separate from literal text. Only command positions may run their contents.
+function readWord(source: string, start: number, mode: "word" | "body" | "cmd" = "word"): { word: Word; next: number } {
+	const body = mode === "body";
+	let text = "";
+	let piece = "";
+	let quote = "";
+	const word: Word = { text: "", dynamic: false };
 	let i = start;
 	let from = i;
 	while (i < source.length) {
 		const c = source[i]!;
 		const next = source[i + 1] ?? "";
-		if (!quote && !outerQuotes.length && /[\s;&|()<>]/.test(c)) break;
+		if (!body && !quote && /[\s;&|()<>]/.test(c)) break;
 		if (quote !== "'" && (c === "\\" || c === "`") && next) {
-			if (next === "\n" || /["$`]/.test(next) || (!quote && /[\s';&|()<>#]/.test(next))) {
-				text += source.slice(from, i) + (next === "\n" ? "" : next);
+			if (next === "\n" || /[$`]/.test(next) || (!body && (next === '"' || (!quote && /[\s';&|()<>#]/.test(next))))) {
+				piece += source.slice(from, i) + (next === "\n" ? "" : next);
 				i += 2;
 				from = i;
 				continue;
 			}
 		}
 		if (quote === "'" && c === "'" && next === "'") {
-			text += source.slice(from, i) + "'";
+			piece += source.slice(from, i) + "'";
 			i += 2;
 			from = i;
 			continue;
 		}
-		if (c === quote || (!quote && (c === "'" || c === '"'))) {
-			text += source.slice(from, i);
+		// cmd /c "program "argument"" passes the inner quotes to the child shell.
+		if (mode === "cmd" && quote === '"' && c === '"' && next && !/[\s;&|()<>]/.test(next)) {
+			const end = source.indexOf('"', i + 1);
+			i = end < 0 ? source.length : end + 1;
+			continue;
+		}
+		if (!body && (c === quote || (!quote && (c === "'" || c === '"')))) {
+			piece += source.slice(from, i);
 			quote = quote ? "" : c;
 			from = ++i;
 			continue;
 		}
-		if (quote !== "'" && c === "$" && /[\w{(@?]/.test(next)) {
-			dynamic = true;
-			if (next === "(") {
-				outerQuotes.push(quote);
-				quote = "";
-				i++;
+		if (quote !== "'" && (c === "$" || (!body && c === "%"))) {
+			let end = i;
+			if (c === "$" && (next === "(" || next === "{")) {
+				end = expansionEnd(source, i);
+				if (end < 0) end = source.length;
+				else if (next === "(" && !body) (word.substitutions ??= []).push(source.slice(i + 2, end - 1));
+			} else {
+				variable.lastIndex = i;
+				if (variable.test(source)) end = variable.lastIndex;
 			}
-		} else if (!quote && outerQuotes.length) {
-			if (c === "(") outerQuotes.push("");
-			if (c === ")") quote = outerQuotes.pop()!;
+			if (end > i) {
+				word.dynamic = true;
+				piece += source.slice(from, i);
+				if (piece.trim()) (word.parts ??= []).push(piece.trim());
+				text += piece + source.slice(i, end);
+				piece = "";
+				from = i = end;
+				continue;
+			}
 		}
 		i++;
 	}
-	text += source.slice(from, i);
-	return { word: { text, dynamic: dynamic || /%\w+%|^%%?\w$/.test(text) }, next: i };
+	piece += source.slice(from, i);
+	if (word.dynamic && piece.trim()) (word.parts ??= []).push(piece.trim());
+	word.text = text + piece;
+	if (!body && /^%%?\w$/.test(word.text)) word.dynamic = true;
+	return { word, next: i };
 }
 
-type Heredoc = { delimiter: string; input: Input; tabs: boolean };
+function bodyWord(body: string, expand: boolean): Word {
+	return expand ? readWord(body, 0, "body").word : { text: body, dynamic: false };
+}
+
+type Heredoc = { delimiter: string; input: Input; tabs: boolean; expand: boolean };
 
 // The shell reads all queued heredocs after the command line, in order.
 function readHeredoc(source: string, start: number, doc: Heredoc): number {
@@ -98,7 +170,7 @@ function readHeredoc(source: string, start: number, doc: Heredoc): number {
 		const value = source.slice(line, stop);
 		if ((doc.tabs ? value.replace(/^\t+/, "") : value) === doc.delimiter) {
 			const body = source.slice(start, Math.max(start, line - 1));
-			doc.input.body = doc.tabs ? body.replace(/^\t+/gm, "") : body;
+			doc.input.body = bodyWord(doc.tabs ? body.replace(/^\t+/gm, "") : body, doc.expand);
 			return stop + 1;
 		}
 		line = stop + 1;
@@ -106,9 +178,28 @@ function readHeredoc(source: string, start: number, doc: Heredoc): number {
 	return source.length;
 }
 
+const hereStart = /@(['"])[ \t]*\n/y;
+const assignment = /\$\w+[ \t]*=(?!=)/y;
+
+function readToken(source: string, start: number, words: Token[]): { word: Word; next: number } {
+	if (source[start] === '"' && words.at(-1)?.text.toLowerCase() === "/c" && /(?:^|[\\/])cmd(?:\.exe)?$/i.test(words[0]!.text)) {
+		return readWord(source, start, "cmd");
+	}
+	hereStart.lastIndex = start;
+	const match = hereStart.exec(source);
+	if (!match) return readWord(source, start);
+	// The closing quote must start a line. Quotes inside the body are ordinary text.
+	const from = hereStart.lastIndex;
+	const end = source.indexOf("\n" + match[1] + "@", from - 1);
+	if (end < 0) return { word: { text: "", dynamic: true, hereString: true }, next: source.length };
+	const word = bodyWord(source.slice(from, end), match[1] === '"');
+	word.hereString = true;
+	return { word, next: end + 3 };
+}
+
 function splitCommands(source: string): Part[] {
 	const parts: Part[] = [];
-	let words: Word[] = [];
+	let words: Token[] = [];
 	let input: Input = { file: null, body: null };
 	let redirect = "";
 	const pending: Heredoc[] = [];
@@ -135,8 +226,9 @@ function splitCommands(source: string): Part[] {
 			i++;
 			if ((c === "&" || c === "|") && source[i] === c) end += source[i++];
 			parts.push({ words, input, end });
+			const piped = end === "|" && words.length === 1 && words[0]!.hereString ? words[0]! : null;
 			words = [];
-			input = { file: null, body: null };
+			input = { file: null, body: piped };
 			redirect = "";
 
 			if (c === "\n" && pending.length) {
@@ -156,13 +248,22 @@ function splitCommands(source: string): Part[] {
 			if (redirect === "<<" && source[i] === "-") redirect += source[i++];
 			continue;
 		}
-		const { word, next } = readWord(source, i);
+		if (!words.length && !redirect && c === "$") {
+			assignment.lastIndex = i;
+			if (assignment.test(source)) {
+				i = assignment.lastIndex;
+				continue;
+			}
+		}
+		const { word, next } = readToken(source, i, words);
+		const raw = source.slice(i, next);
 		i = next;
 		if (redirect === "<") input = { file: normalizePath(literal(word)), body: null };
 		else if (redirect === "<<" || redirect === "<<-") {
 			input = { file: null, body: null };
-			pending.push({ delimiter: word.text, input, tabs: redirect === "<<-" });
-		} else if (!redirect) words.push(word);
+			const delimiter = raw.startsWith("\\") ? word.text.slice(1) : word.text;
+			pending.push({ delimiter, input, tabs: redirect === "<<-", expand: raw === delimiter });
+		} else if (!redirect) words.push({ ...word, raw });
 		redirect = "";
 	}
 	if (words.length) parts.push({ words, input, end: "" });
@@ -175,7 +276,7 @@ const takesValue = new Set([
 	"--color", "--add-dir", "--enable", "--disable", "--local-provider", "--base", "--commit", "--title",
 ]);
 
-function parseCall(words: Word[], start: number, cwd: string | null, input: Input): ExecCall | null {
+function parseCall(words: Word[], start: number, cwd: Folder, input: Input): ExecCall | null {
 	let exec = false;
 	let options = true;
 	let model = "";
@@ -185,6 +286,10 @@ function parseCall(words: Word[], start: number, cwd: string | null, input: Inpu
 	for (let i = start; i < words.length; i++) {
 		const word = words[i]!;
 		const arg = word.text;
+		if (exec && word.hereString) {
+			positional.push(word);
+			continue;
+		}
 		if (options && arg === "--") {
 			options = false;
 			continue;
@@ -215,8 +320,12 @@ function parseCall(words: Word[], start: number, cwd: string | null, input: Inpu
 	}
 	if (!exec) return null;
 	const resumeId = kind === "resume" && !resumeLast ? literal(positional.shift()) : null;
-	const prompt = positional.length && positional[0]!.text !== "-" ? literal(positional[0]) : input.body;
-	return { kind, model, prompt, cwd, promptFile: input.file, resumeId, resumeLast };
+	const inline = positional[0];
+	const prompt = inline && (inline.hereString || inline.text !== "-") ? inline : input.body;
+	return {
+		kind, model, prompt: literal(prompt), promptParts: prompt?.parts ?? null,
+		cwd: folderPath(cwd), promptFile: input.file, resumeId, resumeLast,
+	};
 }
 
 const xargsValues = new Set(["-n", "-P", "-I", "-L", "-s", "-d", "-a", "-E", "--max-args", "--max-procs"]);
@@ -251,15 +360,37 @@ function unwrap(words: Word[]): { start: number; repeat: boolean } {
 	return { start, repeat };
 }
 
-/** Null when the command runs neither codex exec nor its alias codex e. */
-export function parseExecCommand(command: string): ExecCommand | null {
-	const parts = splitCommands(command.replaceAll("\r\n", "\n"));
+function shellCommand(words: Token[], start: number, executable: string): string | null {
+	const shell = executable.split(/[\\/]/).at(-1)!.toLowerCase().replace(/\.exe$/, "");
+	let i = start + 1;
+	if (shell === "bash" || shell === "sh") {
+		// Only the argument after -c is code. Remaining arguments are $0, $1, ...
+		while (words[i]?.text.startsWith("-")) {
+			if (/^-[a-z]*c[a-z]*$/i.test(words[i++]!.text)) return words[i]?.text ?? null;
+		}
+		return null;
+	}
+	if (shell === "cmd") {
+		while (/^\/(?:[dsqau]|[efv]:(?:on|off))$/i.test(words[i]?.text ?? "")) i++;
+		if (words[i]?.text.toLowerCase() !== "/c") return null;
+	} else if (shell === "powershell" || shell === "pwsh") {
+		while (/^-(?:noprofile|nologo|noninteractive)$/i.test(words[i]?.text ?? "")) i++;
+		if (!/^-(?:c|command)$/i.test(words[i]?.text ?? "")) return null;
+	} else return null;
+	const first = words[++i];
+	if (!first) return null;
+	if (i === words.length - 1) return first.text;
+	// An unquoted command still needs the original argument quotes.
+	return words.slice(i).map(word => word.raw).join(" ");
+}
+
+function parseShell(command: string, cwd: Folder, depth: number, stdin?: Input): ExecCommand | null {
+	const parts = splitCommands(command);
 	const calls: ExecCall[] = [];
 	let open = false;
-	let cwd: string | null = null;
 	let repeating = false;
 	let pendingLoop = false;
-	const scopes: { cwd: string | null; repeating: boolean }[] = [];
+	const scopes: { cwd: Folder; repeating: boolean }[] = [];
 	for (const [index, { words, input, end }] of parts.entries()) {
 		// cmd's FOR ... IN (...) DO runs one command. Bash's do block lasts until done.
 		const isDo = words[0]?.text.toLowerCase() === "do";
@@ -278,12 +409,32 @@ export function parseExecCommand(command: string): ExecCommand | null {
 		}
 		const { start, repeat } = unwrap(words);
 		const executable = literal(words[start]);
+		const inLoop = repeating || repeat || cmdLoop;
+		const source = input.body || input.file || !stdin ? input : stdin;
+		function nested(script: string, redirected?: Input): void {
+			if (depth >= 4) return;
+			const inner = parseShell(script, cwd, depth + 1, redirected);
+			if (!inner) return;
+			for (const call of inner.calls) calls.push(call);
+			open ||= inLoop || inner.open;
+		}
+		// Assignment values and output commands can capture a run. Never reparse a Codex prompt.
+		for (let i = 0; i < words.length; i++) {
+			const word = words[i]!;
+			if (!word.substitutions) continue;
+			if ((i < start && /^[a-z_]\w*=/i.test(word.text)) || i === start || executable === "echo" || executable === "printf") {
+				for (const script of word.substitutions) nested(script);
+			}
+		}
 		if (executable && /(?:^|[\\/])codex(?:\.exe|\.cmd)?$/i.test(executable)) {
-			const call = parseCall(words, start + 1, cwd, input);
+			const call = parseCall(words, start + 1, cwd, source);
 			if (call) {
 				calls.push(call);
-				open ||= repeating || repeat || cmdLoop;
+				open ||= inLoop;
 			}
+		} else if (executable && !words[start]!.hereString) {
+			const script = shellCommand(words, start, executable);
+			if (script) nested(script, source);
 		}
 		if (head && ["for", "while", "until", "foreach", "foreach-object", "function"].includes(head)) pendingLoop = true;
 		if (end === "(" && words.length === 1 && parts[index + 1]?.end === ")" && !parts[index + 1]?.words.length) {
@@ -302,4 +453,9 @@ export function parseExecCommand(command: string): ExecCommand | null {
 		}
 	}
 	return calls.length ? { calls, open } : null;
+}
+
+/** Null when the command runs neither codex exec nor its alias codex e. */
+export function parseExecCommand(command: string): ExecCommand | null {
+	return parseShell(command.replaceAll("\r\n", "\n"), undefined, 0);
 }

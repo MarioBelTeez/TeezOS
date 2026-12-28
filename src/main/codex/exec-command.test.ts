@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { parseExecCommand, type ExecCall } from "./exec-command.ts";
 
 const run: ExecCall = {
-	kind: "run", model: "", prompt: null, promptFile: null, cwd: null, resumeId: null, resumeLast: false,
+	kind: "run", model: "", prompt: null, promptParts: null, promptFile: null, cwd: null, resumeId: null, resumeLast: false,
 };
 
 describe("parseExecCommand", () => {
@@ -63,10 +63,92 @@ describe("parseExecCommand", () => {
 	test.each([
 		"codex exec", "codex exec -", "cat input | codex exec -", "Get-Content input | codex e",
 		"codex exec $prompt", 'codex exec "$env:PROMPT"', "codex exec ${prompt}", "codex exec %PROMPT%",
-		'codex exec "fix $file"', "codex exec $(cat input)", 'codex exec "$(cat input)"',
+		'codex exec "$a ${b} $(cat input)"', "codex exec $(cat input)", 'codex exec "$(cat input)"',
 		"codex exec $(echo a; codex exec fake)", "codex exec < $file",
 	])("leaves unknown input unresolved for %s", (command) => {
 		expect(parseExecCommand(command)).toEqual({ open: false, calls: [run] });
+	});
+
+	test.each([
+		['"fix $file"', ["fix"]],
+		['"Agent $1. Do X in ${dir} now"', ["Agent", ". Do X in", "now"]],
+		['"read $env:FILE then $(cat "$(pwd)/a") please"', ["read", "then", "please"]],
+		["'keep $this '${name}suffix", ["keep $this", "suffix"]],
+		['"use \\$literal and $x$y here"', ["use $literal and", "here"]],
+		['"update %FILE% now"', ["update", "now"]],
+		['"before $(echo \')\'; codex exec example) after"', ["before", "after"]],
+	] as const)("retains only literal prompt fragments in %s", (arg, promptParts) => {
+		expect(parseExecCommand("codex exec " + arg)?.calls).toEqual([{ ...run, promptParts }]);
+	});
+
+	test.each([
+		'$answer = codex exec "x"', '$x = & codex exec "x"', '$answer=codex exec "x"',
+		'out=$(codex exec "x")', 'out="$(codex exec "x")"', 'echo $(codex exec "x")',
+		'printf "%s" "output: $(codex exec "x")"', '$x = $(codex exec "x")',
+	])("finds captured output in %s", (command) => {
+		expect(parseExecCommand(command)).toEqual({ open: false, calls: [{ ...run, prompt: "x" }] });
+	});
+
+	test("keeps substitutions ordered and local to their shell", () => {
+		expect(parseExecCommand("cd /srv && echo $(cd one; codex e first) $(codex exec second); codex e third")?.calls).toEqual([
+			{ ...run, cwd: "/srv/one", prompt: "first" }, { ...run, cwd: "/srv", prompt: "second" },
+			{ ...run, cwd: "/srv", prompt: "third" },
+		]);
+	});
+
+	test.each([
+		'cmd /c codex exec "fix tests"', 'cmd.exe /d /c codex.cmd exec "fix tests"',
+		'cmd /c "codex.cmd exec "fix tests""', 'CMD.EXE /D /S /C "codex.cmd exec \\"fix tests\\""',
+		'cmd /c ""C:\\tool bin\\codex.cmd" exec "fix tests""',
+		'bash -c "codex exec \'fix tests\'"', 'sh -lc \'codex exec "fix tests"\'',
+		'powershell -Command "codex exec \'fix tests\'"', 'pwsh -c \'& codex exec "fix tests"\'',
+		'cmd /c bash -c \'codex exec "fix tests"\'',
+	])("unwraps %s", (command) => {
+		expect(parseExecCommand(command)?.calls).toEqual([{ ...run, prompt: "fix tests" }]);
+	});
+
+	test("preserves quotes around cmd arguments inside the outer command quotes", () => {
+		expect(parseExecCommand('cmd /c "codex exec "note; codex exec   example"" && codex e next')?.calls).toEqual([
+			{ ...run, prompt: "note; codex exec   example" }, { ...run, prompt: "next" },
+		]);
+	});
+
+	test("passes cwd and repetition through shells without leaking inner cd", () => {
+		expect(parseExecCommand("cd /srv && sh -c 'cd sub; for f in a b; do codex e $f; done'; codex e once")).toEqual({
+			open: true, calls: [{ ...run, cwd: "/srv/sub" }, { ...run, cwd: "/srv", prompt: "once" }],
+		});
+	});
+
+	test.each([
+		'echo "codex exec example"', "echo '$(codex exec example)'", 'out="$(echo "codex exec example")"',
+		'$answer = "codex exec example"', 'echo "\\$(codex exec example)"', 'cmd /c "echo codex exec example"',
+		"bash -c 'echo hi' 'codex exec example'", 'pwsh -File "codex exec example"',
+		"cmd /c ".repeat(10) + "codex exec too-deep",
+		"Write-Output @'\nIt's an example\ncodex exec example\n'@", 'Write-Output @"\na " quote\ncodex exec example\n"@',
+		"@'\nIt's an example\ncodex exec example", 'echo "$(codex exec unclosed"',
+	])("does not run example text in %s", (command) => {
+		expect(parseExecCommand(command)).toBeNull();
+	});
+
+	test("treats here-strings as single prompts and resumes parsing after the terminator", () => {
+		const command = "@'\r\nIt's $text\r\ncodex exec example\r\n'@ | codex exec -; codex e @\"\nuse \"quotes\"\n\"@\ncodex e next";
+		expect(parseExecCommand(command)?.calls).toEqual([
+			{ ...run, prompt: "It's $text\ncodex exec example" }, { ...run, prompt: 'use "quotes"' }, { ...run, prompt: "next" },
+		]);
+	});
+
+	test("expands only unquoted heredocs and double-quoted here-strings", () => {
+		const body = "Agent $1. Do X in ${dir} now\n$(echo hi)";
+		const promptParts = ["Agent", ". Do X in", "now"];
+		expect(parseExecCommand(`codex e - <<EOF\n${body}\nEOF\ncodex e <<"EOF"\n${body}\nEOF\ncodex e @"\n${body}\n"@`)?.calls).toEqual([
+			{ ...run, promptParts }, { ...run, prompt: body }, { ...run, promptParts },
+		]);
+	});
+
+	test("treats here-string keywords and escaped heredoc delimiters literally", () => {
+		expect(parseExecCommand("codex e @'\nhelp\n'@\ncodex e <<\\EOF\n$x\nEOF\ncodex e next")?.calls).toEqual([
+			{ ...run, prompt: "help" }, { ...run, prompt: "$x" }, { ...run, prompt: "next" },
+		]);
 	});
 
 	test("separates input files from output and diagnostic redirects", () => {
@@ -151,12 +233,18 @@ describe("parseExecCommand", () => {
 	});
 
 	test.each([
-		["cd ~/work && codex exec x", null],
-		["codex exec -C sub x", null],
+		["cd ~/work && codex exec x", "~/work"],
+		["codex exec -C sub x", "sub"],
+		["codex exec --cd=../x x", "../x"],
+		["cd ~/work && codex exec -C sub x", "~/work/sub"],
+		["cd /srv && codex exec -C ~/work/sub x", "~/work/sub"],
+		["codex exec -C $(pwd) x", null],
+		["cd $dir && codex exec -C sub x", null],
+		["cd $dir && codex exec -C /srv/app x", "/srv/app"],
 		["cd C:/a/b && codex exec -C sub x", "C:\\a\\b\\sub"],
 		["cd C:/a/b && cd ../c && codex exec x", "C:\\a\\c"],
 		["cd /srv/app && codex exec -C web x", "/srv/app/web"],
-	])("knows the folder only when the command says it: %s", (command, cwd) => {
+	])("preserves unresolved literal paths and joins known folders in %s", (command, cwd) => {
 		expect(parseExecCommand(command)?.calls[0]?.cwd).toBe(cwd);
 	});
 
@@ -171,5 +259,30 @@ describe("parseExecCommand", () => {
 		const elapsed = performance.now() - start;
 		expect(result?.calls).toEqual([{ ...run, prompt: "real" }]);
 		expect(elapsed).toBeLessThan(100);
+	});
+
+	test.each([
+		["assignment", '$answer = codex exec "', "x", '"'],
+		["substitution", 'out="$(codex exec "', "x", '")"'],
+		["unclosed substitutions", "echo ", "$(", ""],
+		["cmd", 'cmd.exe /d /c "codex exec ', "x", '"'],
+		["shell", "bash -c 'codex exec ", "x", "'"],
+		["unclosed shell", 'pwsh -c "echo ', "x", ""],
+		["here-string", "@'\n", "it's text\n", "'@ | codex e -"],
+		["unclosed here-string", '@"\n', '"text\n', ""],
+		["interpolation", 'codex e "', "a $v ", '"'],
+		["unclosed interpolation", 'codex e "', "${", ""],
+		["heredoc", "codex e <<EOF\n", "a $v\n", "EOF"],
+		["unclosed heredoc", "codex e <<EOF\n", "a $v\n", ""],
+		["relative cwd", "codex e -C ../", "x", " task"],
+		["chained cd", "", "cd relative-folder-name; ", "codex e task"],
+		["repeated captures", "", 'out="$(codex e x)"; ', ""],
+		["repeated shell wrappers", "", "sh -lc 'codex e x'; ", ""],
+		["repeated here-strings", "", "@'\ntext\n'@ | codex e -; ", ""],
+	])("scans 200 KiB of %s in under 100 ms", (_, prefix, chunk, suffix) => {
+		const command = prefix + chunk.repeat(Math.ceil(204800 / chunk.length)) + suffix;
+		const start = performance.now();
+		parseExecCommand(command);
+		expect(performance.now() - start).toBeLessThan(100);
 	});
 });
