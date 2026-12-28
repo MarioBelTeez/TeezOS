@@ -53,6 +53,9 @@ describe("the level an agent works at", () => {
 		expect(agy('agy -p "x"')).toBeUndefined();
 		expect(agy('agy -p "Explain --effort low to me" --effort high')).toBe("high");
 		expect(agy("agy -p 'Show --model gemini-3.1-pro-low' && other --effort max")).toBeUndefined();
+		expect(agy('agy -p "x" --model "gemini-3.1-pro-high"')).toBe("high");
+		expect(agy('agy -p "x" & other --effort max')).toBeUndefined();
+		expect(agy('agy -p "x" 2>&1 --effort low')).toBe("low");
 		const run = (effort?: string): UiEvent => ({ kind: "agent-run", sessionId: "s", runId: "r", agent: "codex", parentToolUseId: null, title: "T", model: "gpt-6.3-astra", state: "running", startedAt: 1, background: false, ...(effort ? { effort } : {}) });
 		const started = play([{ kind: "text-delta", sessionId: "s", text: "Hi" }, run()]);
 		expect(started.nodes["run-agent:r"]?.effort).toBeUndefined();
