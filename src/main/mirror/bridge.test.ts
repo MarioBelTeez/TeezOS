@@ -90,6 +90,34 @@ describe("MirrorBridge", () => {
 		expect(bridge.agentRuns()).toHaveLength(1);
 	});
 
+	it("keeps what Stop and time made of an agent's run, for a phone that was away", () => {
+		let now = 1;
+		const bridge = new MirrorBridge(() => now);
+		bridge.opened("c1", meta());
+		const run = { kind: "agent-run", sessionId: "s", runId: "r1", agent: "codex", parentToolUseId: null, title: "Review", model: "", state: "running", startedAt: 1, background: true } as const;
+		bridge.event("c1", run);
+		now = 3001;
+		bridge.event("c1", { kind: "turn-cancelled", sessionId: "s", durationMs: 3000 });
+		now += 60_000;
+		expect(bridge.agentRuns()).toMatchObject([{ event: { state: "cancelled", durationMs: 3000 } }]);
+		bridge.event("c1", { ...run, runId: "r2", startedAt: now });
+		now += 500;
+		bridge.event("c1", { ...run, runId: "r2", startedAt: now - 500, state: "failed" });
+		expect(bridge.agentRuns()[1]).toMatchObject({ event: { state: "failed", durationMs: 500 } });
+	});
+
+	it("lets go of ended runs before one that still works", () => {
+		const bridge = new MirrorBridge(() => 1);
+		bridge.opened("c1", meta());
+		const run = { kind: "agent-run", sessionId: "s", runId: "works", agent: "codex", parentToolUseId: null, title: "Review", model: "", state: "running", startedAt: 1, background: true } as const;
+		bridge.event("c1", run);
+		for (let i = 0; i < 500; i++) bridge.event("c1", { ...run, runId: `r${i}`, state: "done", durationMs: 1 });
+		const kept = bridge.agentRuns().map((update) => (update.type === "event" && update.event.kind === "agent-run" ? update.event.runId : ""));
+		expect(kept).toContain("works");
+		expect(kept).toContain("r499");
+		expect(kept.length).toBeLessThan(500);
+	});
+
 	it("knows which approvals still wait", () => {
 		const bridge = new MirrorBridge();
 		bridge.opened("c1", meta());

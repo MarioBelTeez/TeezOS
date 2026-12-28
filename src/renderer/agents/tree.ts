@@ -339,7 +339,7 @@ function agentRun(tree: AgentTree, meta: ChatMeta, event: Extract<UiEvent, { kin
 
 function agentRunStep(tree: AgentTree, event: Extract<UiEvent, { kind: "agent-run-step" }>, now: number): AgentTree {
 	const node = tree.nodes[agentRunId(event.runId)];
-	if (!node || node.status !== "running") return tree;
+	if (!node) return tree;
 	const step = event.step;
 	if (step.type === "says") {
 		const text = oneLine(step.text).slice(0, SAYS_CHARS);
@@ -349,7 +349,9 @@ function agentRunStep(tree: AgentTree, event: Extract<UiEvent, { kind: "agent-ru
 	if (step.type === "tool-start") {
 		if (node.activeTools?.[id]) return tree;
 		const summary = oneLine(summarize(step.input));
-		return put(tree, { ...withStep(node, summary ? `${step.name}: ${summary}` : step.name, now), activeTools: { ...node.activeTools, [id]: step.name } });
+		const next = withStep(node, summary ? `${step.name}: ${summary}` : step.name, now);
+		// A quick run can be over before its log is found: what it did is told after its end.
+		return put(tree, node.status === "running" ? { ...next, activeTools: { ...node.activeTools, [id]: step.name } } : next);
 	}
 	if (!node.activeTools?.[id]) return tree;
 	const activeTools = { ...node.activeTools };
