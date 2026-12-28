@@ -31,7 +31,13 @@
 /** Tokens in the model's context at the last top-level call, out of its window. */
 export type ContextUse = { readonly used: number; readonly window: number };
 
-type TaskEnd = "done" | "failed" | "cancelled";
+export type TaskEnd = "done" | "failed" | "cancelled";
+
+/** One thing an agent run did: something it said, or a tool call's start and end. */
+export type AgentRunStep =
+	| { readonly type: "says"; readonly text: string }
+	| { readonly type: "tool-start"; readonly id: string; readonly name: string; readonly input: Readonly<Record<string, unknown>> }
+	| { readonly type: "tool-end"; readonly id: string; readonly isError: boolean };
 
 export type UiEvent =
 	| {
@@ -80,6 +86,28 @@ export type UiEvent =
 			readonly state: "running" | TaskEnd;
 			readonly durationMs?: number;
 	  }
+	| {
+			/**
+			 * An agent a shell command runs (`codex exec`), as its own log tells it.
+			 * Sent whole each time it changes; only the Agents tree draws it.
+			 */
+			readonly kind: "agent-run";
+			readonly sessionId: string;
+			readonly runId: string;
+			readonly agent: "codex";
+			/** The Task call whose subagent ran the command; null when the chat did. */
+			readonly parentToolUseId: string | null;
+			readonly title: string;
+			/** "" until known. */
+			readonly model: string;
+			readonly state: "running" | TaskEnd;
+			readonly startedAt: number;
+			/** Its command works on after the turn that started it. */
+			readonly background: boolean;
+			/** The agent's own figure, once it ended. */
+			readonly durationMs?: number;
+	  }
+	| { readonly kind: "agent-run-step"; readonly sessionId: string; readonly runId: string; readonly step: AgentRunStep }
 	| {
 			readonly kind: "turn-end";
 			readonly sessionId: string;
