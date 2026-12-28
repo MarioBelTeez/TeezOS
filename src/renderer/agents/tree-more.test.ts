@@ -58,11 +58,11 @@ describe("agent tree: chat root", () => {
 });
 
 describe("agent tree: subagents", () => {
-	test("title falls back to subagent_type, then Subagent; model is input.model or empty", () => {
+	test("title falls back to subagent_type, then Subagent; model is its parent's until known", () => {
 		let t = applyChatEvent(EMPTY_TREE, meta, start("A", "Agent", { subagent_type: "code-reviewer" }), 1);
 		t = applyChatEvent(t, meta, start("B", "Task", {}), 1);
-		expect(t.nodes["tool:A"]).toMatchObject({ title: "code-reviewer", model: "" });
-		expect(t.nodes["tool:B"]).toMatchObject({ title: "Subagent", model: "" });
+		expect(t.nodes["tool:A"]).toMatchObject({ title: "code-reviewer", model: meta.model });
+		expect(t.nodes["tool:B"]).toMatchObject({ title: "Subagent", model: meta.model });
 	});
 	test("a subagent started by a subagent nests under it", () => {
 		let t = applyChatEvent(EMPTY_TREE, meta, start("A", "Agent", { description: "outer" }), 1);

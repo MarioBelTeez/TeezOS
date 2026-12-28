@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { create } from "zustand";
+import { friendlyModel } from "../../shared/model-names.ts";
 import type { ModelProvider } from "../../shared/model-providers.ts";
 import { CLAUDE_CHOICES, modelChoices, modelLabelOf, providerChoices, type ModelChoice } from "../../shared/models.ts";
 
@@ -85,8 +86,14 @@ export function useModelChoices(): readonly ModelChoice[] {
 	return useMemo(() => [...modelChoices(agyModels, codexModels, claudeModels), ...providerChoices(providers)], [agyModels, codexModels, claudeModels, providers]);
 }
 
+/** The name of the model an agent runs on. A subagent reports a full id ("claude-haiku-5-5"), which no choice lists. */
+export function agentModelLabel(model: string, choices: readonly ModelChoice[]): string {
+	const label = modelLabelOf(model, choices);
+	return label === model && model.startsWith("claude-") ? friendlyModel(model, "claude") : label;
+}
+
 /** A model id as people read it: "Opus 5.5", "Gemini 3.8 Flash", or the id itself when unknown. */
 export function useModelLabel(model: string): string {
 	const choices = useModelChoices();
-	return modelLabelOf(model, choices);
+	return agentModelLabel(model, choices);
 }
