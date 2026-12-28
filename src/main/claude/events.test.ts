@@ -132,13 +132,14 @@ describe("EventConverter — noise and failures", () => {
 	 * Pressing Stop is not a failure, but the SDK reports it as one: an
 	 * interrupted turn comes back as `error_during_execution` with `is_error:
 	 * true`, `result: null` and — the only thing that distinguishes it —
-	 * `terminal_reason: "aborted_streaming"`. The user hit Stop to cancel a prompt
+	 * `terminal_reason`: "aborted_streaming", or "aborted_tools" while a tool
+	 * runs. The user hit Stop to cancel a prompt
 	 * and got a red error card reading "error_during_execution".
 	 *
 	 * Field values below were observed on this machine by interrupting a real
 	 * run, not guessed.
 	 */
-	test("stopping a turn reads as cancelled, not as a failure", () => {
+	test.each(["aborted_streaming", "aborted_tools"])("stopping a turn reads as cancelled, not as a failure (%s)", (reason) => {
 		const converter = new EventConverter();
 		const events = converter.push({
 			type: "result",
@@ -146,7 +147,7 @@ describe("EventConverter — noise and failures", () => {
 			is_error: true,
 			result: null,
 			stop_reason: null,
-			terminal_reason: "aborted_streaming",
+			terminal_reason: reason,
 			session_id: "11111111-2222-3333-4444-555555555555",
 			duration_ms: 6200,
 			num_turns: 1,

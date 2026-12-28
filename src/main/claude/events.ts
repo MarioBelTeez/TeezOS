@@ -427,7 +427,7 @@ export class EventConverter {
 			// `is_error: true`, no result text. Only `terminal_reason` says it
 			// was a cancellation — and a cancel the user asked for must not be
 			// dressed up as an error.
-			if (str(message["terminal_reason"]) === "aborted_streaming") {
+			if (["aborted_streaming", "aborted_tools"].includes(str(message["terminal_reason"]))) {
 				return [
 					{
 						kind: "turn-cancelled",
