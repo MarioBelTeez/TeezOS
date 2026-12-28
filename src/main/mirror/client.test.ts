@@ -69,6 +69,21 @@ describe("MirrorClient", () => {
 		await until(() => !hub.has("chat-2"));
 	});
 
+	it("tells an agent run that ended while the phone server was out of reach", async () => {
+		const bridge = new MirrorBridge();
+		bridge.opened("chat-1", meta);
+		const run = { kind: "agent-run", sessionId: "s", runId: "r1", agent: "codex", parentToolUseId: null, title: "Review", model: "gpt-6.3-astra", state: "running", startedAt: Date.now(), background: true } as const;
+		bridge.event("chat-1", run);
+		const first = connect(bridge);
+		const state = (): string | undefined => hub.agents().nodes.find((node) => node.kind === "codex")?.status;
+		await until(() => state() === "running");
+		first.stop();
+		await until(() => !hub.connected);
+		bridge.event("chat-1", { ...run, state: "done", durationMs: 1200 });
+		connect(bridge);
+		await until(() => state() === "done");
+	});
+
 	it("sends the plan limits once connected and a worker's Lead once it has one: the phone sees the worker under its Lead", async () => {
 		const bridge = new MirrorBridge();
 		let lead: string | null = null;

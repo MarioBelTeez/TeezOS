@@ -1,3 +1,5 @@
+import { HIDE_AFTER_MS } from "../../renderer/agents/tree.ts";
+import type { UiEvent } from "../claude/events.ts";
 import { EMPTY_CHAT, type ChatView } from "../../renderer/chat/reduce.ts";
 import {
 	foldMirror,
@@ -33,8 +35,12 @@ export type MirrorChatMeta = {
 	readonly links?: () => { readonly role?: MirrorRole; readonly leadId?: string | null };
 };
 
-/** `sent`: the model, role and Lead the phone server last heard, as one key. */
-type Entry = { readonly meta: MirrorChatMeta; view: ChatView; title: string; updatedAt: number; sent: string };
+type AgentRunEvent = Extract<UiEvent, { kind: "agent-run" }>;
+/** A chat keeps the state of its newest agent runs. */
+const MAX_RUNS = 50;
+
+/** `sent`: the model, role and Lead the phone server last heard, as one key. `runs`: the agents it started by command, as last told. */
+type Entry = { readonly meta: MirrorChatMeta; view: ChatView; title: string; updatedAt: number; sent: string; readonly runs: Map<string, { readonly event: AgentRunEvent; readonly at: number }> };
 
 const linksKey = (links: MirrorChatLinks): string => `${links.model}\n${links.role ?? ""}\n${links.leadId ?? ""}`;
 
@@ -48,7 +54,7 @@ export class MirrorBridge {
 
 	opened(chatId: string, meta: MirrorChatMeta): void {
 		if (this.#chats.size >= MIRROR_MAX_CHATS) this.#dropOldest();
-		const entry: Entry = { meta, view: EMPTY_CHAT, title: "New chat", updatedAt: this.now(), sent: "" };
+		const entry: Entry = { meta, view: EMPTY_CHAT, title: "New chat", updatedAt: this.now(), sent: "", runs: new Map() };
 		this.#chats.set(chatId, entry);
 		const chat = this.#snapshot(chatId)!;
 		entry.sent = linksKey(chat);
@@ -93,13 +99,31 @@ export class MirrorBridge {
 			return;
 		}
 		if (event.kind === "mirror-user" && entry.title === "New chat") entry.title = mirrorTitle(event.text);
-		entry.updatedAt = this.now();
+		// An agent the chat started works on by itself: the chat is as old as its own last event.
+		if (event.kind === "agent-run") this.#keepRun(entry, event);
+		else if (event.kind !== "agent-run-step") entry.updatedAt = this.now();
 		this.refresh(chatId);
 		this.#emit({ type: "event", chatId, event, title: entry.title, updatedAt: entry.updatedAt });
 	}
 
 	closed(chatId: string): void {
 		if (this.#chats.delete(chatId)) this.#emit({ type: "closed", chatId });
+	}
+
+	#keepRun(entry: Entry, event: AgentRunEvent): void {
+		entry.runs.delete(event.runId);
+		entry.runs.set(event.runId, { event, at: this.now() });
+		if (entry.runs.size > MAX_RUNS) entry.runs.delete(entry.runs.keys().next().value as string);
+	}
+
+	/** Each agent run as it stands, for a fresh connection: a chat's cards do not tell them. */
+	agentRuns(): MirrorUpdate[] {
+		const since = this.now() - HIDE_AFTER_MS;
+		return [...this.#chats].flatMap(([chatId, entry]) =>
+			[...entry.runs.values()]
+				.filter((run) => run.event.state === "running" || run.at > since)
+				.map((run): MirrorUpdate => ({ type: "event", chatId, event: run.event, title: entry.title, updatedAt: entry.updatedAt })),
+		);
 	}
 
 	/** Every chat in full, newest first: what a fresh connection is sent. */

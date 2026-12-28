@@ -375,6 +375,8 @@ export function applyChatEvent(tree: AgentTree, meta: ChatMeta, event: UiEvent, 
 		case "turn-end":
 			return endTurn(tree, meta.chatId, "done", now, event.durationMs);
 		case "run-error":
+			// It refuses one message; a turn already running carries on.
+			if (event.reason === "bad-image") return tree;
 			return endTurn(tree, meta.chatId, "failed", now);
 		case "turn-cancelled":
 			return endTurn(tree, meta.chatId, "cancelled", now, event.durationMs);

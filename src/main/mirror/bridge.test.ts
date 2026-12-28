@@ -74,6 +74,22 @@ describe("MirrorBridge", () => {
 		expect(updates).toEqual([]);
 	});
 
+	it("keeps how each agent run stands, without making its chat look newer", () => {
+		let now = 1;
+		const bridge = new MirrorBridge(() => now);
+		bridge.opened("c1", meta());
+		const run = { kind: "agent-run", sessionId: "s", runId: "r1", agent: "codex", parentToolUseId: null, title: "Review", model: "gpt-6.3-astra", state: "running", startedAt: 1, background: true } as const;
+		now = 5;
+		bridge.event("c1", run);
+		bridge.event("c1", { kind: "agent-run-step", sessionId: "s", runId: "r1", step: { type: "says", text: "hi" } });
+		expect(bridge.snapshots()[0]?.updatedAt).toBe(1);
+		expect(bridge.agentRuns()).toMatchObject([{ type: "event", chatId: "c1", event: run }]);
+		bridge.event("c1", { ...run, state: "done", durationMs: 9 });
+		expect(bridge.agentRuns()).toMatchObject([{ event: { state: "done", durationMs: 9 } }]);
+		now += 60 * 60_000;
+		expect(bridge.agentRuns()).toEqual([]);
+	});
+
 	it("knows which approvals still wait", () => {
 		const bridge = new MirrorBridge();
 		bridge.opened("c1", meta());

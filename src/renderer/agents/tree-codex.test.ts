@@ -186,3 +186,10 @@ describe("codex exec runs in the interface", () => {
 		expect(castFor("gpt-6.3-astra", false)).toBe("astra");
 	});
 });
+
+test("a refused picture ends nothing: the turn and its runs carry on", () => {
+	const chat = { chatId: "refused", title: "Chat", agent: "claude", model: "opus" } as const;
+	const run = { kind: "agent-run", sessionId: "s", runId: "r1", agent: "codex", parentToolUseId: null, title: "Review", model: "gpt-6.3-astra", state: "running", startedAt: 1, background: true } as const;
+	const before = applyChatEvent(applyChatEvent(EMPTY_TREE, chat, { kind: "text-delta", sessionId: "s", text: "a" }, 1), chat, run, 2);
+	expect(applyChatEvent(before, chat, { kind: "run-error", sessionId: "", reason: "bad-image", message: "" }, 3)).toBe(before);
+});
