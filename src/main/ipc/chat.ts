@@ -16,6 +16,7 @@ import { deleteAgySession, listAgySessions, readAgyTranscript } from "../session
 import { AgySession } from "../agy/session.ts";
 import { fetchAgyUsage, listModels, resolveAgy } from "../agy/locate.ts";
 import { CodexSession } from "../codex/session.ts";
+import { ExecTracker } from "../codex/exec-tracker.ts";
 import { isSupportedCodex, parseCodexVersion, resolveCodex } from "../codex/locate.ts";
 import { codexStatus, probeCodex, readCodexUsage, readCodexVersion } from "../codex/status.ts";
 import { execFileSync } from "node:child_process";
@@ -227,6 +228,9 @@ export function registerChatIpc(
 	const factories: Partial<Record<AgentKind, SessionFactory>> = { claude: claudeFactory, agy: agyFactory, codex: codexFactory, ...extra };
 	const sessionRoles = new SessionRoles(join(app.getPath("userData"), "session-roles.json"));
 
+	// One for all chats: a log followed for one is never taken for another's.
+	const execRuns = new ExecTracker({ sessionsRoot: join(process.env["CODEX_HOME"] || join(homedir(), ".codex"), "sessions") });
+
 	const factory: SessionFactory = (options, callbacks) => {
 		const chosen = factories[options.agent];
 		if (!chosen) {
@@ -234,14 +238,25 @@ export function registerChatIpc(
 		}
 		// A Helper, worker or Orchestrator chat notes its role once its session has an id (see sessions/roles.ts).
 		const role = options.role;
-		if (!role) return chosen(options, callbacks);
-		return chosen(options, {
+		// Agents it starts with `codex exec` are told among its own events.
+		const runs = execRuns.chat({ cwd: options.cwd, onEvent: callbacks.onEvent });
+		const session = chosen(options, {
 			...callbacks,
 			onEvent: (event) => {
-				if (event.kind === "session-ready" && event.sessionId) sessionRoles.record(event.sessionId, role);
-				callbacks.onEvent(event);
+				if (role && event.kind === "session-ready" && event.sessionId) sessionRoles.record(event.sessionId, role);
+				runs.push(event);
 			},
 		});
+		if ("error" in session) {
+			runs.dispose();
+			return session;
+		}
+		const dispose = session.dispose.bind(session);
+		session.dispose = () => {
+			runs.dispose();
+			dispose();
+		};
+		return session;
 	};
 
 	const shown = new Set<Notification>();

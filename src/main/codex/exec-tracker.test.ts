@@ -1,0 +1,548 @@
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { UiEvent } from "../claude/events.ts";
+import { ExecTracker } from "./exec-tracker.ts";
+
+type RunEvent = Extract<UiEvent, { kind: "agent-run" }>;
+type StepEvent = Extract<UiEvent, { kind: "agent-run-step" }>;
+
+const POLL = 10;
+const CWD = "C:\\work\\work";
+const ASTRA = "gpt-6.3-astra";
+const KILLED_PROMPT = "Run exactly this PowerShell command and wait: Start-Sleep -Seconds 50";
+const EDIT_PROMPT = "Create a.txt containing hello with your patch tool, then run in PowerShell: Get-Content a.txt; then answer ok";
+
+let root = "";
+let trackers: { dispose(): void }[] = [];
+beforeEach(() => {
+	root = mkdtempSync(join(tmpdir(), "exec-tracker-"));
+});
+afterEach(() => {
+	for (const chat of trackers) chat.dispose();
+	trackers = [];
+	rmSync(root, { recursive: true, force: true });
+});
+
+const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+/** Long enough for several polls to have done whatever they would. */
+const settle = (): Promise<void> => sleep(POLL * 12);
+async function until(what: () => boolean): Promise<void> {
+	for (let i = 0; i < 300; i++) {
+		if (what()) return;
+		await sleep(POLL);
+	}
+	throw new Error("It did not happen in time.");
+}
+
+const two = (n: number): string => String(n).padStart(2, "0");
+let serial = 0;
+/** A session id as Codex makes them: its first 48 bits are the time. */
+function idAt(at: number): string {
+	const hex = at.toString(16).padStart(12, "0");
+	return `${hex.slice(0, 8)}-${hex.slice(8)}-7000-8000-${String(++serial).padStart(12, "0")}`;
+}
+
+type LogOptions = { readonly at?: number; readonly cwd?: string; readonly prompt?: string; readonly model?: string; readonly exec?: boolean };
+
+/** A real log, moved to another time and folder, written as far as a test wants. */
+class Log {
+	readonly id: string;
+	readonly file: string;
+	readonly lines: string[];
+	constructor(name: "edit" | "failed" | "killed" | "resumed", options: LogOptions = {}) {
+		const at = options.at ?? Date.now();
+		this.id = idAt(at);
+		const raw = readFileSync(new URL(`./__fixtures__/exec-${name}.jsonl`, import.meta.url), "utf8").trimEnd().split("\n");
+		const entries = raw.map((line) => JSON.parse(line));
+		const first = Date.parse(entries[0].payload.timestamp);
+		const oldId = entries[0].payload.id;
+		this.lines = entries.map((entry) => {
+			entry.timestamp = new Date(Date.parse(entry.timestamp) - first + at).toISOString();
+			if (entry.type === "session_meta") {
+				entry.payload.timestamp = new Date(at).toISOString();
+				entry.payload.cwd = options.cwd ?? CWD;
+				if (options.exec === false) Object.assign(entry.payload, { source: "vscode", originator: "another_app" });
+			}
+			if (entry.type === "turn_context" && options.model) entry.payload.model = options.model;
+			if (entry.payload.item?.type === "UserMessage" && options.prompt) entry.payload.item.content[0].text = options.prompt;
+			return `${JSON.stringify(entry).replaceAll(oldId, this.id)}\n`;
+		});
+		const day = new Date(at);
+		const date = [String(day.getFullYear()), two(day.getMonth() + 1), two(day.getDate())];
+		const dir = join(root, ...date);
+		mkdirSync(dir, { recursive: true });
+		this.file = join(dir, `rollout-${date.join("-")}T${two(day.getHours())}-${two(day.getMinutes())}-${two(day.getSeconds())}-${this.id}.jsonl`);
+	}
+	/** Write the next `count` lines (all that are left by default). */
+	write(count = this.lines.length): this {
+		appendFileSync(this.file, this.lines.splice(0, count).join(""));
+		return this;
+	}
+}
+
+function openChat(tracker: ExecTracker, cwd = CWD) {
+	const events: UiEvent[] = [];
+	const chat = tracker.chat({ cwd, onEvent: (event) => events.push(event) });
+	trackers.push(chat);
+	return {
+		events,
+		push: (event: UiEvent) => chat.push(event),
+		dispose: () => chat.dispose(),
+		start: (toolUseId: string, command: string, extra: { description?: string; parent?: string; name?: string } = {}) =>
+			chat.push({
+				kind: "tool-start",
+				sessionId: "s",
+				toolUseId,
+				name: extra.name ?? "Bash",
+				input: { command, ...(extra.description ? { description: extra.description } : {}) },
+				parentToolUseId: extra.parent ?? null,
+			}),
+		end: (toolUseId: string, options: { isError?: boolean; launched?: true } = {}) =>
+			chat.push({ kind: "tool-end", sessionId: "s", toolUseId, isError: options.isError ?? false, content: "", parentToolUseId: null, ...(options.launched ? { launched: true as const } : {}) }),
+		runs: (): RunEvent[] => events.filter((e): e is RunEvent => e.kind === "agent-run"),
+		ids: (): string[] => [...new Set(events.flatMap((e) => (e.kind === "agent-run" ? [e.runId] : [])))],
+		last: (runId?: string): RunEvent | undefined => events.filter((e): e is RunEvent => e.kind === "agent-run" && (!runId || e.runId === runId)).at(-1),
+		steps: (runId?: string): StepEvent[] => events.filter((e): e is StepEvent => e.kind === "agent-run-step" && (!runId || e.runId === runId)),
+		says: (runId?: string): string[] =>
+			events.flatMap((e) => (e.kind === "agent-run-step" && (!runId || e.runId === runId) && e.step.type === "says" ? [e.step.text] : [])),
+	};
+}
+const newTracker = (now?: () => number): ExecTracker => new ExecTracker({ sessionsRoot: root, pollMs: POLL, ...(now ? { now } : {}) });
+
+describe("ExecTracker: what the chat sees at once", () => {
+	it("forwards every event unchanged, with the run right after its command", () => {
+		const chat = openChat(newTracker());
+		const start: UiEvent = { kind: "tool-start", sessionId: "s", toolUseId: "t1", name: "Bash", input: { command: `codex exec -m ${ASTRA} "say hi"`, description: "Ask Astra" }, parentToolUseId: "task" };
+		const text: UiEvent = { kind: "text", sessionId: "s", text: "hello" };
+		chat.push(start);
+		chat.push(text);
+		expect(chat.events[0]).toBe(start);
+		expect(chat.events[1]).toMatchObject({ kind: "agent-run", sessionId: "s", agent: "codex", parentToolUseId: "task", title: "Ask Astra", model: ASTRA, state: "running", background: false });
+		expect(chat.events[2]).toBe(text);
+		expect(chat.events).toHaveLength(3);
+	});
+
+	it("adds nothing for other commands and other tools", () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", "npm test");
+		chat.start("t2", 'git commit -m "try codex exec"');
+		chat.start("t3", 'codex exec "hi"', { name: "Write" });
+		expect(chat.runs()).toHaveLength(0);
+	});
+
+	it("reads Antigravity's CommandLine", () => {
+		const chat = openChat(newTracker());
+		chat.push({ kind: "tool-start", sessionId: "s", toolUseId: "t1", name: "run_command", input: { CommandLine: 'codex exec "say hi"' }, parentToolUseId: null });
+		expect(chat.last()).toMatchObject({ title: "say hi" });
+	});
+
+	it("looks into the shell a Codex chat names with each command", () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", `"C:\\x\\pwsh.exe" -Command 'codex exec "say hi"'`);
+		chat.start("t2", `/bin/bash -lc "codex exec \\"say ho\\""`);
+		chat.start("t3", `"C:\\x\\pwsh.exe" -Command 'echo "codex exec hi"'`);
+		expect(chat.runs().map((e) => e.title)).toEqual(["say hi", "say ho"]);
+	});
+
+	it("names a run by its prompt when the command has no description, and numbers several", () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", `codex exec "${"x".repeat(90)}"`);
+		expect(chat.last()?.title.length).toBeLessThanOrEqual(60);
+		chat.start("t2", "codex exec one & codex exec two & wait", { description: "Two agents" });
+		expect(chat.runs().slice(1).map((e) => e.title)).toEqual(["Two agents", "Two agents (2)"]);
+		expect(new Set(chat.ids()).size).toBe(3);
+	});
+});
+
+describe("ExecTracker: following a log", () => {
+	it("tells the steps live, Codex's own start and its duration", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", `codex exec "${EDIT_PROMPT}"`, { description: "Edit" });
+		const log = new Log("edit").write(4);
+		const started = Date.parse(JSON.parse(readFileSync(log.file, "utf8").split("\n")[1]!).timestamp);
+		await until(() => chat.last()?.model === ASTRA);
+		expect(chat.last()).toMatchObject({ state: "running", startedAt: started });
+		log.write(1);
+		await until(() => chat.says().length === 1);
+		expect(chat.last()?.state).toBe("running");
+		log.write();
+		await until(() => chat.last()?.state === "done");
+		expect(chat.last()).toMatchObject({ durationMs: 19332, startedAt: started });
+		expect(chat.steps().some((e) => e.step.type === "tool-start" && e.step.name === "Bash")).toBe(true);
+		const before = chat.runs().length;
+		chat.end("t1");
+		expect(chat.runs()).toHaveLength(before);
+	});
+
+	it("holds back a half-written line and a character cut in two", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", `codex exec "${EDIT_PROMPT}"`);
+		const log = new Log("edit").write(4);
+		const line = Buffer.from(log.lines.shift()!);
+		// The fixture's first message starts with "I’ll": cut inside the quote mark.
+		const cut = line.indexOf(Buffer.from("’")) + 1;
+		appendFileSync(log.file, line.subarray(0, cut));
+		await settle();
+		expect(chat.says()).toHaveLength(0);
+		appendFileSync(log.file, line.subarray(cut));
+		await until(() => chat.says().length === 1);
+		expect(chat.says()[0]).toContain("I’ll create");
+	});
+
+	it("reads lines longer than one read, and goes on after them", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", `codex exec "${EDIT_PROMPT}"`);
+		const log = new Log("edit").write(4);
+		appendFileSync(log.file, `${JSON.stringify({ timestamp: new Date().toISOString(), type: "response_item", payload: { type: "junk", text: "é".repeat(200_000) } })}\n`.repeat(5));
+		log.write();
+		await until(() => chat.last()?.state === "done");
+		expect(chat.says()).toHaveLength(2);
+	});
+
+	it("sends a failed run's end before the command's, though no poll saw it", () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", 'codex exec -m gpt-no-such-model "say hi"');
+		new Log("failed").write();
+		chat.end("t1", { isError: true });
+		expect(chat.last()).toMatchObject({ state: "failed" });
+		expect(chat.last()?.durationMs).toBeGreaterThan(0);
+		expect(chat.events.at(-1)).toMatchObject({ kind: "tool-end", toolUseId: "t1" });
+	});
+
+	it("calls a killed run failed, and closes the tool it was in", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", `timeout 60 codex exec "${KILLED_PROMPT}"`);
+		new Log("killed").write();
+		await until(() => chat.steps().some((e) => e.step.type === "tool-start"));
+		chat.end("t1");
+		expect(chat.last()).toMatchObject({ state: "failed" });
+		expect(chat.last()).not.toHaveProperty("durationMs");
+		const open = new Set<string>();
+		for (const { step } of chat.steps()) {
+			if (step.type === "tool-start") open.add(step.id);
+			if (step.type === "tool-end") open.delete(step.id);
+		}
+		expect(open.size).toBe(0);
+		await settle();
+		expect(chat.last()).toMatchObject({ state: "failed" });
+	});
+
+	it("takes the command's own result when there is no log", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", 'codex exec "one"');
+		chat.start("t2", 'codex exec "two"');
+		await settle();
+		expect(chat.runs()).toHaveLength(2);
+		chat.end("t1");
+		chat.end("t2", { isError: true });
+		expect(chat.ids().map((id) => chat.last(id)?.state)).toEqual(["done", "failed"]);
+	});
+
+	it("survives a log it cannot read", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", 'codex exec "say hi"');
+		const log = new Log("failed");
+		writeFileSync(log.file, 'not json\n{"type":"session_meta"}\n{"type":"event_msg","payload":7}\n\u0000\n');
+		await settle();
+		expect(chat.runs()).toHaveLength(1);
+		chat.end("t1");
+		expect(chat.last()).toMatchObject({ state: "done" });
+	});
+
+	it("finds a log written after midnight for a command started before it", async () => {
+		const midnight = new Date(2026, 5, 11).getTime();
+		let now = midnight - 1000;
+		const chat = openChat(newTracker(() => now));
+		chat.start("t1", 'codex exec "say hi"');
+		now = midnight + 1500;
+		new Log("failed", { at: midnight + 1000 }).write();
+		await until(() => chat.last()?.state === "failed");
+	});
+
+	it("finds a log in yesterday's folder once the day has changed", async () => {
+		const midnight = new Date(2026, 5, 11).getTime();
+		let now = midnight - 5000;
+		const chat = openChat(newTracker(() => now));
+		chat.start("t1", 'codex exec "say hi"');
+		new Log("failed", { at: midnight - 3000 }).write();
+		now = midnight + 8 * 3_600_000;
+		await until(() => chat.last()?.state === "failed");
+	});
+});
+
+describe("ExecTracker: whose log is whose", () => {
+	it("tells two runs apart by their prompts, whichever log comes first", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", `codex exec -m ${ASTRA} "Say the word plum"`, { description: "Plum" });
+		chat.start("t2", `codex exec -m ${ASTRA} "Say the word pear"`, { description: "Pear" });
+		const at = Date.now();
+		const pear = new Log("resumed", { at, prompt: "Say the word pear" }).write(3);
+		const plum = new Log("edit", { at: at + 1, prompt: "Say the word plum" }).write(3);
+		await settle();
+		// No prompt yet: nothing may be decided.
+		expect(chat.runs()).toHaveLength(2);
+		pear.write(3);
+		plum.write();
+		const [first, second] = chat.ids();
+		await until(() => chat.last(first)?.state === "done" && chat.last(second)?.state === "done");
+		expect(chat.last(first)).toMatchObject({ title: "Plum", durationMs: 19332 });
+		expect(chat.last(second)).toMatchObject({ title: "Pear", durationMs: 7832 });
+	});
+
+	it("tells several in one command apart", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", 'codex exec "Say the word plum" & codex exec "Say the word pear" & wait');
+		new Log("resumed", { prompt: "Say the word pear" }).write(6);
+		const [first, second] = chat.ids();
+		await until(() => chat.last(second)?.state === "done");
+		expect(chat.last(first)?.state).toBe("running");
+	});
+
+	it("reads the prompt from a file, named by < or only mentioned in the command", async () => {
+		const files = mkdtempSync(join(tmpdir(), "exec-prompts-"));
+		try {
+			writeFileSync(join(files, "plum.md"), "Say the word plum\r\nand stop.\r\n");
+			writeFileSync(join(files, "pear.md"), "Say the word pear\r\nand stop.\r\n");
+			const chat = openChat(newTracker(), files);
+			chat.start("t1", "codex exec - < plum.md", { description: "Plum" });
+			chat.start("t2", 'codex exec "$(cat pear.md)"', { description: "Pear" });
+			const [first, second] = chat.ids();
+			new Log("resumed", { cwd: files, prompt: "Say the word pear\nand stop." }).write(6);
+			await until(() => chat.last(second)?.state === "done");
+			expect(chat.last(first)?.state).toBe("running");
+			new Log("edit", { cwd: files, prompt: "Say the word plum\nand stop." }).write();
+			await until(() => chat.last(first)?.state === "done");
+		} finally {
+			rmSync(files, { recursive: true, force: true });
+		}
+	});
+
+	it("does not guess between two commands whose prompts it cannot read", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", 'codex exec "$A"', { description: "A" });
+		chat.start("t2", 'codex exec "$B"', { description: "B" });
+		new Log("edit", { prompt: "first secret" }).write(5);
+		new Log("resumed", { prompt: "second secret" }).write(6);
+		await settle();
+		expect(chat.runs()).toHaveLength(2);
+		// B's command ends, and only one of the logs has: that one is B's.
+		chat.end("t2");
+		const [first, second] = chat.ids();
+		expect(chat.last(second)).toMatchObject({ state: "done", durationMs: 7832 });
+		await until(() => chat.says(first).length === 1);
+	});
+
+	it("follows a run whose prompt it cannot read when nothing else fits, and names it by that prompt", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", 'codex exec "$A"');
+		expect(chat.last()?.title).toBe("Codex run");
+		new Log("edit", { prompt: "Fix the header\nand more" }).write();
+		await until(() => chat.last()?.state === "done");
+		expect(chat.last()?.title).toBe("Fix the header");
+	});
+
+	it("keeps two chats apart, in one folder at one time", async () => {
+		const tracker = newTracker();
+		const one = openChat(tracker);
+		const other = openChat(tracker);
+		one.start("t1", 'codex exec "Say the word plum"');
+		other.start("t1", 'codex exec "Say the word pear"');
+		new Log("resumed", { prompt: "Say the word pear" }).write(6);
+		new Log("edit", { prompt: "Say the word plum" }).write();
+		await until(() => one.last()?.state === "done" && other.last()?.state === "done");
+		expect(one.last()?.durationMs).toBe(19332);
+		expect(other.last()?.durationMs).toBe(7832);
+		expect(one.ids()[0]).not.toBe(other.ids()[0]);
+	});
+
+	it("never shows a run of the user's own terminal", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t0", "npm test");
+		new Log("edit", { prompt: "mine" }).write();
+		chat.start("t1", `codex exec -m ${ASTRA} "Say the word plum"`);
+		new Log("edit", { prompt: "typed in a terminal" }).write();
+		new Log("edit", { prompt: "Say the word plum", cwd: "C:\\elsewhere", at: Date.now() - 60_000 }).write();
+		new Log("edit", { prompt: "Say the word plum", model: "gpt-other" }).write();
+		new Log("edit", { prompt: "Say the word plum", exec: false }).write();
+		await settle();
+		expect(chat.runs()).toHaveLength(1);
+		expect(chat.steps()).toHaveLength(0);
+		chat.end("t1");
+		expect(chat.last()).not.toHaveProperty("durationMs");
+	});
+
+	it("rejects another folder when the command names its own", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", 'codex exec -C /c/work/edit "Say the word plum"');
+		new Log("resumed", { prompt: "Say the word plum" }).write(6);
+		await settle();
+		expect(chat.last()?.state).toBe("running");
+		new Log("edit", { prompt: "Say the word plum", cwd: "c:\\work\\edit\\" }).write();
+		await until(() => chat.last()?.state === "done");
+		expect(chat.last()?.durationMs).toBe(19332);
+	});
+
+	it("adds an agent for each log a loop starts", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", 'for f in a b; do codex exec "Fix $f"; done', { description: "Fix files" });
+		new Log("resumed", { prompt: "Fix a" }).write(6);
+		await until(() => chat.last()?.state === "done");
+		new Log("edit", { prompt: "Fix b" }).write();
+		await until(() => chat.ids().length === 2 && chat.last()?.state === "done");
+		expect(chat.last()).toMatchObject({ title: "Fix files (2)", durationMs: 19332 });
+	});
+});
+
+describe("ExecTracker: resume", () => {
+	it("wakes the same agent up and reads only what is new", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", 'codex exec "Remember the word plum. Then edit nothing and answer: ok"', { description: "Plum" });
+		const log = new Log("resumed").write(6);
+		await until(() => chat.last()?.state === "done");
+		chat.end("t1");
+		chat.start("t2", `codex exec resume ${log.id} "Which word? One word."`, { description: "Ask again" });
+		expect(chat.ids()).toHaveLength(1);
+		expect(chat.last()).toMatchObject({ state: "running", title: "Plum" });
+		expect(chat.last()).not.toHaveProperty("durationMs");
+		log.write();
+		await until(() => chat.last()?.state === "done");
+		expect(chat.last()?.durationMs).toBe(4800);
+		expect(chat.says()).toEqual(["ok", "plum"]);
+	});
+
+	it("takes --last as the newest this chat ran, in the same command too", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", 'codex exec "Remember the word plum. Then edit nothing and answer: ok" && codex exec resume --last "Which word? One word."');
+		expect(chat.ids()).toHaveLength(1);
+		const log = new Log("resumed").write(6);
+		await until(() => chat.last()?.state === "done");
+		log.write(1);
+		await until(() => chat.last()?.state === "running");
+		log.write();
+		await until(() => chat.last()?.state === "done");
+		chat.end("t1");
+		chat.start("t2", 'codex exec resume --last "Again"');
+		expect(chat.ids()).toHaveLength(1);
+		expect(chat.last()?.state).toBe("running");
+	});
+
+	it("follows a session of an earlier day from its present end", async () => {
+		const log = new Log("resumed", { at: Date.now() - 5 * 86_400_000 }).write(6);
+		const chat = openChat(newTracker());
+		chat.start("t1", `codex exec resume ${log.id} "Which word?"`);
+		await settle();
+		expect(chat.steps()).toHaveLength(0);
+		log.write();
+		await until(() => chat.last()?.state === "done");
+		expect(chat.last()?.durationMs).toBe(4800);
+		expect(chat.says()).toEqual(["plum"]);
+	});
+
+	it("follows the folder's newest session for --last when this chat ran none", async () => {
+		const log = new Log("resumed", { at: Date.now() - 3_600_000 }).write(6);
+		new Log("edit", { at: Date.now() - 60_000, cwd: "C:\\elsewhere" }).write();
+		const chat = openChat(newTracker());
+		chat.start("t1", 'codex exec resume --last "Which word?"');
+		await settle();
+		log.write();
+		await until(() => chat.last()?.state === "done");
+		expect(chat.says()).toEqual(["plum"]);
+	});
+});
+
+describe("ExecTracker: background and Stop", () => {
+	it("follows a background run past its turn's end", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", `codex exec "${EDIT_PROMPT}"`);
+		chat.end("t1", { launched: true });
+		expect(chat.last()).toMatchObject({ state: "running", background: true });
+		chat.push({ kind: "turn-end", sessionId: "s", ok: true, text: "", durationMs: 1, numTurns: 1, costUsd: 0, context: null });
+		const log = new Log("edit").write(5);
+		await until(() => chat.says().length === 1);
+		log.write();
+		await until(() => chat.last()?.state === "done");
+		const before = chat.runs().length;
+		chat.push({ kind: "task-state", sessionId: "s", toolUseId: "t1", state: "done" });
+		expect(chat.runs()).toHaveLength(before);
+	});
+
+	it("cancels a background run whose task was cancelled, before that event", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", `codex exec "${KILLED_PROMPT}"`);
+		chat.push({ kind: "task-state", sessionId: "s", toolUseId: "t1", state: "running" });
+		expect(chat.last()?.background).toBe(true);
+		new Log("killed").write();
+		await until(() => chat.says().length === 1);
+		chat.push({ kind: "task-state", sessionId: "s", toolUseId: "t1", state: "cancelled" });
+		expect(chat.last()?.state).toBe("cancelled");
+		expect(chat.events.at(-1)?.kind).toBe("task-state");
+	});
+
+	it("on Stop cancels the turn's runs, and tells again of a background one that writes on", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", `codex exec "${EDIT_PROMPT}"`, { description: "Back" });
+		chat.end("t1", { launched: true });
+		const log = new Log("edit").write(4);
+		await until(() => chat.last()?.model === ASTRA);
+		chat.start("t2", 'codex exec "something else"', { description: "Front" });
+		const [back, front] = chat.ids();
+		chat.push({ kind: "turn-cancelled", sessionId: "s", durationMs: 1 });
+		expect(chat.last(front)?.state).toBe("cancelled");
+		expect(chat.events.at(-1)?.kind).toBe("turn-cancelled");
+		await settle();
+		expect(chat.events.at(-1)?.kind).toBe("turn-cancelled");
+		log.write(1);
+		await until(() => chat.says(back).length === 1);
+		expect(chat.events.slice(-2)).toMatchObject([{ kind: "agent-run", runId: back, state: "running", background: true }, { kind: "agent-run-step" }]);
+	});
+
+	it("calls a run cancelled when Stop ended its command with an error first", () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", 'codex exec "say hi"');
+		chat.end("t1", { isError: true });
+		chat.push({ kind: "turn-cancelled", sessionId: "s", durationMs: 1 });
+		expect(chat.last()?.state).toBe("cancelled");
+	});
+
+	it("counts a background subagent's runs as background, and ends them with it", () => {
+		const chat = openChat(newTracker());
+		chat.push({ kind: "tool-start", sessionId: "s", toolUseId: "task", name: "Task", input: {}, parentToolUseId: null });
+		chat.start("t1", 'codex exec "one"', { parent: "task" });
+		expect(chat.last()?.background).toBe(false);
+		chat.end("task", { launched: true });
+		expect(chat.last()?.background).toBe(true);
+		chat.start("t2", 'codex exec "two"', { parent: "task" });
+		expect(chat.last()?.background).toBe(true);
+		chat.push({ kind: "turn-cancelled", sessionId: "s", durationMs: 1 });
+		expect(chat.ids().map((id) => chat.last(id)?.state)).toEqual(["running", "running"]);
+		chat.push({ kind: "task-state", sessionId: "s", toolUseId: "task", state: "cancelled" });
+		expect(chat.ids().map((id) => chat.last(id)?.state)).toEqual(["cancelled", "cancelled"]);
+	});
+
+	it("shows a run its command left behind as working again", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", `codex exec "${EDIT_PROMPT}" &`);
+		chat.end("t1");
+		expect(chat.last()?.state).toBe("done");
+		const log = new Log("edit", { at: Date.now() + 50 }).write(5);
+		await until(() => chat.says().length === 1);
+		expect(chat.last()).toMatchObject({ state: "running", background: true });
+		log.write();
+		await until(() => chat.last()?.state === "done");
+		expect(chat.last()?.durationMs).toBe(19332);
+	});
+
+	it("says nothing once the chat is closed", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", `codex exec "${EDIT_PROMPT}"`);
+		const log = new Log("edit").write(5);
+		await until(() => chat.says().length === 1);
+		chat.dispose();
+		const count = chat.events.length;
+		log.write();
+		await settle();
+		expect(chat.events).toHaveLength(count);
+	});
+});
