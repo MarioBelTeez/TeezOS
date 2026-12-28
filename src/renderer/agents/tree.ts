@@ -302,9 +302,8 @@ function agentRun(tree: AgentTree, meta: ChatMeta, event: Extract<UiEvent, { kin
 	const rootId = chatRootId(meta.chatId);
 	let next = tree;
 	if (!next.nodes[rootId]) {
-		// Only the phone's server gets here, restarted while a run went on: whether the chat works too is not known from this.
-		if (!running) return tree;
-		next = put(next, { ...newNode(rootId, null, "chat", meta.title, meta.model, now), status: "done", endedAt: now });
+		// Only the phone's server gets here, restarted while a run went on or after it: whether the chat works too is not known from this.
+		next = put(next, { ...newNode(rootId, null, "chat", meta.title, meta.model, now), status: "done", endedAt: endedAt ?? now });
 	}
 	const parentKey = event.parentToolUseId ? toolId(event.parentToolUseId) : rootId;
 	const parent = next.nodes[parentKey] ?? next.nodes[rootId];
@@ -317,15 +316,22 @@ function agentRunStep(tree: AgentTree, event: Extract<UiEvent, { kind: "agent-ru
 	const node = tree.nodes[agentRunId(event.runId)];
 	if (!node) return tree;
 	const step = event.step;
+	// Its log says when it was; read late, several come at once. Told again after the phone was away, one is there already.
+	const at = Math.min(now, event.at ?? now);
+	const add = (text: string): AgentNode => {
+		const last = node.steps.at(-1);
+		return event.at !== undefined && last?.at === at && last.text === text ? node : withStep(node, text, at);
+	};
 	if (step.type === "says") {
 		const text = oneLine(step.text).slice(0, SAYS_CHARS);
-		return text ? put(tree, withStep(node, `says: ${text}`, now)) : tree;
+		const next = text ? add(`says: ${text}`) : node;
+		return next === node ? tree : put(tree, next);
 	}
 	const id = toolId(step.id);
 	if (step.type === "tool-start") {
 		if (node.activeTools?.[id]) return tree;
 		const summary = oneLine(summarize(step.input));
-		const next = withStep(node, summary ? `${step.name}: ${summary}` : step.name, now);
+		const next = add(summary ? `${step.name}: ${summary}` : step.name);
 		// A quick run can be over before its log is found: what it did is told after its end.
 		return put(tree, node.status === "running" ? { ...next, activeTools: { ...node.activeTools, [id]: step.name } } : next);
 	}

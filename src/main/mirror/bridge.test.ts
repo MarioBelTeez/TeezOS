@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { AgentRunStep } from "../claude/events.ts";
 import type { MirrorCommand, MirrorUpdate } from "../../shared/mirror.ts";
 import { MirrorBridge } from "./bridge.ts";
 
@@ -83,11 +84,29 @@ describe("MirrorBridge", () => {
 		bridge.event("c1", run);
 		bridge.event("c1", { kind: "agent-run-step", sessionId: "s", runId: "r1", step: { type: "says", text: "hi" } });
 		expect(bridge.snapshots()[0]?.updatedAt).toBe(1);
-		expect(bridge.agentRuns()).toMatchObject([{ type: "event", chatId: "c1", event: run }]);
+		const says = { event: { kind: "agent-run-step", step: { text: "hi" } } };
+		expect(bridge.agentRuns()).toMatchObject([{ type: "event", chatId: "c1", event: run }, says]);
 		bridge.event("c1", { ...run, state: "done", durationMs: 9 });
-		expect(bridge.agentRuns()).toMatchObject([{ event: { state: "done", durationMs: 9 } }]);
+		expect(bridge.agentRuns()).toMatchObject([{ event: { state: "done", durationMs: 9 } }, says]);
 		now += 60 * 60_000;
-		expect(bridge.agentRuns()).toHaveLength(1);
+		expect(bridge.agentRuns()).toHaveLength(2);
+	});
+
+	it("tells what each run did last again, short, with its end once that is over", () => {
+		const bridge = new MirrorBridge(() => 1);
+		bridge.opened("c1", meta());
+		bridge.event("c1", { kind: "agent-run", sessionId: "s", runId: "r1", agent: "codex", parentToolUseId: null, title: "Review", model: "", state: "running", startedAt: 1, background: true });
+		const step = (value: AgentRunStep, at: number): void => bridge.event("c1", { kind: "agent-run-step", sessionId: "s", runId: "r1", step: value, at });
+		const told = () => bridge.agentRuns().flatMap((update) => (update.type === "event" && update.event.kind === "agent-run-step" ? [[update.event.step, update.event.at]] : []));
+		step({ type: "says", text: "Reading" }, 2);
+		step({ type: "tool-start", id: "t", name: "Edit", input: { file_path: "a.ts", diff: "x".repeat(9000) } }, 3);
+		expect(told()).toEqual([[{ type: "tool-start", id: "t", name: "Edit", input: { file_path: "a.ts", diff: "x".repeat(500) } }, 3]]);
+		step({ type: "tool-end", id: "another", isError: false }, 4);
+		expect(told()).toHaveLength(1);
+		step({ type: "tool-end", id: "t", isError: false }, 5);
+		expect(told()[1]).toEqual([{ type: "tool-end", id: "t", isError: false }, 5]);
+		step({ type: "says", text: "Tests passed" }, 6);
+		expect(told()).toEqual([[{ type: "says", text: "Tests passed" }, 6]]);
 	});
 
 	it("keeps what Stop and time made of an agent's run, for a phone that was away", () => {

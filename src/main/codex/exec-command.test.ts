@@ -1,7 +1,13 @@
 import { describe, expect, test } from "vitest";
-import { parseExecCommand, type ExecCall } from "./exec-command.ts";
+import { parseExecCommand as parse, type ExecCall } from "./exec-command.ts";
 
-const run: ExecCall = {
+/** Where the shell is has its own test: elsewhere it is where Codex works. */
+const parseExecCommand = (command: string) => {
+	const parsed = parse(command);
+	return parsed && { ...parsed, calls: parsed.calls.map(({ shellCwd: _, ...call }) => call) };
+};
+
+const run: Omit<ExecCall, "shellCwd"> = {
 	kind: "run", model: "", prompt: null, promptParts: null, promptFile: null, cwd: null, resumeId: null, resumeLast: false,
 };
 
@@ -70,12 +76,14 @@ describe("parseExecCommand", () => {
 	});
 
 	test.each([
-		['"fix $file"', ["fix"]],
+		['"fix $file"', ["fix", ""]],
 		['"Agent $1. Do X in ${dir} now"', ["Agent", ". Do X in", "now"]],
 		['"read $env:FILE then $(cat "$(pwd)/a") please"', ["read", "then", "please"]],
 		["'keep $this '${name}suffix", ["keep $this", "suffix"]],
 		['"use \\$literal and $x$y here"', ["use $literal and", "here"]],
 		['"update %FILE% now"', ["update", "now"]],
+		['"$file: fix it"', ["", ": fix it"]],
+		['"$a$b then $c"', ["", "then", ""]],
 		['"before $(echo \')\'; codex exec example) after"', ["before", "after"]],
 	] as const)("retains only literal prompt fragments in %s", (arg, promptParts) => {
 		expect(parseExecCommand("codex exec " + arg)?.calls).toEqual([{ ...run, promptParts }]);
@@ -101,7 +109,9 @@ describe("parseExecCommand", () => {
 		'cmd /c "codex.cmd exec "fix tests""', 'CMD.EXE /D /S /C "codex.cmd exec \\"fix tests\\""',
 		'cmd /c ""C:\\tool bin\\codex.cmd" exec "fix tests""',
 		'bash -c "codex exec \'fix tests\'"', 'sh -lc \'codex exec "fix tests"\'',
-		'powershell -Command "codex exec \'fix tests\'"', 'pwsh -c \'& codex exec "fix tests"\'',
+		'powershell -Command "codex exec \'fix tests\'"',
+		'powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "codex exec \'fix tests\'"',
+		'pwsh -nop -w Hidden -ep Bypass -NonInteractive -c "codex exec \'fix tests\'"', 'pwsh -c \'& codex exec "fix tests"\'',
 		'cmd /c bash -c \'codex exec "fix tests"\'',
 	])("unwraps %s", (command) => {
 		expect(parseExecCommand(command)?.calls).toEqual([{ ...run, prompt: "fix tests" }]);
@@ -139,7 +149,7 @@ describe("parseExecCommand", () => {
 
 	test("expands only unquoted heredocs and double-quoted here-strings", () => {
 		const body = "Agent $1. Do X in ${dir} now\n$(echo hi)";
-		const promptParts = ["Agent", ". Do X in", "now"];
+		const promptParts = ["Agent", ". Do X in", "now", ""];
 		expect(parseExecCommand(`codex e - <<EOF\n${body}\nEOF\ncodex e <<"EOF"\n${body}\nEOF\ncodex e @"\n${body}\n"@`)?.calls).toEqual([
 			{ ...run, promptParts }, { ...run, prompt: body }, { ...run, promptParts },
 		]);
@@ -284,5 +294,16 @@ describe("parseExecCommand", () => {
 		const start = performance.now();
 		parseExecCommand(command);
 		expect(performance.now() - start).toBeLessThan(500);
+	});
+
+	test("takes the word after <<< for the prompt, not for a file", () => {
+		expect(parseExecCommand("codex exec - <<< 'task.md'; codex exec - <<<\"fix $file\"; codex e next")?.calls).toEqual([
+			{ ...run, prompt: "task.md" }, { ...run, promptParts: ["fix", ""] }, { ...run, prompt: "next" },
+		]);
+	});
+
+	test("knows where the shell is apart from where Codex works", () => {
+		expect(parse("cd sub && codex -C repo exec resume --last - < next.md")?.calls).toMatchObject([{ cwd: "sub/repo", shellCwd: "sub", promptFile: "next.md" }]);
+		expect(parse("codex exec -C repo - < next.md")?.calls).toMatchObject([{ cwd: "repo", shellCwd: null }]);
 	});
 });

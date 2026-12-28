@@ -35,11 +35,16 @@ export type MirrorChatMeta = {
 };
 
 type AgentRunEvent = Extract<UiEvent, { kind: "agent-run" }>;
+type AgentRunStepEvent = Extract<UiEvent, { kind: "agent-run-step" }>;
+/** The newest thing a run did, and the end of that once it is over. */
+type LastStep = { readonly start: AgentRunStepEvent; readonly end: AgentRunStepEvent | null };
+/** A step is kept to be named, not to be shown whole. */
+const STEP_CHARS = 500;
 /** A chat keeps the state of its newest agent runs, and of those that still work. */
 const MAX_RUNS = 200;
 
-/** `sent`: the model, role and Lead the phone server last heard, as one key. `runs`: the agents it started by command, as last told. */
-type Entry = { readonly meta: MirrorChatMeta; view: ChatView; title: string; updatedAt: number; sent: string; readonly runs: Map<string, AgentRunEvent> };
+/** `sent`: the model, role and Lead the phone server last heard, as one key. `runs`: the agents it started by command, as last told. `steps`: what each did last. */
+type Entry = { readonly meta: MirrorChatMeta; view: ChatView; title: string; updatedAt: number; sent: string; readonly runs: Map<string, AgentRunEvent>; readonly steps: Map<string, LastStep> };
 
 const linksKey = (links: MirrorChatLinks): string => `${links.model}\n${links.role ?? ""}\n${links.leadId ?? ""}`;
 
@@ -53,7 +58,7 @@ export class MirrorBridge {
 
 	opened(chatId: string, meta: MirrorChatMeta): void {
 		if (this.#chats.size >= MIRROR_MAX_CHATS) this.#dropOldest();
-		const entry: Entry = { meta, view: EMPTY_CHAT, title: "New chat", updatedAt: this.now(), sent: "", runs: new Map() };
+		const entry: Entry = { meta, view: EMPTY_CHAT, title: "New chat", updatedAt: this.now(), sent: "", runs: new Map(), steps: new Map() };
 		this.#chats.set(chatId, entry);
 		const chat = this.#snapshot(chatId)!;
 		entry.sent = linksKey(chat);
@@ -100,7 +105,8 @@ export class MirrorBridge {
 		if (event.kind === "mirror-user" && entry.title === "New chat") entry.title = mirrorTitle(event.text);
 		// An agent the chat started works on by itself: the chat is as old as its own last event.
 		if (event.kind === "agent-run") this.#keepRun(entry, event);
-		else if (event.kind !== "agent-run-step") entry.updatedAt = this.now();
+		else if (event.kind === "agent-run-step") this.#keepStep(entry, event);
+		else entry.updatedAt = this.now();
 		// The tree ends them with the turn; one that works on is told again.
 		if (event.kind === "turn-cancelled" || (event.kind === "run-error" && event.reason !== "bad-image")) {
 			const state = event.kind === "run-error" ? "failed" : "cancelled";
@@ -122,15 +128,37 @@ export class MirrorBridge {
 		if (entry.runs.size <= MAX_RUNS) return;
 		const oldest = [...entry.runs.values()].find((run) => run.state !== "running") ?? event;
 		entry.runs.delete(oldest.runId);
+		entry.steps.delete(oldest.runId);
+	}
+
+	#keepStep(entry: Entry, event: AgentRunStepEvent): void {
+		if (!entry.runs.has(event.runId)) return;
+		const { step } = event;
+		const last = entry.steps.get(event.runId);
+		if (step.type === "tool-end") {
+			if (last?.start.step.type === "tool-start" && last.start.step.id === step.id) entry.steps.set(event.runId, { ...last, end: event });
+			return;
+		}
+		const short = (text: string): string => text.slice(0, STEP_CHARS);
+		const kept = step.type === "says"
+			? { ...step, text: short(step.text) }
+			: { ...step, input: Object.fromEntries(Object.entries(step.input).flatMap(([key, value]) => (typeof value === "string" ? [[key, short(value)]] : []))) };
+		entry.steps.set(event.runId, { start: { ...event, step: kept }, end: null });
 	}
 
 	/**
-	 * Each agent run as it stands, for a fresh connection: a chat's cards do not
-	 * tell them. Ended ones too, however long ago: the server may think they run.
+	 * Each agent run as it stands, with what it did last, for a fresh connection:
+	 * a chat's cards do not tell them. Ended ones too, however long ago: the
+	 * server may think they run.
 	 */
 	agentRuns(): MirrorUpdate[] {
 		return [...this.#chats].flatMap(([chatId, entry]) =>
-			[...entry.runs.values()].map((event): MirrorUpdate => ({ type: "event", chatId, event, title: entry.title, updatedAt: entry.updatedAt })),
+			[...entry.runs.values()]
+				.flatMap((run) => {
+					const last = entry.steps.get(run.runId);
+					return [run, ...(last ? [last.start] : []), ...(last?.end ? [last.end] : [])];
+				})
+				.map((event): MirrorUpdate => ({ type: "event", chatId, event, title: entry.title, updatedAt: entry.updatedAt })),
 		);
 	}
 

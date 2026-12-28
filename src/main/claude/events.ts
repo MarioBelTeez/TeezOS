@@ -107,7 +107,8 @@ export type UiEvent =
 			/** The agent's own figure, once it ended. */
 			readonly durationMs?: number;
 	  }
-	| { readonly kind: "agent-run-step"; readonly sessionId: string; readonly runId: string; readonly step: AgentRunStep }
+	/** `at`: when it was, by the agent's own log. */
+	| { readonly kind: "agent-run-step"; readonly sessionId: string; readonly runId: string; readonly step: AgentRunStep; readonly at?: number }
 	| {
 			readonly kind: "turn-end";
 			readonly sessionId: string;

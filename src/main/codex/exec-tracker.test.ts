@@ -130,6 +130,7 @@ function openChat(tracker: ExecTracker, cwd = CWD) {
 }
 const newTracker = (now?: () => number): ExecTracker => new ExecTracker({ sessionsRoot: root, pollMs: POLL, ...(now ? { now } : {}) });
 const TURN_END: UiEvent = { kind: "turn-end", sessionId: "s", ok: true, text: "", durationMs: 1, numTurns: 1, costUsd: 0, context: null };
+const PLUM = 'codex exec "Remember the word plum. Then edit nothing and answer: ok"';
 const STOPPED: UiEvent = { kind: "turn-cancelled", sessionId: "s", durationMs: 1 };
 
 /** A tracker that polls every `pollMs` of a time that only `pass` moves on; its files are read for real. */
@@ -723,7 +724,6 @@ describe("ExecTracker: resume", () => {
 
 /** What a review of the tracker found: sessions of others that were shown, and steps that were lost. */
 describe("ExecTracker: only what the chat's own command did", () => {
-	const PLUM = 'codex exec "Remember the word plum. Then edit nothing and answer: ok"';
 
 	it("gives one prompt asked by two chats in one folder to neither, also once one of them is over", async () => {
 		const tracker = newTracker();
@@ -1200,5 +1200,316 @@ describe("ExecTracker: background and Stop", () => {
 		log.write();
 		await settle();
 		expect(chat.events).toHaveLength(count);
+	});
+});
+
+describe("ExecTracker: whose log it is, where prompts are alike", () => {
+	const hourAgo = (): number => Date.now() - 3_600_000;
+	/** One session with a turn done an hour ago, and a function that adds a turn now. */
+	const session = (cwd = CWD) => {
+		const log = new Log("resumed", { at: hourAgo(), cwd }).write(6);
+		const turn = [...log.lines];
+		log.lines.length = 0;
+		let late = 3_600_000;
+		const ask = (prompt: string, answer: string): void => {
+			log.lines.push(...turn.map((line) => line.replace("Which word? One word.", prompt).replace('"plum"', `"${answer}"`)));
+			log.later((late += 5000)).write();
+		};
+		return { id: log.id, ask };
+	};
+
+	it.each([
+		["Calculate 10+5", "Calculate 10-5"],
+		["Read src/a.ts", "Read src-a.ts"],
+		["Review the C++ code", "Review the C# code"],
+		["Corrige le r\u00e9sum\u00e9", "Corrige le r\u00e8sum\u00e8"],
+	])("tells the resumes '%s' and '%s' of one session apart", async (first, second) => {
+		const tracker = newTracker();
+		const [one, other] = [openChat(tracker), openChat(tracker)];
+		const { id, ask } = session();
+		one.start("t1", `codex exec resume ${id} "${first}"`);
+		other.start("t1", `codex exec resume ${id} "${second}"`);
+		await settle();
+		ask(first, "one");
+		await until(() => one.last()?.state === "done");
+		ask(second, "two");
+		await until(() => other.last()?.state === "done");
+		expect([one.says(), other.says()]).toEqual([["one"], ["two"]]);
+	});
+
+	it.each([
+		["Tell caf\u00e9 owners about the new menu", "Tell caf? owners about the new menu"],
+		["Tell caf\u00e9 owners about the new menu", "Tell caf\u00c3\u00a9 owners about the new menu"],
+		["Say \\\"hello there\\\" to everyone", "Say hello there to everyone"],
+		["Tidy C:\\work\\one and its tests", "Tidy C:\\\\work\\\\one and its tests"],
+	])("still knows '%s' once a shell made '%s' of it", async (asked, logged) => {
+		const chat = openChat(newTracker());
+		chat.start("t1", `codex exec "${asked}"`);
+		new Log("edit", { prompt: logged }).write();
+		await until(() => chat.last()?.state === "done");
+		expect(chat.says().length).toBeGreaterThan(0);
+	});
+
+	it("holds a resume to the file it is given besides its prompt", () =>
+		inFolder(async (files) => {
+			writeFileSync(join(files, "a.md"), "alpha");
+			writeFileSync(join(files, "b.md"), "beta");
+			const tracker = newTracker();
+			const [one, other] = [openChat(tracker, files), openChat(tracker, files)];
+			const { id, ask } = session(files);
+			one.start("t1", `codex exec resume ${id} "Review this" < a.md`);
+			other.start("t1", `sleep 5; codex exec resume ${id} "Review this" < b.md`);
+			await settle();
+			ask("Review this\\n\\n<stdin>\\nalpha\\n</stdin>", "about alpha");
+			await until(() => one.last()?.state === "done");
+			ask("Review this\\n\\n<stdin>\\nbeta\\n</stdin>", "about beta");
+			await until(() => other.last()?.state === "done");
+			expect([one.says(), other.says()]).toEqual([["about alpha"], ["about beta"]]);
+		}));
+
+	it("leaves a resume alone when nothing tells which of two chats piped the text", async () => {
+		const tracker = newTracker();
+		const [one, other] = [openChat(tracker), openChat(tracker)];
+		const { id, ask } = session();
+		one.start("t1", `make-a | codex exec resume ${id} "Review this"`);
+		other.start("t1", `make-b | codex exec resume ${id} "Review this"`);
+		await settle();
+		ask("Review this\\n\\n<stdin>\\nalpha\\n</stdin>", "about alpha");
+		await settle();
+		expect([one.says(), other.says()]).toEqual([[], []]);
+	});
+
+	it("holds a resume with a variable in its prompt to the words around it", async () => {
+		const chat = openChat(newTracker());
+		const { id, ask } = session();
+		chat.start("t1", `codex exec resume ${id} "Review $file for slow loops"`);
+		await settle();
+		ask("Read src/a.ts", "theirs");
+		await settle();
+		expect(chat.says()).toEqual([]);
+		ask("Review src/a.ts for slow loops", "ours");
+		await until(() => chat.says().length > 0);
+		expect(chat.says()).toEqual(["ours"]);
+	});
+
+	it("does not take a prompt that only holds the command's words somewhere", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", 'sleep 30; codex exec "Review changes in $file"');
+		new Log("edit", { prompt: "Do not review changes in vendor/" }).write();
+		await settle();
+		expect(chat.steps()).toEqual([]);
+		new Log("edit", { prompt: "Review changes in src/a.ts" }).write();
+		await until(() => chat.last()?.state === "done");
+	});
+
+	it("does not know a prompt by half its words in another folder", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", 'sleep 30; codex exec "Review changes in $file"');
+		new Log("edit", { prompt: "Review changes in src/a.ts", cwd: "C:\\other\\place" }).write();
+		await settle();
+		expect(chat.steps()).toEqual([]);
+	});
+
+	it("does not read a prompt file in the folder of another chat's run", () =>
+		inFolder(async (files) => {
+			const [own, other] = [join(files, "own"), join(files, "other")];
+			for (const dir of [own, other]) mkdirSync(dir);
+			writeFileSync(join(other, "task.md"), EDIT_PROMPT);
+			const tracker = newTracker();
+			const [one, two] = [openChat(tracker, own), openChat(tracker, other)];
+			one.start("t1", 'sleep 30; echo "Review service A" > task.md; codex exec - < task.md');
+			two.start("t1", "make-prompt | codex exec -");
+			new Log("edit", { cwd: other }).write();
+			await settle();
+			expect(one.steps()).toEqual([]);
+		}));
+
+	it("still finds the prompt file where an earlier command moved the shell to", () =>
+		inFolder(async (files) => {
+			const sub = join(files, "sub");
+			mkdirSync(sub);
+			writeFileSync(join(sub, "task.md"), EDIT_PROMPT);
+			const chat = openChat(newTracker(), files);
+			chat.start("t1", "codex exec - < task.md");
+			new Log("edit", { cwd: sub }).write();
+			await until(() => chat.last()?.state === "done");
+			expect(chat.steps().length).toBeGreaterThan(0);
+		}));
+
+	it("follows a run in a folder the command itself goes to by a variable", () =>
+		inFolder(async (files) => {
+			writeFileSync(join(files, "task.md"), EDIT_PROMPT);
+			const chat = openChat(newTracker());
+			chat.start("t1", 'cd "$dir" && codex exec "$(cat task.md)"');
+			new Log("edit", { cwd: files }).write();
+			await until(() => chat.last()?.state === "done");
+			expect(chat.steps().length).toBeGreaterThan(0);
+		}));
+
+	it("does not wait for a resume that is long over", async () => {
+		const chat = openChat(slowTracker(10_000));
+		const { id, ask } = session();
+		// The session is looked for on the disk, in real time.
+		const found = async (): Promise<void> => {
+			for (const since = performance.now(); performance.now() - since < 300; ) await new Promise((done) => setImmediate(done));
+		};
+		chat.start("t1", `codex exec resume ${id} "never asked"`);
+		await found();
+		chat.end("t1");
+		await pass(90_000, 10_000);
+		chat.start("t2", `codex exec resume ${id} "Review $file for slow loops"`, { parent: "p" });
+		await found();
+		await pass(20_000, 10_000);
+		ask("Review src/a.ts for slow loops", "ours");
+		await pass(20_000, 10_000);
+		expect(chat.says()).toEqual(["ours"]);
+	});
+
+	it("reads a redirected file where the shell is, not where -C sends Codex", () =>
+		inFolder(async (files) => {
+			const repo = join(files, "repo");
+			mkdirSync(repo);
+			writeFileSync(join(files, "next.md"), "Which word? One word.");
+			writeFileSync(join(repo, "next.md"), "Something else entirely");
+			const chat = openChat(newTracker(), files);
+			const { id, ask } = session(repo);
+			chat.start("t1", `codex -C repo exec resume ${id} - < next.md`);
+			await settle();
+			ask("Something else entirely", "theirs");
+			ask("Which word? One word.", "ours");
+			await until(() => chat.says().length > 0);
+			await settle();
+			expect(chat.says()).toEqual(["ours"]);
+			writeFileSync(join(files, "new.md"), EDIT_PROMPT);
+			chat.start("t2", "codex exec -C repo - < new.md");
+			new Log("edit", { cwd: repo }).write();
+			await until(() => chat.last(chat.ids()[1])?.state === "done");
+		}));
+
+	it("does not take a prompt its command asked already for its next resume", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", `${PLUM} && codex exec resume --last "review docs" && sleep 30 && codex exec resume --last "review src"`);
+		const log = new Log("resumed").write(6);
+		const turn = [...log.lines];
+		log.lines.length = 0;
+		const ask = (prompt: string, answer: string, late: number): void => {
+			log.lines.push(...turn.map((line) => line.replace("Which word? One word.", prompt).replace('"plum"', `"${answer}"`)));
+			log.later(late).write();
+		};
+		await until(() => chat.says().length === 1);
+		ask("review docs", "docs", 1000);
+		await until(() => chat.says().length === 2);
+		ask("review docs", "not ours", 9000);
+		await settle();
+		ask("review src", "src", 20_000);
+		await until(() => chat.says().includes("src"));
+		expect(chat.says()).toEqual(["ok", "docs", "src"]);
+	});
+
+	it("takes --last as the session of the folder that was written to last, another chat's too", async () => {
+		const tracker = newTracker();
+		const [one, other] = [openChat(tracker), openChat(tracker)];
+		one.start("t1", PLUM);
+		new Log("resumed").write(6);
+		await until(() => one.last()?.state === "done");
+		one.end("t1");
+		await sleep(30);
+		other.start("t1", 'codex exec "Remember the word pear."');
+		const log = new Log("resumed", { prompt: "Remember the word pear." }).write(6);
+		await until(() => other.last()?.state === "done");
+		other.end("t1");
+		one.start("t2", 'codex exec resume --last "Which fruit?"');
+		await settle();
+		for (const [i, line] of log.lines.entries()) log.lines[i] = line.replace("Remember the word pear.", "Which fruit?");
+		log.later(1000).write();
+		await until(() => one.says().length === 2);
+		expect(one.ids()).toHaveLength(2);
+		expect(one.says(one.ids()[1])).toEqual(["plum"]);
+	});
+});
+
+describe("ExecTracker: runs that end apart from their command", () => {
+	it("does not end what a background agent runs when the agent that started it is done", async () => {
+		const chat = openChat(newTracker());
+		chat.push({ kind: "tool-start", sessionId: "s", toolUseId: "a", name: "Task", input: {}, parentToolUseId: null });
+		chat.push({ kind: "tool-start", sessionId: "s", toolUseId: "b", name: "Task", input: {}, parentToolUseId: "a" });
+		chat.end("b", { launched: true });
+		chat.start("t1", `codex exec "${EDIT_PROMPT}"`, { parent: "b" });
+		const log = new Log("edit").write(5);
+		await until(() => chat.says().length === 1);
+		chat.end("a");
+		expect(chat.last()?.state).toBe("running");
+		log.write();
+		await until(() => chat.last()?.state === "done");
+		expect(chat.last()?.durationMs).toBe(19332);
+	});
+
+	it("finds the session of a resume whose command was over at once", async () => {
+		const chat = openChat(newTracker());
+		const log = new Log("resumed", { at: Date.now() - 3_600_000 }).write(6);
+		chat.start("t1", `codex exec resume ${log.id} "Which word? One word." > out.log 2>&1 &`);
+		chat.end("t1");
+		await settle();
+		log.later(3_600_000).write();
+		await until(() => chat.last()?.state === "done");
+		expect(chat.says()).toEqual(["plum"]);
+	});
+
+	it("shows every agent a loop left in the background, though it ended before their logs came", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", 'for f in a b; do codex exec "Check all links in $f" > "$f.log" 2>&1 & done');
+		chat.end("t1");
+		await sleep(POLL * 3);
+		const logs = ["a", "b"].map((f) => new Log("edit", { prompt: `Check all links in ${f}` }).write(5));
+		await until(() => chat.ids().length === 2 && chat.says().length === 2);
+		expect(chat.ids().map((id) => chat.last(id))).toMatchObject([{ state: "running", background: true }, { state: "running", background: true }]);
+		for (const log of logs) log.write();
+		await until(() => chat.ids().every((id) => chat.last(id)?.state === "done"));
+	});
+
+	it("stops looking for more of a loop's agents soon after it ended", async () => {
+		const chat = openChat(slowTracker(1000));
+		chat.start("t1", 'for f in a b; do codex exec "Check all links in $f" > "$f.log" 2>&1 & done');
+		chat.end("t1");
+		new Log("edit", { prompt: "Check all links in a" }).write(5);
+		await pass(15_000, 1000);
+		new Log("edit", { prompt: "Check all links in b" }).write();
+		await pass(5000, 1000);
+		expect(chat.ids()).toHaveLength(1);
+	});
+
+	it("knows a run whose process id is kept as one left behind", async () => {
+		const chat = openChat(slowTracker(1000));
+		chat.start("t1", `codex exec "${EDIT_PROMPT}" > out.log 2>&1 & pid=$!; sleep 10; echo "$pid"`);
+		const log = new Log("edit").write(5);
+		await pass(3000, 1000);
+		chat.end("t1");
+		await pass(60_000, 1000);
+		expect(chat.last()?.state).toBe("running");
+		log.write();
+		await pass(3000, 1000);
+		expect(chat.last()?.state).toBe("done");
+	});
+
+	it("reads a short prompt that is piped from a file", () =>
+		inFolder(async (files) => {
+			writeFileSync(join(files, "task.md"), "Fix tests\n");
+			const chat = openChat(newTracker(), files);
+			chat.start("t1", "cat task.md | codex exec -");
+			new Log("edit", { prompt: "Fix tests", cwd: files }).write();
+			await until(() => chat.last()?.state === "done");
+			expect(chat.steps().length).toBeGreaterThan(0);
+		}));
+
+	it("says when each step was", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", `codex exec "${EDIT_PROMPT}"`);
+		const log = new Log("edit");
+		const times = new Set(log.lines.map((line) => Date.parse(JSON.parse(line).timestamp)));
+		log.write();
+		await until(() => chat.last()?.state === "done");
+		const told = chat.steps().map((step) => step.at);
+		expect(told.every((at) => at !== undefined && times.has(at))).toBe(true);
+		expect(new Set(told).size).toBeGreaterThan(2);
 	});
 });

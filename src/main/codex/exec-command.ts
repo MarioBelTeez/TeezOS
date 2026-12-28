@@ -4,10 +4,13 @@ export type ExecCall = {
 	readonly kind: "run" | "review" | "resume";
 	readonly model: string;
 	readonly prompt: string | null;
-	/** Ordered literal fragments of an interpolated prompt, when available. */
+	/** The literal fragments of an interpolated prompt in their order, when it has any: "" first or last where an expansion begins or ends it. */
 	readonly promptParts: readonly string[] | null;
 	readonly promptFile: string | null;
+	/** Where Codex works. */
 	readonly cwd: string | null;
+	/** Where the shell is, which is where it looks for `promptFile`: `-C` moves only Codex. */
+	readonly shellCwd: string | null;
 	readonly resumeId: string | null;
 	readonly resumeLast: boolean;
 };
@@ -139,7 +142,7 @@ function readWord(source: string, start: number, mode: "word" | "body" | "cmd" =
 			if (end > i) {
 				word.dynamic = true;
 				piece += source.slice(from, i);
-				if (piece.trim()) (word.parts ??= []).push(piece.trim());
+				if (piece.trim() || !word.parts) (word.parts ??= []).push(piece.trim());
 				text += piece + source.slice(i, end);
 				piece = "";
 				from = i = end;
@@ -149,7 +152,10 @@ function readWord(source: string, start: number, mode: "word" | "body" | "cmd" =
 		i++;
 	}
 	piece += source.slice(from, i);
-	if (word.dynamic && piece.trim()) (word.parts ??= []).push(piece.trim());
+	if (word.parts) {
+		word.parts.push(piece.trim());
+		if (!word.parts.some(Boolean)) delete word.parts;
+	}
 	word.text = text + piece;
 	if (!body && /^%%?\w$/.test(word.text)) word.dynamic = true;
 	return { word, next: i };
@@ -245,7 +251,8 @@ function splitCommands(source: string): Part[] {
 		if (source[i] === "<" || source[i] === ">") {
 			redirect = source[i++]!;
 			if (source[i] === redirect || source[i] === "&") redirect += source[i++];
-			if (redirect === "<<" && source[i] === "-") redirect += source[i++];
+			// Bash's here-string: the word is the input itself.
+			if (redirect === "<<" && (source[i] === "-" || source[i] === "<")) redirect += source[i++];
 			continue;
 		}
 		if (!words.length && !redirect && c === "$") {
@@ -259,6 +266,7 @@ function splitCommands(source: string): Part[] {
 		const raw = source.slice(i, next);
 		i = next;
 		if (redirect === "<") input = { file: normalizePath(literal(word)), body: null };
+		else if (redirect === "<<<") input = { file: null, body: word };
 		else if (redirect === "<<" || redirect === "<<-") {
 			input = { file: null, body: null };
 			const delimiter = raw.startsWith("\\") ? word.text.slice(1) : word.text;
@@ -283,6 +291,7 @@ function parseCall(words: Word[], start: number, cwd: Folder, input: Input): Exe
 	let kind: ExecCall["kind"] = "run";
 	let resumeLast = false;
 	const positional: Word[] = [];
+	const shellCwd = folderPath(cwd);
 	for (let i = start; i < words.length; i++) {
 		const word = words[i]!;
 		const arg = word.text;
@@ -324,7 +333,7 @@ function parseCall(words: Word[], start: number, cwd: Folder, input: Input): Exe
 	const prompt = inline && (inline.hereString || inline.text !== "-") ? inline : input.body;
 	return {
 		kind, model, prompt: literal(prompt), promptParts: prompt?.parts ?? null,
-		cwd: folderPath(cwd), promptFile: input.file, resumeId, resumeLast,
+		cwd: folderPath(cwd), shellCwd, promptFile: input.file, resumeId, resumeLast,
 	};
 }
 
@@ -374,7 +383,12 @@ function shellCommand(words: Token[], start: number, executable: string): string
 		while (/^\/(?:[dsqau]|[efv]:(?:on|off))$/i.test(words[i]?.text ?? "")) i++;
 		if (words[i]?.text.toLowerCase() !== "/c") return null;
 	} else if (shell === "powershell" || shell === "pwsh") {
-		while (/^-(?:noprofile|nologo|noninteractive)$/i.test(words[i]?.text ?? "")) i++;
+		for (;;) {
+			const option = words[i]?.text ?? "";
+			if (/^-(?:nop(?:rofile)?|nol(?:ogo)?|noni(?:nteractive)?|noe(?:xit)?|sta|mta)$/i.test(option)) i++;
+			else if (/^-(?:ep|ex(?:ecutionpolicy)?|w(?:indowstyle)?|of|outputformat|if|inputformat|v(?:ersion)?|configurationname)$/i.test(option)) i += 2;
+			else break;
+		}
 		if (!/^-(?:c|command)$/i.test(words[i]?.text ?? "")) return null;
 	} else return null;
 	const first = words[++i];
