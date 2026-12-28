@@ -358,12 +358,14 @@ export function reduceChat(chat: ChatView, event: UiEvent): ChatView {
 			}
 			return chat.running ? chat : { ...chat, running: true, pending: Math.max(1, chat.pending) };
 
-		case "turn-cancelled":
-			// Stop interrupts the turn and drops anything queued behind it.
+		case "turn-cancelled": {
+			// Stop interrupts the turn. What was queued behind it is dropped, but for Claude, which answers that next.
+			const pending = event.goesOn ? Math.max(0, chat.pending - 1) : 0;
 			return withCard(
-				{ ...chat, cards: expireApprovals(chat.cards), running: false, pending: 0, streamingId: null },
+				{ ...chat, cards: expireApprovals(chat.cards), running: pending > 0, pending, streamingId: null },
 				(id) => ({ id, kind: "cancelled", durationMs: event.durationMs }),
 			);
+		}
 
 		case "run-error": {
 			const pending = event.reason === "chat-closed" ? 0 : Math.max(0, chat.pending - 1);

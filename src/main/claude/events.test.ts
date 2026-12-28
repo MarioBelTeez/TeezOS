@@ -153,7 +153,7 @@ describe("EventConverter — noise and failures", () => {
 			num_turns: 1,
 		});
 		expect(events).toHaveLength(1);
-		expect(events[0]).toMatchObject({ kind: "turn-cancelled", durationMs: 6200 });
+		expect(events[0]).toMatchObject({ kind: "turn-cancelled", durationMs: 6200, goesOn: true });
 	});
 
 	test("a failure that was not a cancel is still an error", () => {

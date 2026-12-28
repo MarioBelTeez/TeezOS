@@ -112,6 +112,8 @@ export type UiEvent =
 			readonly kind: "turn-cancelled";
 			readonly sessionId: string;
 			readonly durationMs: number;
+			/** Messages queued behind the stopped one are answered next; `session-state` says when it is idle. */
+			readonly goesOn?: true;
 	  }
 	| {
 			readonly kind: "run-error";
@@ -433,6 +435,7 @@ export class EventConverter {
 						kind: "turn-cancelled",
 						sessionId,
 						durationMs: num(message["duration_ms"]),
+						goesOn: true,
 					},
 				];
 			}
