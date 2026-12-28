@@ -1,4 +1,3 @@
-import { HIDE_AFTER_MS } from "../../renderer/agents/tree.ts";
 import type { UiEvent } from "../claude/events.ts";
 import { EMPTY_CHAT, type ChatView } from "../../renderer/chat/reduce.ts";
 import {
@@ -40,7 +39,7 @@ type AgentRunEvent = Extract<UiEvent, { kind: "agent-run" }>;
 const MAX_RUNS = 50;
 
 /** `sent`: the model, role and Lead the phone server last heard, as one key. `runs`: the agents it started by command, as last told. */
-type Entry = { readonly meta: MirrorChatMeta; view: ChatView; title: string; updatedAt: number; sent: string; readonly runs: Map<string, { readonly event: AgentRunEvent; readonly at: number }> };
+type Entry = { readonly meta: MirrorChatMeta; view: ChatView; title: string; updatedAt: number; sent: string; readonly runs: Map<string, AgentRunEvent> };
 
 const linksKey = (links: MirrorChatLinks): string => `${links.model}\n${links.role ?? ""}\n${links.leadId ?? ""}`;
 
@@ -112,17 +111,17 @@ export class MirrorBridge {
 
 	#keepRun(entry: Entry, event: AgentRunEvent): void {
 		entry.runs.delete(event.runId);
-		entry.runs.set(event.runId, { event, at: this.now() });
+		entry.runs.set(event.runId, event);
 		if (entry.runs.size > MAX_RUNS) entry.runs.delete(entry.runs.keys().next().value as string);
 	}
 
-	/** Each agent run as it stands, for a fresh connection: a chat's cards do not tell them. */
+	/**
+	 * Each agent run as it stands, for a fresh connection: a chat's cards do not
+	 * tell them. Ended ones too, however long ago: the server may think they run.
+	 */
 	agentRuns(): MirrorUpdate[] {
-		const since = this.now() - HIDE_AFTER_MS;
 		return [...this.#chats].flatMap(([chatId, entry]) =>
-			[...entry.runs.values()]
-				.filter((run) => run.event.state === "running" || run.at > since)
-				.map((run): MirrorUpdate => ({ type: "event", chatId, event: run.event, title: entry.title, updatedAt: entry.updatedAt })),
+			[...entry.runs.values()].map((event): MirrorUpdate => ({ type: "event", chatId, event, title: entry.title, updatedAt: entry.updatedAt })),
 		);
 	}
 

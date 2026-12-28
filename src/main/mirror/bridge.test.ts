@@ -87,7 +87,7 @@ describe("MirrorBridge", () => {
 		bridge.event("c1", { ...run, state: "done", durationMs: 9 });
 		expect(bridge.agentRuns()).toMatchObject([{ event: { state: "done", durationMs: 9 } }]);
 		now += 60 * 60_000;
-		expect(bridge.agentRuns()).toEqual([]);
+		expect(bridge.agentRuns()).toHaveLength(1);
 	});
 
 	it("knows which approvals still wait", () => {

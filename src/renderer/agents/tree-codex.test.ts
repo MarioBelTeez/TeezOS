@@ -193,3 +193,15 @@ test("a refused picture ends nothing: the turn and its runs carry on", () => {
 	const before = applyChatEvent(applyChatEvent(EMPTY_TREE, chat, { kind: "text-delta", sessionId: "s", text: "a" }, 1), chat, run, 2);
 	expect(applyChatEvent(before, chat, { kind: "run-error", sessionId: "", reason: "bad-image", message: "" }, 3)).toBe(before);
 });
+
+test("an end told late closes a run that was thought to work, and adds none that ended long ago", () => {
+	const chat = { chatId: "late", title: "Chat", agent: "claude", model: "opus" } as const;
+	const run = { kind: "agent-run", sessionId: "s", runId: "r1", agent: "codex", parentToolUseId: null, title: "Review", model: "", state: "running", startedAt: 1000, background: true } as const;
+	const ended = { ...run, state: "done", durationMs: 500 } as const;
+	const later = 2000 + HIDE_AFTER_MS;
+	const started = applyChatEvent(applyChatEvent(EMPTY_TREE, chat, { kind: "text-delta", sessionId: "s", text: "a" }, 1), chat, run, 1000);
+	expect(applyChatEvent(started, chat, ended, later).nodes["run-agent:r1"]).toMatchObject({ status: "done", durationMs: 500 });
+	const fresh = applyChatEvent(EMPTY_TREE, chat, { kind: "text-delta", sessionId: "s", text: "a" }, later);
+	expect(applyChatEvent(fresh, chat, ended, later)).toBe(fresh);
+	expect(applyChatEvent(fresh, chat, ended, 5000).nodes["run-agent:r1"]).toMatchObject({ endedAt: 1500 });
+});

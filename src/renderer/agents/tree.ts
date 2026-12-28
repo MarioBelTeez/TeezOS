@@ -296,6 +296,9 @@ function agentRun(tree: AgentTree, meta: ChatMeta, event: Extract<UiEvent, { kin
 		return put(tree, known.status === "running" ? next : { ...next, endedAt: null, current: "" });
 	}
 
+	// Told late (the phone's server was away): it ended when it ended, and long ago is not news.
+	const endedAt = running ? null : Math.min(now, durationMs === undefined ? now : startedAt + durationMs);
+	if (endedAt !== null && now - endedAt > HIDE_AFTER_MS) return tree;
 	const rootId = chatRootId(meta.chatId);
 	let next = tree;
 	if (!next.nodes[rootId]) {
@@ -307,7 +310,7 @@ function agentRun(tree: AgentTree, meta: ChatMeta, event: Extract<UiEvent, { kin
 	const parent = next.nodes[parentKey] ?? next.nodes[rootId];
 	if (!parent) return tree;
 	next = put(next, withStep(parent, `Codex: ${title}`, now));
-	return put(next, { ...newNode(id, parent.id, "codex", title, model, startedAt), status, background, durationMs, endedAt: running ? null : now });
+	return put(next, { ...newNode(id, parent.id, "codex", title, model, startedAt), status, background, durationMs, endedAt });
 }
 
 function agentRunStep(tree: AgentTree, event: Extract<UiEvent, { kind: "agent-run-step" }>, now: number): AgentTree {
