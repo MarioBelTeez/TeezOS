@@ -191,6 +191,15 @@ describe("reduceChat", () => {
 		expect(reduceChat(two, stop)).toMatchObject({ running: false, pending: 0 });
 	});
 
+	test("an agent that is gone answers nothing that was queued; a turn that failed is only one", () => {
+		const three = ["a", "b", "c"].reduce((chat, text) => addUserMessage(chat, text), EMPTY_CHAT);
+		const stopped = reduceChat(three, { kind: "turn-cancelled", sessionId: "s", durationMs: 10, goesOn: true });
+		for (const reason of ["claude-exit", "sdk-error"]) {
+			expect(reduceChat(stopped, { kind: "run-error", sessionId: "s", reason, message: "" })).toMatchObject({ running: false, pending: 0 });
+		}
+		expect(reduceChat(three, { kind: "run-error", sessionId: "s", reason: "error_during_execution", message: "" })).toMatchObject({ running: true, pending: 2 });
+	});
+
 	test("cost: each turn is the difference between the session's running totals", () => {
 		const turn = (costUsd: number) => ({ kind: "turn-end" as const, sessionId: "s", ok: true as const, text: "", durationMs: 1, numTurns: 1, costUsd, context: null });
 		let chat = addUserMessage(EMPTY_CHAT, "a");

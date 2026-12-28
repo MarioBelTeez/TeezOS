@@ -368,7 +368,8 @@ export function reduceChat(chat: ChatView, event: UiEvent): ChatView {
 		}
 
 		case "run-error": {
-			const pending = event.reason === "chat-closed" ? 0 : Math.max(0, chat.pending - 1);
+			// With the agent gone, nothing that was queued is answered.
+			const pending = ["chat-closed", "claude-exit", "sdk-error"].includes(event.reason) ? 0 : Math.max(0, chat.pending - 1);
 			// A message refused at the bridge never reached the agent: whatever turn
 			// is running (and any approval it waits on) is untouched.
 			if (event.reason === "bad-image") {

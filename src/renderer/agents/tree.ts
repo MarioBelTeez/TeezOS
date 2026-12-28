@@ -51,6 +51,8 @@ export const HIDE_AFTER_MS = 30 * 60_000;
 export const MAX_STEPS = 200;
 /** A root keeps its newest finished descendants; older ones leave with their subtrees. */
 export const MAX_FINISHED_PER_ROOT = 50;
+/** An agent's command that failed this shortly before Stop was told was ended by it. */
+const STOP_MS = 2000;
 const SAYS_CHARS = 120;
 const AGY_TITLE_CHARS = 60;
 /** Deeper than this is not a tree a session builds; it stops a walk on bad data. */
@@ -308,7 +310,7 @@ export function applyChatEvent(tree: AgentTree, meta: ChatMeta, event: UiEvent, 
 		case "run-error":
 			return endTurn(tree, meta.chatId, "failed", now);
 		case "turn-cancelled":
-			return endTurn(tree, meta.chatId, "cancelled", now, event.durationMs);
+			return endTurn(stoppedFirst(tree, chatRootId(meta.chatId), now), meta.chatId, "cancelled", now, event.durationMs);
 		default:
 			return tree;
 	}
@@ -317,6 +319,19 @@ export function applyChatEvent(tree: AgentTree, meta: ChatMeta, event: UiEvent, 
 /** Ends an agent. A background agent that a Claude agent started works on, and reports its own end. */
 function endAgent(tree: AgentTree, meta: ChatMeta, id: string, status: AgentStatus, now: number): AgentTree {
 	return closeSubtree(tree, id, status, now, meta.agent === "claude" && status === "done");
+}
+
+/** Stop ends a command with an error first, which looked like a failure of the agent it ran. */
+function stoppedFirst(tree: AgentTree, rootId: string, now: number): AgentTree {
+	const since = Math.max(now - STOP_MS, tree.nodes[rootId]?.startedAt ?? now);
+	let nodes: Record<string, AgentNode> | null = null;
+	for (const id of tree.order) {
+		const node = tree.nodes[id];
+		if (node?.kind !== "antigravity" || node.status !== "failed" || (node.endedAt ?? 0) < since || !isWithin(tree, id, rootId)) continue;
+		nodes ??= { ...tree.nodes };
+		nodes[id] = { ...node, status: "cancelled" };
+	}
+	return nodes ? { nodes, order: tree.order } : tree;
 }
 
 function endTurn(tree: AgentTree, chatId: string, status: AgentStatus, now: number, durationMs?: number): AgentTree {
