@@ -661,7 +661,7 @@ describe("ExecTracker: resume", () => {
 		expect(chat.ids()).toHaveLength(1);
 		const log = new Log("resumed").write(6);
 		await until(() => chat.last()?.state === "done");
-		log.write(1);
+		log.write(3);
 		await until(() => chat.last()?.state === "running");
 		log.write();
 		await until(() => chat.last()?.state === "done");
@@ -854,6 +854,123 @@ describe("ExecTracker: only what the chat's own command did", () => {
 		expect(chat.steps()).toEqual([]);
 		chat.end("t1");
 		expect(chat.last()?.state).toBe("done");
+	});
+
+	it("passes over a turn someone else adds before the command's own resume", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", `${PLUM} && sleep 30 && codex exec resume --last "Go on with it"`);
+		const log = new Log("resumed").write(6);
+		await until(() => chat.last()?.state === "done");
+		const theirs = [...log.lines];
+		log.write();
+		await settle();
+		expect(chat.says()).toEqual(["ok"]);
+		log.lines.push(...theirs.map((line) => line.replace("Which word? One word.", "Go on with it").replace('"plum"', '"mine"')));
+		log.later(1000).write();
+		await until(() => chat.last()?.durationMs === 4800);
+		expect(chat.says()).toEqual(["ok", "mine"]);
+	});
+
+	it("holds a resume to the prompt in its file, to its own pipes, and to a prompt at all", () =>
+		inFolder(async (files) => {
+			writeFileSync(join(files, "next.md"), "Go on with it");
+			const log = new Log("resumed", { at: Date.now() - 3_600_000, cwd: files }).write(6);
+			const piped = new Log("resumed", { at: Date.now() - 3_600_000, cwd: files }).write(6);
+			const silent = new Log("resumed", { at: Date.now() - 3_600_000, cwd: files }).write(6);
+			const chat = openChat(newTracker(), files);
+			chat.start("t1", `sleep 9; codex exec resume ${log.id} - < next.md`);
+			chat.start("t2", `sleep 9; codex exec resume ${piped.id} "Which word?"`);
+			chat.start("t3", `sleep 9; codex exec resume ${silent.id} "Which word? One word."`);
+			await settle();
+			log.later(3_600_000).write();
+			for (const [i, line] of piped.lines.entries()) piped.lines[i] = line.replace("Which word? One word.", "Which word?\\n\\n<stdin>\\nsecret\\n</stdin>");
+			piped.later(3_600_000).write();
+			silent.lines.splice(2, 1);
+			silent.later(3_600_000).write();
+			await settle();
+			expect(chat.steps()).toEqual([]);
+			writeFileSync(join(files, "next.md"), "Which word? One word.");
+			const again = new Log("resumed", { at: Date.now() - 3_600_000, cwd: files }).write(6);
+			chat.start("t4", `codex exec resume ${again.id} - < next.md`);
+			await settle();
+			again.later(3_600_000).write();
+			await until(() => chat.says().includes("plum"));
+		}));
+
+	it("lets two chats resume one session one after the other", async () => {
+		const tracker = newTracker();
+		const [one, other] = [openChat(tracker), openChat(tracker)];
+		const log = new Log("resumed", { at: Date.now() - 3_600_000 }).write(6);
+		const turn = [...log.lines];
+		one.start("t1", `codex exec resume ${log.id} "Which word? One word."`);
+		other.start("t1", `sleep 9; codex exec resume ${log.id} "And another?"`);
+		await settle();
+		log.later(3_600_000).write();
+		await until(() => one.last()?.state === "done");
+		log.lines.push(...turn.map((line) => line.replace("Which word? One word.", "And another?").replace('"plum"', '"pear"')));
+		log.later(3_610_000).write();
+		await until(() => other.last()?.state === "done");
+		expect([one.says(), other.says()]).toEqual([["plum"], ["pear"]]);
+	});
+
+	it("leaves a new log to the chat that opened it when another resumes that session", async () => {
+		const tracker = newTracker();
+		const [one, other] = [openChat(tracker), openChat(tracker)];
+		one.start("t1", PLUM);
+		const log = new Log("resumed").write(1);
+		other.start("t1", `sleep 9; codex exec resume ${log.id} "Which word? One word."`);
+		await settle();
+		log.write(5);
+		await until(() => one.last()?.state === "done");
+		expect([one.says(), other.says()]).toEqual([["ok"], []]);
+	});
+
+	it("does not take a model named by one of two chats for proof", async () => {
+		const tracker = newTracker();
+		const [one, other] = [openChat(tracker), openChat(tracker)];
+		one.start("t1", `sleep 15; codex exec -m ${ASTRA} "${EDIT_PROMPT}"`);
+		other.start("t1", `codex exec "${EDIT_PROMPT}"`);
+		new Log("edit").write();
+		await settle();
+		expect([one.steps(), other.steps()]).toEqual([[], []]);
+	});
+
+	it("does not count a pipe out of Codex as one into it", async () => {
+		const chat = openChat(newTracker());
+		chat.start("t1", 'codex exec "Review this" < /dev/null | tee log.txt');
+		new Log("edit", { prompt: "Review this\n\n<stdin>\nsecret\n</stdin>" }).write();
+		await settle();
+		expect(chat.steps()).toEqual([]);
+	});
+
+	it("prefers the command's own prompt file though both are new", () =>
+		inFolder(async (files) => {
+			const [own, other] = [join(files, "own"), join(files, "other")];
+			for (const dir of [own, other]) mkdirSync(dir);
+			const chat = openChat(newTracker(), own);
+			chat.start("t1", "sleep 1; codex exec - < task.md");
+			await settle();
+			writeFileSync(join(own, "task.md"), "Do the thing this chat asked for");
+			writeFileSync(join(other, "task.md"), EDIT_PROMPT);
+			new Log("edit", { cwd: other }).write();
+			await settle();
+			expect(chat.steps()).toEqual([]);
+		}));
+
+	it("does not show a later turn of others in a log it finds after Stop", async () => {
+		let now = Date.now();
+		const chat = openChat(newTracker(() => now));
+		chat.start("t1", PLUM);
+		const log = new Log("resumed", { at: now }).write(5);
+		now += 9000;
+		chat.push(STOPPED);
+		log.lines.shift();
+		log.later(10_000).write();
+		now += 20_000;
+		await until(() => chat.says().length > 0);
+		await settle();
+		expect(chat.says()).toEqual(["ok"]);
+		expect(chat.last()?.state).toBe("cancelled");
 	});
 
 	it("keeps a run that still works apart from another chat's resume of its session", async () => {
