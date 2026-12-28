@@ -312,6 +312,8 @@ export function applyChatEvent(tree: AgentTree, meta: ChatMeta, event: UiEvent, 
 			const text = oneLine(event.text).slice(0, SAYS_CHARS);
 			return node && text ? put(known, withStep(node, `says: ${text}`, now)) : known;
 		}
+		case "agent-model":
+			return withModel(tree, event.parentToolUseId, event.model);
 		// A turn's end is a natural moment to let go of what finished long ago.
 		case "turn-end":
 			return endTurn(tree, meta.chatId, "done", now, event.durationMs);
