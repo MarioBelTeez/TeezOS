@@ -194,6 +194,8 @@ type Log = {
 	exec: boolean | null;
 	cwd: string;
 	model: string;
+	/** "" until its log tells it. */
+	effort: string;
 	prompt: Prompt | null;
 	/** It works, or ended: no prompt line is to come. */
 	begun: boolean;
@@ -253,6 +255,8 @@ type Run = {
 	/** Its title came from the command; else its prompt names it once known. */
 	named: boolean;
 	model: string;
+	/** "" until its log tells it. */
+	effort: string;
 	state: "running" | TaskEnd;
 	startedAt: number;
 	durationMs: number | null;
@@ -465,6 +469,7 @@ export class ExecTracker {
 			title: (base || "Codex run") + (command.count > 1 ? ` (${command.count})` : ""),
 			named: base !== "",
 			model: copied(call.model),
+			effort: "",
 			state: "running",
 			startedAt: command.startedAt,
 			durationMs: null,
@@ -913,6 +918,7 @@ export class ExecTracker {
 		this.#claimed.set(log.tail.path, log.created);
 		this.#own(run, log);
 		if (log.model) run.model = log.model;
+		if (log.effort) run.effort = log.effort;
 		if (run.over && run.state === "running" && run.command.leaves === "yes") run.patience = SILENT_MS;
 		const kept = log.kept;
 		log.kept = [];
@@ -929,7 +935,7 @@ export class ExecTracker {
 				log.exec = item.exec;
 				log.cwd = item.cwd;
 				if (!item.exec && this.#logs.delete(log.tail.path)) this.#claimed.set(log.tail.path, log.created);
-			} else if (item.type === "model") log.model = item.model;
+			} else if (item.type === "model") Object.assign(log, { model: item.model, effort: item.effort });
 			else if (item.type === "prompt" && !log.run) log.prompt ??= promptOf(item.text);
 			else if (item.type === "step" || item.type === "ended") log.begun = true;
 			if (log.run) this.#apply(log.run, item);
@@ -940,7 +946,7 @@ export class ExecTracker {
 	#apply(run: Run, item: RolloutItem): void {
 		if (run.chat.disposed || item.type === "meta") return;
 		run.polls = 0;
-		if (item.type === "model") run.model = item.model;
+		if (item.type === "model") Object.assign(run, { model: item.model, effort: item.effort });
 		else if (item.type === "prompt") {
 			const name = run.named ? "" : firstLine(item.text);
 			if (name) run.title = name;
@@ -1005,6 +1011,7 @@ export class ExecTracker {
 			parentToolUseId: run.parent,
 			title: run.title,
 			model: run.model,
+			...(run.effort ? { effort: run.effort } : {}),
 			state: run.state,
 			startedAt: run.startedAt,
 			background: run.background,
@@ -1029,7 +1036,7 @@ const isFollowed = (run: Run): boolean => run.log !== null && !run.log.lost;
 const isStop = (event: UiEvent): boolean => event.kind === "turn-cancelled" || (event.kind === "run-error" && event.reason !== "bad-image");
 
 function newLog(path: string, made: { readonly id: string; readonly at: number }): Log {
-	return { id: made.id, created: made.at, tail: new Tail(path), reader: null, run: null, kept: [], exec: null, cwd: "", model: "", prompt: null, begun: false, polls: 0, compared: false, contested: false, lost: false };
+	return { id: made.id, created: made.at, tail: new Tail(path), reader: null, run: null, kept: [], exec: null, cwd: "", model: "", effort: "", prompt: null, begun: false, polls: 0, compared: false, contested: false, lost: false };
 }
 
 const folderOf = (command: Command, call: ExecCall): string => (call.cwd ? resolve(command.folder, nativePath(call.cwd)) : command.folder);

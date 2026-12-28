@@ -61,6 +61,8 @@ export type ChatView = {
 	readonly running: boolean;
 	readonly sessionId: string;
 	readonly sessionModel: string;
+	/** The level its agent says it thinks at ("" for none); null while it has not said, or since another was picked. */
+	readonly reportedEffort: string | null;
 	/** The assistant card receiving deltas, if a reply is streaming. */
 	readonly streamingId: string | null;
 	readonly nextId: number;
@@ -90,6 +92,7 @@ export const EMPTY_CHAT: ChatView = {
 	running: false,
 	sessionId: "",
 	sessionModel: "",
+	reportedEffort: null,
 	streamingId: null,
 	nextId: 1,
 	totalCostUsd: 0,
@@ -251,6 +254,10 @@ export function reduceChat(chat: ChatView, event: UiEvent): ChatView {
 				sessionModel: event.model,
 				slashCommands: event.slashCommands.length > 0 ? event.slashCommands : chat.slashCommands,
 			};
+
+		// A subagent's is for the Agents tree only.
+		case "agent-effort":
+			return event.parentToolUseId === null && chat.reportedEffort !== event.effort ? { ...chat, reportedEffort: event.effort } : chat;
 
 		case "text-delta": {
 			const streaming = chat.streamingId;

@@ -1,4 +1,5 @@
 import { Bot, Hexagon, MessageSquare, Sparkles, Timer } from "lucide-react";
+import { effortName } from "../../shared/effort.ts";
 import { useModelLabel } from "../state/agents.ts";
 import type { AgentNode, AgentNodeKind, AgentStatus } from "./tree.ts";
 
@@ -88,7 +89,7 @@ export function AgentCard({
 	readonly onSelect: (id: string) => void;
 }): React.JSX.Element {
 	const Icon = KIND_ICON[node.kind];
-	const label = useModelLabel(node.model);
+	const label = [useModelLabel(node.model), effortName(node.effort ?? "")].filter(Boolean).join(" · ");
 	const dim = node.endedAt !== null && now - node.endedAt > DIM_AFTER_MS;
 	return (
 		<button

@@ -73,7 +73,7 @@ export class CodexEventConverter {
 		const events: UiEvent[] = [];
 		if (!previous) {
 			const description = str(item["agentPath"]) || str(item["prompt"]).slice(0, 100) || "Codex agent";
-			events.push({ kind: "tool-start", sessionId, toolUseId, name: "Agent", input: { description, model: str(item["model"]) }, parentToolUseId: null });
+			events.push({ kind: "tool-start", sessionId, toolUseId, name: "Agent", input: { description, model: str(item["model"]), effort: str(item["reasoningEffort"]) }, parentToolUseId: null });
 		}
 		const durationMs = num(item["durationMs"]);
 		events.push({ kind: "task-state", sessionId, toolUseId, state, ...(durationMs !== null && durationMs >= 0 ? { durationMs } : {}) });

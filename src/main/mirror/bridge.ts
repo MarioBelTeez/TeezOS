@@ -100,7 +100,7 @@ export class MirrorBridge {
 		if (event.kind === "mirror-user" && entry.title === "New chat") entry.title = mirrorTitle(event.text);
 		// An agent the chat started works on by itself: the chat is as old as its own last event.
 		if (event.kind === "agent-run") this.#keepRun(entry, event);
-		else if (event.kind !== "agent-run-step") entry.updatedAt = this.now();
+		else if (event.kind !== "agent-run-step" && event.kind !== "agent-effort") entry.updatedAt = this.now();
 		this.refresh(chatId);
 		this.#emit({ type: "event", chatId, event, title: entry.title, updatedAt: entry.updatedAt });
 	}

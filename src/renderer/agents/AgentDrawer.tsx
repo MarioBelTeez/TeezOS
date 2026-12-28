@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { X } from "lucide-react";
 import { IconButton } from "../shell/IconButton.tsx";
 import { KIND_COLOR, KIND_ICON, KIND_LABEL, StatusChip, elapsedOf, formatElapsed } from "./AgentCard.tsx";
+import { effortName } from "../../shared/effort.ts";
 import { useModelLabel } from "../state/agents.ts";
 import type { AgentNode } from "./tree.ts";
 
@@ -39,6 +40,7 @@ export function AgentDrawer({ node, now, onClose }: { readonly node: AgentNode; 
 					<p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10.5px] text-muted">
 						<span>{KIND_LABEL[node.kind]}</span>
 						{label ? <span>{label}</span> : null}
+						{node.effort ? <span>{effortName(node.effort)} effort</span> : null}
 						<StatusChip status={node.status} />
 						<span>
 							{clock(node.startedAt)} · {formatElapsed(elapsedOf(node, now))}

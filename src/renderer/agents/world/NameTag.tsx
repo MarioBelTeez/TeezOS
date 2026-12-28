@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { effortName } from "../../../shared/effort.ts";
 import { useModelLabel } from "../../state/agents.ts";
 import { KIND_LABEL, stepOf } from "../AgentCard.tsx";
 import type { AgentNode } from "../tree.ts";
@@ -66,6 +67,7 @@ export const NameTag = memo(function NameTag({
 	const width = leads ? labels.rootWidth : labels.width;
 	const largest = leads ? (labels.compact ? 28 : 36) : labels.compact ? 19 : 22;
 	const step = currentStep(node);
+	const effort = effortName(node.effort ?? "");
 	// Anything but plain work or a plain result says so in words, not only by its face.
 	const status = asks || node.status === "failed" || node.status === "cancelled" ? statusText(node, asks) : null;
 	return (
@@ -76,7 +78,7 @@ export const NameTag = memo(function NameTag({
 			onPointerLeave={() => onPoint(null)}
 			onFocus={(event) => event.currentTarget.matches(":focus-visible") && onPoint(node.id)}
 			onBlur={() => onPoint(null)}
-			aria-label={`${model}, ${kind}: ${title}. ${statusText(node, asks)}${step ? `: ${step}` : ""}.${startedBy ? ` Started by ${startedBy}.` : ""} Opens its log`}
+			aria-label={`${model}, ${effort ? `${effort} effort, ` : ""}${kind}: ${title}. ${statusText(node, asks)}${step ? `: ${step}` : ""}.${startedBy ? ` Started by ${startedBy}.` : ""} Opens its log`}
 			className="group flex w-full flex-col items-center text-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-text"
 			style={{ paddingTop: bodyHeight + 4, height: bodyHeight + (leads ? labels.rootHeight : labels.height) }}
 		>
@@ -90,6 +92,7 @@ export const NameTag = memo(function NameTag({
 			</span>
 			<span className={`mt-0.5 w-full shrink-0 truncate font-condensed leading-[1.25] text-muted ${labels.compact ? "text-[11.5px]" : leads ? "text-[13.5px]" : "text-[12.5px]"}`}>
 				{status ? <span className={`font-semibold ${statusColor(node, asks)}`}>{status} · </span> : null}
+				{effort ? <span className="font-semibold text-text">{effort} · </span> : null}
 				{title}
 			</span>
 		</button>

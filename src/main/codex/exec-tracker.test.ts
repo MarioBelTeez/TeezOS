@@ -709,9 +709,11 @@ describe("ExecTracker: background and Stop", () => {
 		chat.start("t1", `codex exec "${EDIT_PROMPT}"`);
 		chat.end("t1", { launched: true });
 		expect(chat.last()).toMatchObject({ state: "running", background: true });
+		expect(chat.last()).not.toHaveProperty("effort");
 		chat.push({ kind: "turn-end", sessionId: "s", ok: true, text: "", durationMs: 1, numTurns: 1, costUsd: 0, context: null });
 		const log = new Log("edit").write(5);
 		await until(() => chat.says().length === 1);
+		expect(chat.last()?.effort).toBe("low");
 		log.write();
 		await until(() => chat.last()?.state === "done");
 		const before = chat.runs().length;

@@ -1,3 +1,4 @@
+import { effortName } from "../../../shared/effort.ts";
 import { useModelLabel } from "../../state/agents.ts";
 import { KIND_LABEL, elapsedOf, formatElapsed } from "../AgentCard.tsx";
 import type { Member } from "./members.ts";
@@ -69,7 +70,8 @@ export function Tooltip({
 			</p>
 			<p className="font-mono text-[10px] text-muted">
 				<span className={statusColor(node, asks)}>{statusText(node, asks)}</span> · {leads ? "Orchestrator" : kind}
-				{startedBy ? ` of ${startedBy}` : ""}
+				{node.effort ? ` · ${effortName(node.effort)} effort` : ""}
+				{startedBy ? ` · started by ${startedBy}` : ""}
 			</p>
 			<p className="mt-1.5 line-clamp-2 font-condensed text-[13px] font-semibold leading-snug text-text">{title}</p>
 			{step ? <p className="mt-0.5 line-clamp-2 font-mono text-[10.5px] leading-snug text-muted [overflow-wrap:anywhere]">{step}</p> : null}

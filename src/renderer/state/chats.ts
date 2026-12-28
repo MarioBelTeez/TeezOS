@@ -332,7 +332,8 @@ export const useChats = create<ChatsState>((set, get) => {
 		setModel: (chatId, model) => {
 			const previous = get().chats[chatId]?.model;
 			if (previous === undefined) return;
-			update(chatId, (chat) => ({ ...chat, model }));
+			// The other model's default level is told right after.
+			update(chatId, (chat) => ({ ...chat, model, reportedEffort: null }));
 			window.teez.chat.setModel(chatId, model).then(
 				() => update(chatId, (chat) => (chat.model === model ? { ...chat, ...addNotice(chat, `Model: ${model || "default"}`) } : chat)),
 				() => {
@@ -361,6 +362,7 @@ export const useChats = create<ChatsState>((set, get) => {
 				...chat,
 				...addNotice(chat, `Effort: ${effortLabel(chat.agent, effort)}`),
 				effort,
+				reportedEffort: null,
 			}));
 		},
 

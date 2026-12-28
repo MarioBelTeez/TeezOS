@@ -1,4 +1,5 @@
 import type { UiEvent } from "../../main/claude/events.ts";
+import { effortOfModel } from "../../shared/effort.ts";
 import { summarize } from "../chat/summarize.ts";
 
 /**
@@ -23,6 +24,8 @@ export type AgentNode = {
 	readonly kind: AgentNodeKind;
 	readonly title: string;
 	readonly model: string;
+	/** The level it thinks at (shared/effort.ts); absent while unknown, or when its model takes none. */
+	readonly effort?: string | undefined;
 	readonly status: AgentStatus;
 	readonly startedAt: number;
 	readonly endedAt: number | null;
@@ -34,7 +37,7 @@ export type AgentNode = {
 	readonly durationMs?: number | undefined;
 };
 export type AgentTree = { readonly nodes: Readonly<Record<string, AgentNode>>; readonly order: readonly string[] };
-export type ChatMeta = { readonly chatId: string; readonly title: string; readonly agent: "claude" | "agy" | "codex"; readonly model: string };
+export type ChatMeta = { readonly chatId: string; readonly title: string; readonly agent: "claude" | "agy" | "codex"; readonly model: string; readonly effort?: string };
 export type AgentRun = {
 	readonly id: string;
 	readonly jobName: string;
@@ -98,13 +101,14 @@ function agyPrompt(args: string): string | null {
 	return rest.split(/\s/, 1)[0] ?? null;
 }
 
-function agyTitle(command: string): { readonly title: string; readonly model: string } {
+function agyTitle(command: string): { readonly title: string; readonly model: string; readonly effort: string } {
 	const match = AGY_COMMAND.exec(command);
 	const args = match ? command.slice(match.index + match[0].length) : command;
 	const prompt = agyPrompt(args);
 	const firstLine = prompt?.split(/\r?\n/, 1)[0]?.trim() ?? "";
 	const model = /(?:^|\s)(?:--model|-m)(?:\s+|=)["']?([\w.:-]+)/.exec(args)?.[1] ?? "";
-	return { title: firstLine ? firstLine.slice(0, AGY_TITLE_CHARS) : "Antigravity run", model };
+	const effort = effortOfModel(model) || (/(?:^|\s)--effort(?:\s+|=)["']?([a-z]+)/.exec(args)?.[1] ?? "");
+	return { title: firstLine ? firstLine.slice(0, AGY_TITLE_CHARS) : "Antigravity run", model, effort };
 }
 
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
@@ -225,19 +229,26 @@ export function prune(tree: AgentTree, now: number): AgentTree {
 function ensureRunning(tree: AgentTree, meta: ChatMeta, now: number): AgentTree {
 	const id = chatRootId(meta.chatId);
 	const root = tree.nodes[id];
-	if (!root) return put(prune(tree, now), newNode(id, null, "chat", meta.title, meta.model, now));
+	const effort = meta.effort || undefined;
+	if (!root) return put(prune(tree, now), { ...newNode(id, null, "chat", meta.title, meta.model, now), effort });
 	if (root.status === "running") {
-		if (root.title === meta.title && root.model === meta.model) return tree;
-		return put(tree, { ...root, title: meta.title, model: meta.model });
+		if (root.title === meta.title && root.model === meta.model && root.effort === effort) return tree;
+		return put(tree, { ...root, title: meta.title, model: meta.model, effort });
 	}
 	// A new turn of a chat that finished one.
-	return put(tree, { ...root, durationMs: undefined, title: meta.title, model: meta.model, status: "running", startedAt: now, endedAt: null, current: "" });
+	return put(tree, { ...root, durationMs: undefined, title: meta.title, model: meta.model, effort, status: "running", startedAt: now, endedAt: null, current: "" });
 }
 
 /** A subagent's own messages say which model it runs on. The same tree when that is known. */
 function withModel(tree: AgentTree, parentToolUseId: string | null, model: string | undefined): AgentTree {
 	const node = parentToolUseId && model ? tree.nodes[toolId(parentToolUseId)] : undefined;
 	return node && model && node.kind === "subagent" && node.model !== model ? put(tree, { ...node, model }) : tree;
+}
+
+/** The level an agent works at. It starts nothing: the chat may be idle, and an unknown agent is not news. */
+function withEffort(tree: AgentTree, id: string, effort: string): AgentTree {
+	const node = tree.nodes[id];
+	return node && node.effort !== (effort || undefined) ? put(tree, { ...node, effort: effort || undefined }) : tree;
 }
 
 function toolStart(tree: AgentTree, meta: ChatMeta, event: Extract<UiEvent, { kind: "tool-start" }>, now: number): AgentTree {
@@ -257,20 +268,23 @@ function toolStart(tree: AgentTree, meta: ChatMeta, event: Extract<UiEvent, { ki
 		// With none named it runs on its parent's, until its first message says otherwise.
 		const named = str(input["model"]);
 		const model = named && named !== "inherit" ? named : parent.model;
-		return put(next, newNode(id, parentId, "subagent", oneLine(title), model, now));
+		// With none named the level stays open until its first call tells it: its type can set another than its parent's.
+		return put(next, { ...newNode(id, parentId, "subagent", oneLine(title), model, now), effort: str(input["effort"]) || undefined });
 	}
 	if (event.name === "invoke_subagent") {
 		const title = str(input["Role"]) || str(input["TypeName"]) || str(input["description"]) || "Subagent";
 		const rawModel = str(input["Model"]) || str(input["model"]);
 		const model = !rawModel || rawModel === "inherit" ? meta.model : rawModel;
 		next = put(next, withStep(parent, `${event.name}: ${oneLine(title)}`, now));
-		return put(next, { ...newNode(id, parentId, "subagent", oneLine(title), model, now), background: true });
+		// An inherited model comes with the chat's level; a Gemini model's id names its own.
+		const effort = effortOfModel(model) || (model === meta.model ? meta.effort : "") || undefined;
+		return put(next, { ...newNode(id, parentId, "subagent", oneLine(title), model, now), effort, background: true });
 	}
 	const command = str(input["command"]) || str(input["CommandLine"]);
 	if ((event.name === "Bash" || event.name === "PowerShell" || event.name === "run_command") && isAgyRun(command)) {
-		const { title, model } = agyTitle(command);
+		const { title, model, effort } = agyTitle(command);
 		next = put(next, withStep(parent, `Antigravity: ${title}`, now));
-		return put(next, newNode(id, parentId, "antigravity", title, model, now));
+		return put(next, { ...newNode(id, parentId, "antigravity", title, model, now), effort: effort || undefined });
 	}
 	const summary = oneLine(summarize(input));
 	const logged = withStep(parent, summary ? `${event.name}: ${summary}` : event.name, now);
@@ -283,7 +297,7 @@ function toolStart(tree: AgentTree, meta: ChatMeta, event: Extract<UiEvent, { ki
  */
 function agentRun(tree: AgentTree, meta: ChatMeta, event: Extract<UiEvent, { kind: "agent-run" }>, now: number): AgentTree {
 	const id = agentRunId(event.runId);
-	const { model, startedAt, background, state: status } = event;
+	const { model, effort, startedAt, background, state: status } = event;
 	const title = oneLine(event.title) || "Codex run";
 	const running = status === "running";
 	const durationMs = running ? undefined : event.durationMs;
@@ -293,13 +307,14 @@ function agentRun(tree: AgentTree, meta: ChatMeta, event: Extract<UiEvent, { kin
 			known.status === status &&
 			known.title === title &&
 			known.model === model &&
+			known.effort === effort &&
 			known.startedAt === startedAt &&
 			known.background === background &&
 			known.durationMs === durationMs
 		) {
 			return tree;
 		}
-		const next = { ...known, title, model, status, startedAt, background, durationMs };
+		const next = { ...known, title, model, effort, status, startedAt, background, durationMs };
 		if (!running) return put(tree, { ...next, endedAt: known.startedAt === startedAt ? (known.endedAt ?? now) : now, activeTools: {} });
 		// Resumed, or still alive after its turn was stopped: its log goes on.
 		return put(tree, known.status === "running" ? next : { ...next, endedAt: null, current: "" });
@@ -313,13 +328,13 @@ function agentRun(tree: AgentTree, meta: ChatMeta, event: Extract<UiEvent, { kin
 	if (!next.nodes[rootId]) {
 		// Only the phone's server gets here, restarted while a run went on: whether the chat works too is not known from this.
 		if (!running) return tree;
-		next = put(next, { ...newNode(rootId, null, "chat", meta.title, meta.model, now), status: "done", endedAt: now });
+		next = put(next, { ...newNode(rootId, null, "chat", meta.title, meta.model, now), effort: meta.effort || undefined, status: "done", endedAt: now });
 	}
 	const parentKey = event.parentToolUseId ? toolId(event.parentToolUseId) : rootId;
 	const parent = next.nodes[parentKey] ?? next.nodes[rootId];
 	if (!parent) return tree;
 	next = put(next, withStep(parent, `Codex: ${title}`, now));
-	return put(next, { ...newNode(id, parent.id, "codex", title, model, startedAt), status, background, durationMs, endedAt });
+	return put(next, { ...newNode(id, parent.id, "codex", title, model, startedAt), effort, status, background, durationMs, endedAt });
 }
 
 function agentRunStep(tree: AgentTree, event: Extract<UiEvent, { kind: "agent-run-step" }>, now: number): AgentTree {
@@ -380,6 +395,8 @@ export function applyChatEvent(tree: AgentTree, meta: ChatMeta, event: UiEvent, 
 			const text = oneLine(event.text).slice(0, SAYS_CHARS);
 			return node && text ? put(known, withStep(node, `says: ${text}`, now)) : known;
 		}
+		case "agent-effort":
+			return withEffort(tree, event.parentToolUseId ? toolId(event.parentToolUseId) : chatRootId(meta.chatId), event.effort);
 		case "agent-run":
 			return agentRun(tree, meta, event, now);
 		case "agent-run-step":

@@ -4,7 +4,7 @@ import { fileChangeInput } from "./events.ts";
 export type RolloutItem =
 	| { readonly type: "meta"; readonly id: string; readonly cwd: string; readonly at: number; readonly exec: boolean }
 	| { readonly type: "started"; readonly at: number }
-	| { readonly type: "model"; readonly model: string }
+	| { readonly type: "model"; readonly model: string; readonly effort: string }
 	| { readonly type: "prompt"; readonly text: string }
 	| { readonly type: "step"; readonly at: number; readonly step: AgentRunStep }
 	| { readonly type: "ended"; readonly at: number; readonly state: TaskEnd; readonly durationMs: number | null; readonly error: string };
@@ -144,7 +144,7 @@ export class RolloutReader {
 				}
 				case "turn_context": {
 					const model = str(payload["model"]);
-					return model ? [{ type: "model", model }] : [];
+					return model ? [{ type: "model", model, effort: str(payload["effort"]) }] : [];
 				}
 				case "response_item":
 					return this.#response(payload, at);
