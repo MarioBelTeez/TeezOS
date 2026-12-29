@@ -302,6 +302,10 @@ describe("parseExecCommand", () => {
 		]);
 	});
 
+	test("keeps a prompt of variables apart from the file beside it", () => {
+		expect(parseExecCommand('codex exec "$prompt" < a.md; codex exec - < a.md')?.calls).toEqual([{ ...run, promptParts: ["", ""], promptFile: "a.md" }, { ...run, promptFile: "a.md" }]);
+	});
+
 	test("knows where the shell is apart from where Codex works", () => {
 		expect(parse("cd sub && codex -C repo exec resume --last - < next.md")?.calls).toMatchObject([{ cwd: "sub/repo", shellCwd: "sub", promptFile: "next.md" }]);
 		expect(parse("codex exec -C repo - < next.md")?.calls).toMatchObject([{ cwd: "repo", shellCwd: null }]);

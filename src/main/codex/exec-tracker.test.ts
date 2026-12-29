@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stat } from "node:fs/promises";
@@ -605,8 +605,8 @@ describe("ExecTracker: whose log is whose", () => {
 		const chat = openChat(newTracker());
 		chat.start("t1", 'codex exec "Say the word plum"');
 		chat.start("t2", 'codex exec -C sub "Say the word pear"');
-		new Log("edit", { prompt: "Say the word plum", cwd: "D:\\moved" }).write();
-		new Log("resumed", { prompt: "Say the word pear", cwd: "D:\\moved\\sub" }).write(6);
+		new Log("edit", { prompt: "Say the word plum", cwd: "C:\\work\\work\\moved" }).write();
+		new Log("resumed", { prompt: "Say the word pear", cwd: "C:\\work\\work\\moved\\sub" }).write(6);
 		await until(() => chat.ids().every((id) => chat.last(id)?.state === "done"));
 		expect(chat.ids().map((id) => chat.last(id)?.durationMs)).toEqual([19332, 7832]);
 	});
@@ -615,7 +615,7 @@ describe("ExecTracker: whose log is whose", () => {
 		const chat = openChat(newTracker());
 		chat.start("t1", 'codex exec -C one "Say the word plum"');
 		chat.start("t2", 'codex exec -C two "Say the word plum"');
-		new Log("resumed", { prompt: "Say the word plum", cwd: "D:\\moved\\two" }).write(6);
+		new Log("resumed", { prompt: "Say the word plum", cwd: "C:\\work\\work\\moved\\two" }).write(6);
 		const [first, second] = chat.ids();
 		await until(() => chat.last(second)?.state === "done");
 		expect(chat.last(first)?.state).toBe("running");
@@ -1271,6 +1271,117 @@ describe("ExecTracker: whose log it is, where prompts are alike", () => {
 			await until(() => other.last()?.state === "done");
 			expect([one.says(), other.says()]).toEqual([["about alpha"], ["about beta"]]);
 		}));
+
+	it("gives a turn that two chats ask for word for word to neither, and never to both", async () => {
+		const tracker = newTracker();
+		const [one, other] = [openChat(tracker), openChat(tracker)];
+		const { id, ask } = session();
+		one.start("t1", `codex exec resume ${id} "continue"`);
+		other.start("t1", `sleep 15; codex exec resume ${id} "continue"`);
+		await settle();
+		ask("continue", "first");
+		await settle();
+		expect([one.says(), other.says()]).toEqual([[], []]);
+	});
+
+	it("gives a turn to the chat whose words are its own, not also to one that only may have asked it", async () => {
+		const tracker = newTracker();
+		const [one, other] = [openChat(tracker), openChat(tracker)];
+		const { id, ask } = session();
+		other.start("t1", `sleep 15; codex exec resume ${id} "Review $file"`);
+		one.start("t1", `codex exec resume ${id} "Review src/a.ts"`);
+		await settle();
+		ask("Review src/a.ts", "first");
+		await until(() => one.last()?.state === "done");
+		await settle();
+		expect([one.says(), other.says()]).toEqual([["first"], []]);
+	});
+
+	it("gives turns asked twice in one chat out in their order", async () => {
+		const chat = openChat(newTracker());
+		const { id, ask } = session();
+		chat.start("t1", `codex exec resume ${id} "continue"`, { parent: "a" });
+		await settle();
+		chat.start("t2", `sleep 15; codex exec resume ${id} "continue"`, { parent: "b" });
+		await settle();
+		ask("continue", "first");
+		await until(() => chat.says().length === 1);
+		ask("continue", "second");
+		await until(() => chat.says().length === 2);
+		expect(chat.ids().map((run) => chat.says(run))).toEqual([["first"], ["second"]]);
+	});
+
+	it("does not give a loop what another chat may have started", async () => {
+		const tracker = newTracker();
+		const [one, other] = [openChat(tracker), openChat(tracker)];
+		one.start("t1", 'for f in a b; do codex exec "Check all links in $f" > "$f.log" 2>&1 & done');
+		one.end("t1");
+		for (const f of ["a", "b"]) new Log("edit", { prompt: `Check all links in ${f}` }).write();
+		await until(() => one.ids().length === 2 && one.ids().every((run) => one.last(run)?.state === "done"));
+		const before = one.steps().length;
+		other.start("t1", 'f=c; echo "Check all links in $f" | codex exec -');
+		new Log("edit", { prompt: "Check all links in c" }).write();
+		await settle();
+		expect(one.ids()).toHaveLength(2);
+		expect(one.steps()).toHaveLength(before);
+	});
+
+	it.each([
+		["cat task.md | codex exec -", "Fix tests"],
+		["codex exec - < task.md", "Fix tests"],
+		['codex exec "Fix tests"', "Fix tests"],
+		[`codex exec "${EDIT_PROMPT}"`, EDIT_PROMPT],
+	])("does not take the same prompt in another chat's folder for that of %s", (command, prompt) =>
+		inFolder(async (files) => {
+			const [own, other] = [join(files, "own"), join(files, "other")];
+			for (const dir of [own, other]) mkdirSync(dir);
+			writeFileSync(join(own, "task.md"), prompt);
+			const tracker = newTracker();
+			const [one, two] = [openChat(tracker, own), openChat(tracker, other)];
+			one.start("t1", `sleep 15; ${command}`);
+			two.start("t1", `make-prompt | codex exec -`);
+			new Log("edit", { cwd: other, prompt }).write();
+			await settle();
+			expect(one.steps()).toEqual([]);
+		}));
+
+	it("holds a prompt with a variable to its file too, in a resume and in a new run", () =>
+		inFolder(async (files) => {
+			writeFileSync(join(files, "a.md"), "alpha");
+			const chat = openChat(newTracker(), files);
+			const { id, ask } = session(files);
+			chat.start("t1", `codex exec resume ${id} "Review $file" < a.md`);
+			await settle();
+			ask("Review src/a.ts\\n\\n<stdin>\\nbeta\\n</stdin>", "theirs");
+			ask("Review src/a.ts", "nothing piped");
+			await settle();
+			expect(chat.says()).toEqual([]);
+			ask("Review src/a.ts\\n\\n<stdin>\\nalpha\\n</stdin>", "ours");
+			await until(() => chat.says().length > 0);
+			expect(chat.says()).toEqual(["ours"]);
+
+			for (const [i, asked] of ['"Review $file"', '"$prompt"'].entries()) {
+				chat.start(`n${i}`, `codex exec ${asked} < a.md`);
+				new Log("edit", { cwd: files, prompt: "Review src/b.ts\n\n<stdin>\nalpha\n</stdin>" }).write();
+				await until(() => chat.last(chat.ids().at(-1))?.state === "done");
+			}
+			expect(chat.ids()).toHaveLength(3);
+		}));
+
+	it("finds the session --last means behind any number of newer ones", async () => {
+		const { id, ask } = session();
+		const later = Date.now() - 1_800_000;
+		for (let i = 0; i < 130; i++) {
+			const log = new Log("failed", { at: later + i * 1000 }).write(1);
+			utimesSync(log.file, new Date(later), new Date(later));
+		}
+		const chat = openChat(newTracker());
+		chat.start("t1", 'codex exec resume --last "Which fruit?"');
+		await sleep(400);
+		ask("Which fruit?", "plum");
+		await until(() => chat.says().length > 0);
+		expect(id).not.toBe("");
+	});
 
 	it("leaves a resume alone when nothing tells which of two chats piped the text", async () => {
 		const tracker = newTracker();

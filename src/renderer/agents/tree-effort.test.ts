@@ -107,9 +107,9 @@ describe("an effort told outside a call", () => {
 		const done = play([{ kind: "text-delta", sessionId: "s", text: "Hi" }, { kind: "turn-end", sessionId: "s", ok: true, text: "", durationMs: 1, numTurns: 1, costUsd: 0, context: null }]);
 		expect(play([level(null, "low")], meta, done)).toBe(done);
 		expect(play([{ kind: "text-delta", sessionId: "s", text: "Hi" }], { ...meta, effort: "low" }, done).nodes["chat:c"]?.effort).toBe("low");
-		// A short turn can be over before its level is known.
+		// Nor does a model that told none get the next one's.
 		const unknown = play([{ kind: "text-delta", sessionId: "s", text: "Hi" }, { kind: "turn-end", sessionId: "s", ok: true, text: "", durationMs: 1, numTurns: 1, costUsd: 0, context: null }], { ...meta, effort: "" });
-		expect(play([level(null, "low")], meta, unknown).nodes["chat:c"]?.effort).toBe("low");
+		expect(play([level(null, "low")], meta, unknown)).toBe(unknown);
 	});
 });
 

@@ -107,6 +107,13 @@ describe("MirrorBridge", () => {
 		expect(told()[1]).toEqual([{ type: "tool-end", id: "t", isError: false }, 5]);
 		step({ type: "says", text: "Tests passed" }, 6);
 		expect(told()).toEqual([[{ type: "says", text: "Tests passed" }, 6]]);
+		expect(bridge.agentRuns()[1]).toMatchObject({ event: { again: true } });
+		// Resumed, it did nothing yet.
+		const run = { kind: "agent-run", sessionId: "s", runId: "r1", agent: "codex", parentToolUseId: null, title: "Review", model: "", startedAt: 1, background: true } as const;
+		bridge.event("c1", { ...run, state: "done", durationMs: 5 });
+		expect(told()).toHaveLength(1);
+		bridge.event("c1", { ...run, startedAt: 9, state: "running" });
+		expect(told()).toEqual([]);
 	});
 
 	it("keeps what Stop and time made of an agent's run, for a phone that was away", () => {

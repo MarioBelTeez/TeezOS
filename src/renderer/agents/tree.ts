@@ -277,7 +277,7 @@ function withModel(tree: AgentTree, parentToolUseId: string | null, model: strin
 function withEffort(tree: AgentTree, id: string, effort: string): AgentTree {
 	const node = tree.nodes[id];
 	// What an ended turn worked at stays: a level picked since is the next one's.
-	if (!node || (node.kind === "chat" && node.status !== "running" && node.effort !== undefined)) return tree;
+	if (!node || (node.kind === "chat" && node.status !== "running")) return tree;
 	return node.effort !== (effort || undefined) ? put(tree, { ...node, effort: effort || undefined }) : tree;
 }
 
@@ -374,7 +374,7 @@ function agentRunStep(tree: AgentTree, event: Extract<UiEvent, { kind: "agent-ru
 	const at = Math.min(now, event.at ?? now);
 	const add = (text: string): AgentNode => {
 		const last = node.steps.at(-1);
-		return event.at !== undefined && last?.at === at && last.text === text ? node : withStep(node, text, at);
+		return event.again && last?.at === at && last.text === text ? node : withStep(node, text, at);
 	};
 	if (step.type === "says") {
 		const text = oneLine(step.text).slice(0, SAYS_CHARS);
