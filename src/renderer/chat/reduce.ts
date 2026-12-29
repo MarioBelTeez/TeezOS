@@ -328,7 +328,7 @@ export function reduceChat(chat: ChatView, event: UiEvent): ChatView {
 			// Not the answer to the user: it reads as the Agent card's running
 			// commentary instead.
 			const owner = ownerOf(chat.cards, event.parentToolUseId);
-			if (owner < 0) return chat;
+			if (owner < 0 || !event.text) return chat;
 			return updateCard(chat, owner, (card) =>
 				card.kind === "tool" ? { ...card, summary: card.summary ? `${card.summary}\n\n${event.text}` : event.text } : card,
 			);

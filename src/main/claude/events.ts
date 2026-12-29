@@ -56,6 +56,7 @@ export type UiEvent =
 			readonly kind: "subagent-text";
 			readonly sessionId: string;
 			readonly parentToolUseId: string;
+			/** "" when it only tells the model. */
 			readonly text: string;
 			/** The model the subagent runs on. */
 			readonly model?: string;
@@ -394,7 +395,7 @@ export class EventConverter {
 
 		// The call that starts a subagent rarely names its model; the subagent's own messages do.
 		const ran = parentToolUseId && isBag(inner) ? str(inner["model"]) : "";
-		const model = ran && ran !== "<synthetic>" ? { model: ran } : {};
+		const model: { readonly model?: string } = ran && ran !== "<synthetic>" ? { model: ran } : {};
 		const events: UiEvent[] = [];
 		for (const block of content) {
 			if (!isBag(block)) continue;
@@ -432,6 +433,8 @@ export class EventConverter {
 				if (text) events.push({ kind: "text", sessionId, text });
 			}
 		}
+		// It only thought: that names its model too.
+		if (events.length === 0 && parentToolUseId && model.model) events.push({ kind: "subagent-text", sessionId, parentToolUseId, text: "", ...model });
 		return events;
 	}
 
