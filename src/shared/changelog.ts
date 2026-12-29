@@ -10,6 +10,27 @@ export type ChangelogEntry = { readonly version: string; readonly date: string; 
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
 	{
+		version: "1.5.0",
+		date: "2026-12-29",
+		sections: [
+			{
+				title: "Agents, by smoky0y",
+				items: [
+					"Codex agents started from a shell command (`codex exec`) now show up live in the Agents tab, on the Live map, in the chat's active count, and on your phone: steps as they happen, model, timer, and result.",
+					"Every agent in the Agents tab and on the Live map now shows the thinking effort it runs at (chats, Claude subagents, Codex, and Antigravity).",
+					"Claude subagents show the real model they run on (such as Haiku 5.5) instead of generic \"Subagent\", and default-model chats show their actual model.",
+				],
+			},
+			{
+				title: "Fixes, by smoky0y",
+				items: [
+					"Pressing Stop while a command is running now shows the turn as cancelled instead of failed, and keeps Stop active while Claude finishes any message queued behind it.",
+					"The Live map no longer flickers between two layouts in a narrow panel (~590 px wide).",
+				],
+			},
+		],
+	},
+	{
 		version: "1.4.0",
 		date: "2026-12-28",
 		sections: [
