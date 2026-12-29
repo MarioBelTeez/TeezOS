@@ -1,5 +1,5 @@
 import { startupAnimationInfo, type StartupRequest } from "../../shared/startup-experience.ts";
-import { renderSound } from "./audio.ts";
+import { composeSound } from "./compose.ts";
 import { QUALITY, type QualityTier } from "./quality.ts";
 import { loadAnimation } from "./registry.ts";
 
@@ -12,6 +12,9 @@ type Lab = {
 	readonly duration: number;
 	/** The moment as a PNG or JPEG data URL. */
 	frame(t: number, type?: string, quality?: number): string;
+	/** Milliseconds it took to build the picture, and takes to read the sound. */
+	readonly prepared: number;
+	sounded(): Promise<number>;
 	/** Milliseconds this moment takes to draw, the graphics card included. */
 	cost(t: number): number;
 	/** The sound as 16-bit stereo WAV, in base64. */
@@ -54,10 +57,20 @@ export async function openLab(canvas: HTMLCanvasElement, request: StartupRequest
 		const query = new URLSearchParams(location.search);
 		const tier = (query.get("tier") ?? "high") as QualityTier;
 		const animation = await loadAnimation(request.animation);
+		const start = performance.now();
 		const scene = animation.createScene({ canvas, quality: QUALITY[tier] ?? QUALITY.high, background: request.background });
 		scene.resize(innerWidth, innerHeight, Number(query.get("ratio") ?? devicePixelRatio));
 		await scene.prepare();
+		scene.draw(0);
+		const prepared = performance.now() - start;
 		window.__startupLab = {
+			prepared,
+			sounded: async () => {
+				const from = performance.now();
+				const text = atob(animation.sound.slice(animation.sound.indexOf(",") + 1));
+				await new OfflineAudioContext(2, 1, 48_000).decodeAudioData(Uint8Array.from(text, (c) => c.charCodeAt(0)).buffer);
+				return performance.now() - from;
+			},
 			duration: startupAnimationInfo(request.animation).duration,
 			frame: (t, type = "image/png", quality = 0.92) => {
 				scene.draw(t);
@@ -71,7 +84,7 @@ export async function openLab(canvas: HTMLCanvasElement, request: StartupRequest
 				gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
 				return performance.now() - start;
 			},
-			wav: async () => wavOf(await renderSound(animation)),
+			wav: async () => wavOf(await composeSound(request.animation)),
 			dispose: () => scene.dispose(),
 		};
 	} catch (error) {

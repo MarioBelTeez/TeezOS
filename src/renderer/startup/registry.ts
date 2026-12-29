@@ -5,6 +5,7 @@ import type { StartupAnimation } from "./scene.ts";
 const LOADERS: Readonly<Record<StartupAnimationId, () => Promise<StartupAnimation>>> = {
 	genesis: () => import("./scenes/genesis/index.ts").then((m) => m.genesis),
 	reactor: () => import("./scenes/reactor/index.ts").then((m) => m.reactor),
+	singularity: () => import("./scenes/singularity/index.ts").then((m) => m.singularity),
 };
 
 export const loadAnimation = (id: StartupAnimationId): Promise<StartupAnimation> => LOADERS[id]();

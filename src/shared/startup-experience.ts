@@ -7,7 +7,7 @@ import { bool, clamp, isBag, pick } from "./normalize.ts";
  * src/renderer/startup/scenes, one folder each.
  */
 
-export const STARTUP_ANIMATION_IDS = ["genesis", "reactor"] as const;
+export const STARTUP_ANIMATION_IDS = ["genesis", "reactor", "singularity"] as const;
 export type StartupAnimationId = (typeof STARTUP_ANIMATION_IDS)[number];
 
 export type StartupAnimationInfo = {
@@ -21,6 +21,7 @@ export type StartupAnimationInfo = {
 export const STARTUP_ANIMATIONS: readonly StartupAnimationInfo[] = [
 	{ id: "genesis", name: "Genesis", description: "A ribbon of light draws a sphere in a pearl-white room, and the logo comes out of it.", duration: 4 },
 	{ id: "reactor", name: "Reactor", description: "Metal rings turn, lock into place and charge, and the logo ignites inside the machine.", duration: 5 },
+	{ id: "singularity", name: "Singularity", description: "Thousands of specks fall into a single point, and burst out to become the logo.", duration: 4.5 },
 ];
 
 export type StartupSettings = {

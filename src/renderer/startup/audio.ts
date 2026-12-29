@@ -1,26 +1,23 @@
 import type { StartupAnimation } from "./scene.ts";
 
 /**
- * The sound of a startup animation. It is synthesised once into a buffer
- * before the first frame, then played as one piece on the animation's clock:
- * nothing is scheduled while the picture runs, so the two cannot drift. No
- * device, no permission, a failure: the picture goes on in silence.
+ * The sound of a startup animation, one finished piece played on the
+ * animation's clock: nothing is scheduled while the picture runs, so the two
+ * cannot drift. No device, no permission, a failure: the picture goes on in
+ * silence. The sounds are written in code (scenes/<name>/sound.ts), but made
+ * ahead of time: making one takes half a second that a launch does not have.
  */
 
 const RATE = 48_000;
-/** The loudest sample after mastering, a little under full scale. */
-const PEAK = 0.84;
 /** Enough to start picture and sound together. */
 const LEAD_S = 0.05;
 
-export async function renderSound(animation: StartupAnimation): Promise<AudioBuffer> {
-	const context = new OfflineAudioContext(2, Math.ceil(animation.soundSeconds * RATE), RATE);
-	animation.writeSound(context);
-	const buffer = await context.startRendering();
-	let peak = 0;
-	for (let c = 0; c < buffer.numberOfChannels; c++) for (const v of buffer.getChannelData(c)) peak = Math.max(peak, Math.abs(v));
-	if (peak > 0.0001) for (let c = 0; c < buffer.numberOfChannels; c++) buffer.getChannelData(c).forEach((v, i, data) => (data[i] = (v / peak) * PEAK));
-	return buffer;
+/** The page may fetch nothing, not even a data URL. */
+function bytesOf(dataUrl: string): ArrayBuffer {
+	const text = atob(dataUrl.slice(dataUrl.indexOf(",") + 1));
+	const bytes = new Uint8Array(text.length);
+	for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+	return bytes.buffer;
 }
 
 /** The slider's 0 to 100 as a gain that sounds even along the way. */
@@ -37,7 +34,7 @@ export class StartupSound {
 		try {
 			const context = new AudioContext({ latencyHint: "interactive", sampleRate: RATE });
 			this.#context = context;
-			const ready = Promise.all([renderSound(animation), context.state === "running" ? null : context.resume()]);
+			const ready = Promise.all([context.decodeAudioData(bytesOf(animation.sound)), context.state === "running" ? null : context.resume()]);
 			const late = new Promise<null>((resolve) => setTimeout(() => resolve(null), patience));
 			const result = await Promise.race([ready, late]);
 			if (this.#context !== context) return;

@@ -31,9 +31,7 @@ export interface StartupScene {
 
 export type StartupAnimation = {
 	readonly id: StartupAnimationId;
-	/** The sound's length, its tail included; the visual duration is in shared/startup-experience.ts. */
-	readonly soundSeconds: number;
+	/** The finished sound as a data URL, made from the scene's sound.ts by `scripts/startup-lab.mjs --sound`. */
+	readonly sound: string;
 	readonly createScene: (options: SceneOptions) => StartupScene;
-	/** Builds the whole sound in the context, starting at 0; it is rendered once, ahead of time. */
-	readonly writeSound: (context: OfflineAudioContext) => void;
 };
