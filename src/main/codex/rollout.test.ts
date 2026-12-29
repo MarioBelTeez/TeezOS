@@ -130,6 +130,16 @@ describe("RolloutReader", () => {
 		expect(reader.push(exec("git log"))).toEqual([end("b", false)]);
 	});
 
+	test("a command works on though another one of its call is over", () => {
+		const reader = new RolloutReader();
+		const started = reader.push(call('tools.exec_command({cmd:"npm test"}); tools.exec_command({cmd:"pwd"})', "a"));
+		expect(started).toHaveLength(2);
+		expect(reader.push(exec("pwd"))).toHaveLength(1);
+		const output = [{ type: "input_text", text: '{"session_id":94567,"output":"..."}' }, { type: "input_text", text: '{"exit_code":0,"output":"C:/x"}' }];
+		expect(reader.push(line("response_item", { type: "custom_tool_call_output", call_id: "a", output }))).toEqual([]);
+		expect(reader.push(exec("npm test", 1))).toEqual([end("a", true)]);
+	});
+
 	test("a completion that comes after another call started is not a second step", () => {
 		const reader = new RolloutReader();
 		reader.push(call('tools.exec_command({cmd:"npm test"})', "a"));

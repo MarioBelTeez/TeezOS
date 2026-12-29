@@ -119,7 +119,9 @@ function matches(tool: OpenTool, name: string, command: string): boolean {
 
 /** An output that says its command still runs: its end comes with a later line. */
 function stillRuns(output: unknown): boolean {
-	const said = Array.isArray(output) ? output.map((part) => (isBag(part) ? str(part["text"]) : "")).join("\n") : str(output);
+	// One call can run several commands, each with a part of its own in the output.
+	if (Array.isArray(output)) return output.some((part) => isBag(part) && stillRuns(part["text"]));
+	const said = str(output);
 	return /\bsession_id"?\s*:\s*\d/.test(said) && !/\bexit_code"?\s*:\s*-?\d/.test(said);
 }
 

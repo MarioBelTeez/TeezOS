@@ -122,7 +122,8 @@ export type UiEvent =
 			readonly parentToolUseId: string | null;
 			readonly effort: string;
 	  }
-	| { readonly kind: "agent-run-step"; readonly sessionId: string; readonly runId: string; readonly step: AgentRunStep }
+	/** `at`: when it was, by the agent's own log. */
+	| { readonly kind: "agent-run-step"; readonly sessionId: string; readonly runId: string; readonly step: AgentRunStep; readonly at?: number }
 	| {
 			readonly kind: "turn-end";
 			readonly sessionId: string;
