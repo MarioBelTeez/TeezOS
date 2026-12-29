@@ -50,7 +50,10 @@ export type UiEvent =
 			readonly kind: "subagent-text";
 			readonly sessionId: string;
 			readonly parentToolUseId: string;
+			/** "" when it only tells the model. */
 			readonly text: string;
+			/** The model the subagent runs on. */
+			readonly model?: string;
 	  }
 	| {
 			readonly kind: "tool-start";
@@ -60,6 +63,8 @@ export type UiEvent =
 			readonly input: Record<string, unknown>;
 			/** The Task call whose subagent made this call; null at top level. */
 			readonly parentToolUseId: string | null;
+			/** The model that subagent runs on. */
+			readonly model?: string;
 	  }
 	| {
 			readonly kind: "tool-end";
@@ -325,6 +330,9 @@ export class EventConverter {
 		const content = isBag(inner) ? inner["content"] : undefined;
 		if (!Array.isArray(content)) return [];
 
+		// The call that starts a subagent rarely names its model; the subagent's own messages do.
+		const ran = parentToolUseId && isBag(inner) ? str(inner["model"]) : "";
+		const model: { readonly model?: string } = ran && ran !== "<synthetic>" ? { model: ran } : {};
 		const events: UiEvent[] = [];
 		for (const block of content) {
 			if (!isBag(block)) continue;
@@ -338,13 +346,14 @@ export class EventConverter {
 					name: str(block["name"]),
 					input: isBag(input) ? input : {},
 					parentToolUseId,
+					...model,
 				});
 				continue;
 			}
 
 			if (block["type"] === "text" && parentToolUseId) {
 				const text = str(block["text"]);
-				if (text) events.push({ kind: "subagent-text", sessionId, parentToolUseId, text });
+				if (text) events.push({ kind: "subagent-text", sessionId, parentToolUseId, text, ...model });
 				continue;
 			}
 
@@ -354,6 +363,8 @@ export class EventConverter {
 				if (text) events.push({ kind: "text", sessionId, text });
 			}
 		}
+		// It only thought: that names its model too.
+		if (events.length === 0 && parentToolUseId && model.model) events.push({ kind: "subagent-text", sessionId, parentToolUseId, text: "", ...model });
 		return events;
 	}
 
