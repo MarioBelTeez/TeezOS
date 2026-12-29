@@ -40,6 +40,8 @@ export type QueryHandle = AsyncGenerator<unknown, void> & {
 	setModel?: (model?: string) => Promise<void>;
 	/** The SDK's mid-session settings layer; effort changes go through `effortLevel`. */
 	applyFlagSettings?: (settings: Record<string, unknown>) => Promise<void>;
+	/** What the session runs with, the level that "default" stands for included. */
+	getSettings?: () => Promise<unknown>;
 	supportedCommands?: () => Promise<{ name: string; description: string; argumentHint: string }[]>;
 	/** Experimental in the SDK, and may vanish: always optional here. */
 	usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?: (opts?: { skipBehaviors?: boolean }) => Promise<unknown>;
@@ -204,6 +206,8 @@ export class ClaudeSession {
 	async setModel(model: string): Promise<void> {
 		this.#model = model;
 		await this.#handle?.setModel?.(model || undefined);
+		// Each model has its own default level, and its own highest.
+		void this.#askEffort();
 	}
 
 	/**
@@ -213,6 +217,41 @@ export class ClaudeSession {
 	async setEffort(effort: string): Promise<void> {
 		this.#effort = effort;
 		await this.#handle?.applyFlagSettings?.({ effortLevel: effort || null });
+		void this.#askEffort();
+	}
+
+	/** Tell the level the chat's next request uses: the CLI knows it, whatever was picked. */
+	async #askEffort(): Promise<void> {
+		const handle = this.#handle;
+		const converter = this.#converter;
+		try {
+			const settings = (await handle?.getSettings?.()) as { readonly applied?: { readonly effort?: unknown } } | undefined;
+			const effort = settings?.applied?.effort;
+			if (this.#handle !== handle || (typeof effort !== "string" && effort !== null)) return;
+			for (const event of converter.effort(null, effort ?? "", true)) this.#deps.onEvent(event);
+		} catch {
+			// An older CLI, or one that just ended: what was picked is shown.
+		}
+	}
+
+	/** Runs before every tool call, a subagent's too, and names the level it was made at. It decides nothing. */
+	#watchEffort(converter: EventConverter): Record<string, unknown> {
+		const hook = async (input: unknown): Promise<Record<string, never>> => {
+			const { tool_use_id: call, effort } = input as { readonly tool_use_id?: unknown; readonly effort?: { readonly level?: unknown } };
+			if (typeof call === "string" && typeof effort?.level === "string" && !this.#disposed) {
+				for (const event of converter.callEffort(call, effort.level)) this.#deps.onEvent(event);
+			}
+			return {};
+		};
+		// One that only answers makes no call: it tells its level when it is done.
+		const stopped = async (input: unknown): Promise<Record<string, never>> => {
+			const { agent_id: agent, effort } = input as { readonly agent_id?: unknown; readonly effort?: { readonly level?: unknown } };
+			if (typeof agent === "string" && typeof effort?.level === "string" && !this.#disposed) {
+				for (const event of converter.stoppedEffort(agent, effort.level)) this.#deps.onEvent(event);
+			}
+			return {};
+		};
+		return { PreToolUse: [{ hooks: [hook] }], SubagentStop: [{ hooks: [stopped] }] };
 	}
 
 	/**
@@ -312,6 +351,7 @@ export class ClaudeSession {
 			// which the SDK refuses unless this flag is enabled.
 			allowDangerouslySkipPermissions: true,
 			canUseTool: this.#canUseTool,
+			hooks: this.#watchEffort(this.#converter),
 			stderr: (data: string) => this.#recordStderr(data),
 		};
 		const resume = this.#sessionId || this.#deps.resume;
@@ -347,7 +387,10 @@ export class ClaudeSession {
 		try {
 			for await (const message of handle) {
 				for (const event of converter.push(message)) {
-					if (event.kind === "session-ready") this.#sessionId = event.sessionId;
+					if (event.kind === "session-ready") {
+						this.#sessionId = event.sessionId;
+						void this.#askEffort();
+					}
 					if (
 						event.kind === "turn-end" ||
 						// What is queued behind a stopped turn is answered next: idle says when that is done.

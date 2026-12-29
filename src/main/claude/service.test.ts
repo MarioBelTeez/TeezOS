@@ -39,7 +39,7 @@ type Harness = {
 
 function harness(
 	messages: readonly unknown[] = recorded("tool-use-read"),
-	options: { resume?: string; throws?: Error; effort?: string; context?: string; keepAlive?: boolean } = {},
+	options: { resume?: string; throws?: Error; effort?: string; context?: string; keepAlive?: boolean; /** What getSettings answers with, one after the other; without it the query has no such call. */ applied?: readonly unknown[] } = {},
 ): Harness {
 	const events: UiEvent[] = [];
 	const approvals: { id: string; toolName: string }[] = [];
@@ -80,6 +80,8 @@ function harness(
 			close: () => void;
 			setPermissionMode: (mode: string) => Promise<void>;
 			applyFlagSettings: (settings: Record<string, unknown>) => Promise<void>;
+			getSettings?: () => Promise<unknown>;
+			setModel?: () => Promise<void>;
 		};
 		generator.interrupt = async () => {
 			interrupts += 1;
@@ -94,6 +96,14 @@ function harness(
 		generator.applyFlagSettings = async (settings) => {
 			flagSettings.push(settings);
 		};
+		const answers = [...(options.applied ?? [])];
+		if (options.applied) {
+			generator.getSettings = async () => {
+				const effort = answers.shift();
+				if (effort instanceof Error) throw effort;
+				return { applied: { effort } };
+			};
+		}
 		return generator;
 	};
 
@@ -582,5 +592,50 @@ describe("ClaudeSession — effort", () => {
 		await h.session.setEffort("xhigh");
 		await h.session.setEffort("");
 		expect(h.flagSettings).toEqual([{ effortLevel: "xhigh" }, { effortLevel: null }]);
+	});
+
+	const efforts = (h: Harness) => h.events.flatMap((e) => (e.kind === "agent-effort" ? [[e.parentToolUseId, e.effort]] : []));
+
+	test("tells the level in use, also when Default was picked, and again after each pick", async () => {
+		const h = harness(undefined, { applied: ["high", "xhigh", "high", null] });
+		h.session.send("hi");
+		await h.settled();
+		expect(efforts(h)).toEqual([[null, "high"]]);
+		await h.session.setEffort("xhigh");
+		await h.session.setEffort("");
+		// A model without levels.
+		await h.session.setModel("haiku");
+		await vi.waitFor(() => expect(efforts(h)).toEqual([[null, "high"], [null, "xhigh"], [null, "high"], [null, ""]]));
+	});
+
+	test("a CLI that can't tell the level, or fails to, changes nothing", async () => {
+		for (const applied of [undefined, [new Error("gone")], [7]]) {
+			const h = harness(undefined, applied ? { applied } : {});
+			h.session.send("hi");
+			await h.settled();
+			expect(efforts(h)).toEqual([]);
+		}
+	});
+
+	test("the hook before each call tells the level of whoever makes it, and decides nothing", async () => {
+		const call = (id: string, parent: string | null) => ({ type: "assistant", session_id: "s", parent_tool_use_id: parent, message: { content: [{ type: "tool_use", id, name: "Bash", input: {} }] } });
+		const h = harness([call("m1", null), call("a1", "A"), { type: "result", subtype: "success", session_id: "s" }]);
+		h.session.send("hi");
+		await h.settled();
+		const hooks = h.calls[0]?.options["hooks"] as { PreToolUse: { hooks: ((input: unknown) => Promise<unknown>)[] }[] };
+		const hook = hooks.PreToolUse[0]!.hooks[0]!;
+		expect(await hook({ tool_use_id: "a1", effort: { level: "low" } })).toEqual({});
+		expect(await hook({ tool_use_id: "m1" })).toEqual({});
+		expect(efforts(h)).toEqual([["A", "low"]]);
+	});
+
+	test("a subagent that ends without a call tells its level then", async () => {
+		const h = harness([{ type: "system", subtype: "task_started", session_id: "s", task_id: "agent-1", tool_use_id: "A" }, { type: "result", subtype: "success", session_id: "s" }]);
+		h.session.send("hi");
+		await h.settled();
+		const hooks = h.calls[0]?.options["hooks"] as { SubagentStop: { hooks: ((input: unknown) => Promise<unknown>)[] }[] };
+		expect(await hooks.SubagentStop[0]!.hooks[0]!({ agent_id: "agent-1", effort: { level: "high" } })).toEqual({});
+		expect(await hooks.SubagentStop[0]!.hooks[0]!({ agent_id: "agent-1" })).toEqual({});
+		expect(efforts(h)).toEqual([["A", "high"]]);
 	});
 });

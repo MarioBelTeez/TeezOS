@@ -105,12 +105,22 @@ export type UiEvent =
 			readonly title: string;
 			/** "" until known. */
 			readonly model: string;
+			/** Absent until known. */
+			readonly effort?: string;
 			readonly state: "running" | TaskEnd;
 			readonly startedAt: number;
 			/** Its command works on after the turn that started it. */
 			readonly background: boolean;
 			/** The agent's own figure, once it ended. */
 			readonly durationMs?: number;
+	  }
+	| {
+			/** The level the chat, or a subagent of it, thinks at: told by the CLI, not by what was picked. "" when the model takes none. */
+			readonly kind: "agent-effort";
+			readonly sessionId: string;
+			/** The Task call whose subagent it is; null for the chat itself. */
+			readonly parentToolUseId: string | null;
+			readonly effort: string;
 	  }
 	/** `at`: when it was, by the agent's own log. `again`: told before, to a phone that may have missed it. */
 	| { readonly kind: "agent-run-step"; readonly sessionId: string; readonly runId: string; readonly step: AgentRunStep; readonly at?: number; readonly again?: true }
@@ -229,6 +239,39 @@ export class EventConverter {
 	/** Calls whose task works in the background and has not ended. */
 	readonly #background = new Set<string>();
 
+	/** Calls seen without their level, and whose they are: the hook that tells it names the call only. */
+	readonly #callers = new Map<string, string | null>();
+
+	/** Levels told before their call's message came. */
+	readonly #levels = new Map<string, string>();
+
+	/** The last level told for the chat (null) and for each subagent. */
+	readonly #efforts = new Map<string | null, string>();
+
+	/** A call is about to run at this level. */
+	callEffort(toolUseId: string, level: string): UiEvent[] {
+		const caller = this.#callers.get(toolUseId);
+		if (caller === undefined) {
+			this.#levels.set(toolUseId, level);
+			return [];
+		}
+		this.#callers.delete(toolUseId);
+		return this.effort(caller, level);
+	}
+
+	/** A subagent stopped, and worked at this level. Its id is its task's. */
+	stoppedEffort(agentId: string, level: string): UiEvent[] {
+		const call = this.#taskCalls.get(agentId);
+		return call ? this.effort(call, level) : [];
+	}
+
+	/** The level of the chat (null) or of a subagent. Nothing when that was told already, unless it was asked for anew. */
+	effort(parentToolUseId: string | null, effort: string, asked = false): UiEvent[] {
+		if (!asked && this.#efforts.get(parentToolUseId) === effort) return [];
+		this.#efforts.set(parentToolUseId, effort);
+		return [{ kind: "agent-effort", sessionId: this.#sessionId, parentToolUseId, effort }];
+	}
+
 	push(message: unknown): UiEvent[] {
 		if (!isBag(message)) return [];
 
@@ -296,6 +339,7 @@ export class EventConverter {
 			return [{ kind: "task-state", sessionId, toolUseId, state: "running" }];
 		}
 		const state = taskEnd(change["status"]);
+		if (state) this.#efforts.delete(toolUseId);
 		if (!state || !this.#background.delete(toolUseId)) return [];
 		return [{ kind: "task-state", sessionId, toolUseId, state }];
 	}
@@ -377,6 +421,13 @@ export class EventConverter {
 					parentToolUseId,
 					...model,
 				});
+				const toolUseId = str(block["id"]);
+				const level = this.#levels.get(toolUseId);
+				this.#callers.set(toolUseId, parentToolUseId);
+				if (level !== undefined) {
+					this.#levels.delete(toolUseId);
+					events.push(...this.callEffort(toolUseId, level));
+				}
 				continue;
 			}
 
@@ -440,11 +491,14 @@ export class EventConverter {
 		for (const block of content) {
 			if (!isBag(block) || block["type"] !== "tool_result") continue;
 			const toolUseId = str(block["tool_use_id"]);
+			// Refused before the hook, or a CLI that tells no level.
+			this.#callers.delete(toolUseId);
 			const isError = block["is_error"] === true;
 			if (launched !== null && !isError) {
 				this.#taskCall(launched, toolUseId);
 				this.#background.add(toolUseId);
 			}
+			if (!this.#background.has(toolUseId)) this.#efforts.delete(toolUseId);
 			events.push({
 				kind: "tool-end",
 				sessionId,
@@ -462,6 +516,8 @@ export class EventConverter {
 
 	#result(message: Bag, sessionId: string): UiEvent[] {
 		this.#streamedText = false;
+		// A stopped turn leaves calls that never ran.
+		for (const [id, caller] of this.#callers) if (caller === null) this.#callers.delete(id);
 		const subtype = str(message["subtype"]);
 
 		if (subtype !== "success") {

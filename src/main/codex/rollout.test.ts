@@ -27,7 +27,7 @@ describe("RolloutReader", () => {
 		expect(replay("failed")).toEqual([
 			{ type: "meta", at: 1798420392719, id: "01a2ba35-6854-7911-97bb-9d7c27bdbe4d", cwd: "C:\\work\\work", exec: true },
 			{ type: "started", at: 1798420392720 },
-			{ type: "model", model: "gpt-no-such-model" },
+			{ type: "model", model: "gpt-no-such-model", effort: "low" },
 			{ type: "prompt", text: "say hi" },
 			{ type: "ended", at: 1798420397250, state: "failed", durationMs: 4534, error: expect.stringContaining("not supported") },
 		]);

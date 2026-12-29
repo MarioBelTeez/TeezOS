@@ -53,6 +53,8 @@ export class CodexEventConverter {
 	// A collaboration call can finish long before the thread it spawned.
 	readonly #earlyEnds = new Map<string, Bag>();
 	readonly #starts = new Map<string, string>();
+	/** The model and effort each worker was created with, once told. */
+	readonly #runsOn = new Map<string, string>();
 	readonly #workers = new Map<string, "running" | "done" | "failed" | "cancelled">();
 
 	#worker(id: string, status: string, item: Bag, sessionId: string): UiEvent[] {
@@ -62,18 +64,27 @@ export class CodexEventConverter {
 			: status === "interrupted" || status === "shutdown" ? "cancelled"
 			: status === "errored" || status === "failed" || status === "notFound" ? "failed" : null;
 		const previous = this.#workers.get(id);
-		if (state === "running" && previous) {
-			// Poll snapshots can lag behind a terminal notification. Only a new start can reopen it.
-			if (status !== "started" || !str(item["id"]) || this.#starts.get(id) === item["id"]) return [];
-		}
-		if (status === "started") this.#starts.set(id, str(item["id"]));
-		if (!state || previous === state || (previous !== "running" && state !== "running")) return [];
-		this.#workers.set(id, state);
 		const toolUseId = "codex:" + id;
 		const events: UiEvent[] = [];
+		// Its creation settles what it runs on, and can be told after the call that asked for it.
+		const model = str(item["model"]);
+		const effort = str(item["reasoningEffort"]);
+		const runsOn = `${model} ${effort}`;
+		if (item["type"] === "subAgentActivity" && (model || effort) && this.#runsOn.get(id) !== runsOn) {
+			this.#runsOn.set(id, runsOn);
+			if (previous && model) events.push({ kind: "subagent-text", sessionId, parentToolUseId: toolUseId, text: "", model });
+			if (previous && effort) events.push({ kind: "agent-effort", sessionId, parentToolUseId: toolUseId, effort });
+		}
+		if (state === "running" && previous) {
+			// Poll snapshots can lag behind a terminal notification. Only a new start can reopen it.
+			if (status !== "started" || !str(item["id"]) || this.#starts.get(id) === item["id"]) return events;
+		}
+		if (status === "started") this.#starts.set(id, str(item["id"]));
+		if (!state || previous === state || (previous !== "running" && state !== "running")) return events;
+		this.#workers.set(id, state);
 		if (!previous) {
 			const description = str(item["agentPath"]) || str(item["prompt"]).slice(0, 100) || "Codex agent";
-			events.push({ kind: "tool-start", sessionId, toolUseId, name: "Agent", input: { description, model: str(item["model"]) }, parentToolUseId: null });
+			events.push({ kind: "tool-start", sessionId, toolUseId, name: "Agent", input: { description, model: str(item["model"]), effort: str(item["reasoningEffort"]) }, parentToolUseId: null });
 		}
 		const durationMs = num(item["durationMs"]);
 		events.push({ kind: "task-state", sessionId, toolUseId, state, ...(durationMs !== null && durationMs >= 0 ? { durationMs } : {}) });

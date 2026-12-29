@@ -12,6 +12,7 @@ import { useBrain } from "./state/brain.ts";
 import { startUsagePolling, useUsage, usageMayHaveChanged } from "./state/usage.ts";
 import { sampleUsage } from "./state/usage-sample.ts";
 import { treeWants, useAgentTree } from "./state/agent-tree.ts";
+import { effortInUse } from "../shared/effort.ts";
 import { useAgentLeads } from "./state/agent-leads.ts";
 import { useAgentAsks } from "./state/agent-asks.ts";
 import { sampleAgentTree, sampleLeads } from "./agents/sample.ts";
@@ -195,7 +196,7 @@ function Shell(): React.JSX.Element {
 				// Closed chats are dropped by the chats store; their late events are dropped here too.
 				if (chat) {
 					useAgentTree.getState().apply(
-						{ chatId: chat.chatId, title: chat.byLead ? `TeezAI › ${chat.title}` : chat.title, agent: chat.agent, model: chat.model || chat.sessionModel || (chat.agent === "claude" ? "opus" : "") },
+						{ chatId: chat.chatId, title: chat.byLead ? `TeezAI › ${chat.title}` : chat.title, agent: chat.agent, model: chat.model || chat.sessionModel || (chat.agent === "claude" ? "opus" : ""), effort: effortInUse(chat) },
 						event,
 					);
 				}

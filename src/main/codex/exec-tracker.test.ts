@@ -642,9 +642,12 @@ describe("ExecTracker: resume", () => {
 		chat.start("t1", 'codex exec "Remember the word plum. Then edit nothing and answer: ok"', { description: "Plum" });
 		const log = new Log("resumed").write(6);
 		await until(() => chat.last()?.state === "done");
+		expect(chat.last()?.effort).toBe("low");
 		chat.end("t1");
 		chat.start("t2", `codex exec resume ${log.id} "Which word? One word."`, { description: "Ask again" });
 		expect(chat.ids()).toHaveLength(1);
+		// Until its log says at which it works now.
+		expect(chat.last()).not.toHaveProperty("effort");
 		expect(chat.last()).toMatchObject({ state: "running", title: "Plum" });
 		expect(chat.last()).not.toHaveProperty("durationMs");
 		log.write();
@@ -1028,9 +1031,11 @@ describe("ExecTracker: background and Stop", () => {
 		chat.start("t1", `codex exec "${EDIT_PROMPT}"`);
 		chat.end("t1", { launched: true });
 		expect(chat.last()).toMatchObject({ state: "running", background: true });
+		expect(chat.last()).not.toHaveProperty("effort");
 		chat.push({ kind: "turn-end", sessionId: "s", ok: true, text: "", durationMs: 1, numTurns: 1, costUsd: 0, context: null });
 		const log = new Log("edit").write(5);
 		await until(() => chat.says().length === 1);
+		expect(chat.last()?.effort).toBe("low");
 		log.write();
 		await until(() => chat.last()?.state === "done");
 		const before = chat.runs().length;

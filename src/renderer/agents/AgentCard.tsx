@@ -1,4 +1,5 @@
 import { Bot, Hexagon, MessageSquare, Sparkles, Timer } from "lucide-react";
+import { effortName } from "../../shared/effort.ts";
 import { useModelLabel } from "../state/agents.ts";
 import type { AgentNode, AgentNodeKind, AgentStatus } from "./tree.ts";
 
@@ -89,6 +90,7 @@ export function AgentCard({
 }): React.JSX.Element {
 	const Icon = KIND_ICON[node.kind];
 	const label = useModelLabel(node.model);
+	const step = stepOf(node);
 	const dim = node.endedAt !== null && now - node.endedAt > DIM_AFTER_MS;
 	return (
 		<button
@@ -114,7 +116,13 @@ export function AgentCard({
 					<span className="w-14 text-right font-mono text-[10.5px] tabular-nums text-muted">{formatElapsed(elapsedOf(node, now))}</span>
 				</span>
 			</span>
-			{stepOf(node) ? <span className="truncate pl-[22px] font-mono text-[10.5px] text-muted">{stepOf(node)}</span> : null}
+			{step || node.effort ? (
+				<span className="flex items-baseline gap-3 pl-[22px] font-mono text-[10.5px] text-muted">
+					<span className="min-w-0 truncate">{step}</span>
+					{/* Below the time, not beside the model: a narrow panel leaves the title too little room there. */}
+					{node.effort ? <span className="ml-auto shrink-0">{effortName(node.effort)} effort</span> : null}
+				</span>
+			) : null}
 		</button>
 	);
 }

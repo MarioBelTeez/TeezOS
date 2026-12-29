@@ -1,4 +1,5 @@
 import type { AgentKind } from "../main/settings/store.ts";
+import { parseApiModel } from "./model-providers.ts";
 
 /**
  * How hard the agent thinks, per chat, beside the model and mode pickers.
@@ -49,6 +50,25 @@ export function isEffort(agent: AgentKind, value: unknown): value is string {
 	if (typeof value !== "string") return false;
 	const levels: readonly string[] = agent === "claude" ? CLAUDE_EFFORTS : agent === "codex" ? CODEX_EFFORTS : AGY_EFFORTS;
 	return levels.includes(value);
+}
+
+/** A level as people read it, whichever agent reports it: "Extra high", or its own word when it is not one of ours. "" for none. */
+export function effortName(effort: string): string {
+	if (!effort) return "";
+	return CLAUDE_EFFORT_OPTIONS.find((o) => o.id === effort)?.label ?? effort.charAt(0).toUpperCase() + effort.slice(1);
+}
+
+/** A Gemini model's thinking variant, which its id ends in ("gemini-3.1-pro-high"). */
+export function effortOfModel(model: string): string {
+	return /-(low|medium|high|xhigh)$/.exec(model)?.[1] ?? "";
+}
+
+/** The level a chat works at: what its agent reports, else what was picked. "" when neither says. */
+export function effortInUse(chat: { readonly agent: AgentKind; readonly model: string; readonly effort: string; readonly reportedEffort?: string | null }): string {
+	if (chat.agent === "claude") return chat.reportedEffort ?? chat.effort;
+	if (chat.agent === "agy") return effortOfModel(chat.model) || chat.effort;
+	// An API model takes no effort (codex/session.ts).
+	return parseApiModel(chat.model) ? "" : chat.effort;
 }
 
 export function effortLabel(agent: AgentKind, effort: string): string {

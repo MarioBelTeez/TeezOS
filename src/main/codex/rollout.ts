@@ -6,7 +6,7 @@ export type RolloutItem =
 	/** The session is a code review (`codex exec review`). */
 	| { readonly type: "review" }
 	| { readonly type: "started"; readonly at: number }
-	| { readonly type: "model"; readonly model: string }
+	| { readonly type: "model"; readonly model: string; readonly effort: string }
 	| { readonly type: "prompt"; readonly text: string }
 	| { readonly type: "step"; readonly at: number; readonly step: AgentRunStep }
 	| { readonly type: "ended"; readonly at: number; readonly state: TaskEnd; readonly durationMs: number | null; readonly error: string };
@@ -149,7 +149,7 @@ export class RolloutReader {
 				}
 				case "turn_context": {
 					const model = str(payload["model"]);
-					return model ? [{ type: "model", model }] : [];
+					return model ? [{ type: "model", model, effort: str(payload["effort"]) }] : [];
 				}
 				case "response_item":
 					return this.#response(payload, at);

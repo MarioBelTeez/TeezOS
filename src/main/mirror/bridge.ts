@@ -106,7 +106,7 @@ export class MirrorBridge {
 		// An agent the chat started works on by itself: the chat is as old as its own last event.
 		if (event.kind === "agent-run") this.#keepRun(entry, event);
 		else if (event.kind === "agent-run-step") this.#keepStep(entry, event);
-		else entry.updatedAt = this.now();
+		else if (event.kind !== "agent-effort") entry.updatedAt = this.now();
 		// The tree ends them with the turn; one that works on is told again.
 		if (event.kind === "turn-cancelled" || (event.kind === "run-error" && event.reason !== "bad-image")) {
 			const state = event.kind === "run-error" ? "failed" : "cancelled";
