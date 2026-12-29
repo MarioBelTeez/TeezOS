@@ -31,6 +31,12 @@ describe("resolveClaudeBinary", () => {
 		expect(result).toEqual({ ok: true, path: WIN_REAL, source: "npm-global" });
 	});
 
+	test("finds the native Windows installer binary in ~/.local/bin even before PATH refreshes", () => {
+		const nativeBin = "C:\\Users\\user\\.local\\bin\\claude.exe";
+		const result = resolveClaudeBinary(deps([nativeBin]));
+		expect(result).toEqual({ ok: true, path: nativeBin, source: "npm-global" });
+	});
+
 	test("never returns the npm shim, even when it is the only thing on PATH", () => {
 		const result = resolveClaudeBinary(
 			deps([WIN_SHIM], { pathEntries: ["C:\\Users\\user\\AppData\\Roaming\\npm"] }),

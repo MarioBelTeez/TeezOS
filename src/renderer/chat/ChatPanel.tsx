@@ -246,6 +246,7 @@ export function ChatBody({ chat, workspace }: { readonly chat: Chat; readonly wo
 				const last = [...cards].reverse().find((c) => c.kind === "user");
 				if (last && last.kind === "user") useChats.getState().send(chat.chatId, last.text);
 			},
+			onSetup: () => useUi.getState().openSettings("chat"),
 			...(chat.model.startsWith("api:") ? { loginLabel: "Model settings" } : {}),
 			onLogin: () => {
 				if (chat.model.startsWith("api:")) {

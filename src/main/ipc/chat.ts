@@ -68,9 +68,9 @@ function isFile(path: string): boolean {
 let cachedClaude: LocateResult | null = null;
 let cachedAgy: string | null | undefined;
 
-/** Antigravity's CLI, or null when it is not installed. */
+/** Antigravity's CLI, or null when it is not installed. Only a hit is cached, so installing mid-run works without restarting. */
 export function locateAgy(): string | null {
-	if (cachedAgy === undefined) {
+	if (!cachedAgy) {
 		cachedAgy = resolveAgy({
 			platform: process.platform,
 			env: process.env,
@@ -85,9 +85,9 @@ export function locateAgy(): string | null {
 let cachedCodex: string | null | undefined;
 let cachedCodexVersion: string | null | undefined;
 
-/** Codex's native executable, or null when it is not installed. */
+/** Codex's native executable, or null when it is not installed. Only a hit is cached. */
 export function locateCodex(): string | null {
-	if (cachedCodex === undefined) {
+	if (!cachedCodex) {
 		cachedCodex = resolveCodex({
 			platform: process.platform,
 			env: process.env,
@@ -99,9 +99,9 @@ export function locateCodex(): string | null {
 	return cachedCodex;
 }
 
-/** Codex's version, read once per run (a chat is refused on a protocol TeezOS does not speak). */
+/** Codex's version; re-read if an unsupported or missing copy is upgraded mid-session. */
 function codexVersionOnce(codexPath: string): string | null {
-	if (cachedCodexVersion === undefined) {
+	if (!cachedCodexVersion || !isSupportedCodex(cachedCodexVersion)) {
 		try {
 			cachedCodexVersion = parseCodexVersion(execFileSync(codexPath, ["--version"], { encoding: "utf8", timeout: 10_000, windowsHide: true }));
 		} catch {
@@ -111,14 +111,16 @@ function codexVersionOnce(codexPath: string): string | null {
 	return cachedCodexVersion;
 }
 
-/** Resolve Claude Code once per run; the answer cannot change mid-session. */
+/** Resolve Claude Code; only a found binary is cached so one-click install works without restarting TeezOS. */
 export function locateClaude(): LocateResult {
-	cachedClaude ??= resolveClaudeBinary({
-		platform: process.platform,
-		home: homedir(),
-		pathEntries: (process.env["PATH"] ?? "").split(delimiter).filter(Boolean),
-		isFile,
-	});
+	if (!cachedClaude?.ok) {
+		cachedClaude = resolveClaudeBinary({
+			platform: process.platform,
+			home: homedir(),
+			pathEntries: (process.env["PATH"] ?? "").split(delimiter).filter(Boolean),
+			isFile,
+		});
+	}
 	return cachedClaude;
 }
 

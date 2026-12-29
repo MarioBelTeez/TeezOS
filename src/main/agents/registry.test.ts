@@ -69,6 +69,29 @@ describe("ChatRegistry", () => {
 		expect(registry.has("chat-x")).toBe(false);
 	});
 
+	test("an unstarted chat starts and delivers messages once the CLI is installed later", () => {
+		const events: ChatEnvelope[] = [];
+		let installed = false;
+		const session = fakeSession();
+		const registry = new ChatRegistry(
+			() => (installed ? session : { error: "Claude Code is not installed.", reason: "claude-not-found" }),
+			{ event: (e) => events.push(e), approval: () => undefined },
+			() => "chat-x",
+		);
+		const chatId = registry.create(options);
+		expect(registry.has(chatId)).toBe(false);
+
+		// Still not installed: sending reports the missing CLI again instead of "chat-closed".
+		expect(registry.send(chatId, "first try")).toBe(true);
+		expect(events.at(-1)?.event).toMatchObject({ kind: "run-error", reason: "claude-not-found" });
+
+		// Installed mid-run: sending in the same open tab starts the session and delivers the message.
+		installed = true;
+		expect(registry.send(chatId, "hello after install")).toBe(true);
+		expect(registry.has(chatId)).toBe(true);
+		expect(session.sent).toEqual(["hello after install"]);
+	});
+
 	test("send and close reach the right session, unknown chats are ignored", () => {
 		const sessions: ReturnType<typeof fakeSession>[] = [];
 		let n = 0;

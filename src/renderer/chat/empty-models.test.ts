@@ -13,9 +13,9 @@ describe("emptyModelsItem", () => {
 	});
 });
 
-import { needsLogin } from "./agent-options.ts";
+import { needsLogin, needsSetup } from "./agent-options.ts";
 
-describe("needsLogin", () => {
+describe("needsLogin & needsSetup", () => {
 	test("Claude's logged-out errors and Codex's login-related ones offer the login button", () => {
 		expect(needsLogin("authentication_failed", "")).toBe(true);
 		expect(needsLogin("", "Please log in")).toBe(true);
@@ -23,5 +23,14 @@ describe("needsLogin", () => {
 		expect(needsLogin("codex-start", "")).toBe(true);
 		expect(needsLogin("codex-not-found", "")).toBe(false);
 		expect(needsLogin("overloaded", "busy")).toBe(false);
+	});
+
+	test("missing or unsupported AI CLI errors offer the Set up AI button", () => {
+		expect(needsSetup("claude-not-found")).toBe(true);
+		expect(needsSetup("codex-not-found")).toBe(true);
+		expect(needsSetup("agy-not-found")).toBe(true);
+		expect(needsSetup("codex-unsupported")).toBe(true);
+		expect(needsSetup("authentication_failed")).toBe(false);
+		expect(needsSetup("overloaded")).toBe(false);
 	});
 });

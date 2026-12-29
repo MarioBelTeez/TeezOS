@@ -10,6 +10,19 @@ export type ChangelogEntry = { readonly version: string; readonly date: string; 
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
 	{
+		version: "1.5.1",
+		date: "2026-12-30",
+		sections: [
+			{
+				title: "First-time AI setup",
+				items: [
+					"One-Click Install on Windows now picks up a freshly installed Node.js immediately (or installs Node.js LTS via winget automatically) instead of reopening nodejs.org, and your open chat starts working right away without restarting TeezOS.",
+					"Error cards when an AI isn't installed yet now have a direct Set up AI button and Retry, plus quick Setup commands in Ctrl+K.",
+				],
+			},
+		],
+	},
+	{
 		version: "1.5.0",
 		date: "2026-12-29",
 		sections: [
