@@ -20,6 +20,8 @@ export type Fit = {
 
 /** The room for names, in CSS pixels. */
 export type Labels = { readonly compact: boolean; readonly width: number; readonly height: number; readonly rootWidth: number; readonly rootHeight: number };
+const SMALL: Labels = { compact: true, width: 104, height: 46, rootWidth: 132, rootHeight: 48 };
+const LARGE: Labels = { compact: false, width: 150, height: 52, rootWidth: 240, rootHeight: 60 };
 
 /** Under this width the names are smaller. */
 export const COMPACT_BELOW = 560;
@@ -33,9 +35,7 @@ const MIN_UNIT = 1.3;
 const ROOMS = [1, 0.6, 0.25, 0];
 
 export function labelsFor(width: number): Labels {
-	return width < COMPACT_BELOW
-		? { compact: true, width: 104, height: 46, rootWidth: 132, rootHeight: 48 }
-		: { compact: false, width: 150, height: 52, rootWidth: 240, rootHeight: 60 };
+	return width < COMPACT_BELOW ? SMALL : LARGE;
 }
 
 /** The sizes to try, in screen pixels to an art pixel, the largest first. */
@@ -73,12 +73,16 @@ export function fitTeam(places: readonly Place[], width: number, height: number,
 	const labels = labelsFor(width);
 	const steps = pixelSteps(width, ratio);
 	let tightest: Fit | null = null;
-	for (const pixels of steps) {
-		const unit = pixels / ratio;
-		for (const room of ROOMS) {
-			const arrangement = arrangeTeam(places, Math.floor(width / unit), sizesAt(labels, unit), room, last && spotsAt(last, unit));
-			tightest = { pixels, unit, arrangement: onStage(arrangement, least / unit), labels, up: UP };
-			if (arrangement.height * unit <= height) return tightest;
+	// Small names that fit are better than large ones to scroll to.
+	for (const names of labels.compact ? [labels] : [labels, SMALL]) {
+		for (const pixels of steps) {
+			const unit = pixels / ratio;
+			for (const room of ROOMS) {
+				const arrangement = arrangeTeam(places, Math.floor(width / unit), sizesAt(names, unit), room, last && spotsAt(last, unit));
+				const fit: Fit = { pixels, unit, arrangement: onStage(arrangement, least / unit), labels: names, up: UP };
+				if (arrangement.height * unit <= height) return fit;
+				if (names === labels) tightest = fit;
+			}
 		}
 	}
 	return tightest ?? { pixels: 1, unit: 1 / ratio, arrangement: { width: 0, height: 0, spots: new Map() }, labels, up: UP };

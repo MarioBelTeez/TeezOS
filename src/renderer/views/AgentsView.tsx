@@ -117,7 +117,8 @@ export function AgentsView(): React.JSX.Element {
 					<LayoutSwitch layout={layout} />
 				</div>
 			</header>
-			<div className={`min-h-0 flex-1 overflow-auto py-4 ${layout === "map" ? "px-3" : "px-6"}`}>
+			{/* The map is laid out by its width: a scrollbar that took some of it would change the layout, go away with it, and come back. */}
+			<div className={`min-h-0 flex-1 overflow-auto py-4 ${layout === "map" ? "px-1 [scrollbar-gutter:stable_both-edges]" : "px-6"}`}>
 				{roots.length === 0 ? (
 					<div className="flex h-full items-center justify-center">
 						<p className="max-w-sm text-center font-mono text-[11px] leading-relaxed text-muted">
