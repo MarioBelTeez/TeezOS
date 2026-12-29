@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { EventConverter } from "../../main/claude/events.ts";
 import { CLAUDE_CHOICES } from "../../shared/models.ts";
-import { treeWants } from "../state/agent-tree.ts";
+import { EMPTY_CHAT, reduceChat } from "../chat/reduce.ts";
 import { agentModelLabel } from "../state/agents.ts";
 import { EMPTY_TREE, applyChatEvent, type AgentTree } from "./tree.ts";
 
@@ -36,7 +36,9 @@ test("a message that only thinks tells the model too, and is no step", () => {
 	const tree = run(start("A", { description: "Look" }), thinks);
 	expect(tree.nodes["tool:A"]).toMatchObject({ model: "claude-sonnet-5-6", steps: [] });
 	expect(run(start("A", {}), { ...thinks, parent_tool_use_id: null }).nodes["tool:A"]?.model).toBe("opus");
-	expect(treeWants("c", { kind: "agent-model", sessionId: "s", parentToolUseId: "A", model: "x" })).toBe(true);
+	// Nor does its card say anything.
+	const events = [start("A", {}), says("A", "claude-sonnet-5-6"), thinks].flatMap((message) => new EventConverter().push(message));
+	expect(events.reduce(reduceChat, EMPTY_CHAT).cards).toMatchObject([{ summary: "On it" }]);
 });
 
 test("a subagent of a subagent follows the one that started it", () => {

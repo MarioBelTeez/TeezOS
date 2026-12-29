@@ -50,12 +50,11 @@ export type UiEvent =
 			readonly kind: "subagent-text";
 			readonly sessionId: string;
 			readonly parentToolUseId: string;
+			/** "" when it only tells the model. */
 			readonly text: string;
 			/** The model the subagent runs on. */
 			readonly model?: string;
 	  }
-	/** The model a subagent runs on, where nothing it says or calls tells it. */
-	| { readonly kind: "agent-model"; readonly sessionId: string; readonly parentToolUseId: string; readonly model: string }
 	| {
 			readonly kind: "tool-start";
 			readonly sessionId: string;
@@ -362,7 +361,8 @@ export class EventConverter {
 				if (text) events.push({ kind: "text", sessionId, text });
 			}
 		}
-		if (events.length === 0 && parentToolUseId && model.model) events.push({ kind: "agent-model", sessionId, parentToolUseId, model: model.model });
+		// It only thought: that names its model too.
+		if (events.length === 0 && parentToolUseId && model.model) events.push({ kind: "subagent-text", sessionId, parentToolUseId, text: "", ...model });
 		return events;
 	}
 
