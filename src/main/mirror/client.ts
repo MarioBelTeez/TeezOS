@@ -193,6 +193,7 @@ export class MirrorClient {
 		let queue: MirrorUpdate[] = [];
 		const off = this.deps.bridge.onUpdate((update) => queue.push(update));
 		const chats = this.deps.bridge.snapshots();
+		queue.push(...this.deps.bridge.agentRuns());
 		let away = this.deps.isAway();
 		let lastHeard = Date.now();
 		let sending = false;

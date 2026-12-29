@@ -58,6 +58,26 @@ describe("agentRows", () => {
 		expect(rows[4]).toMatchObject({ chatId: "w2", tone: "ok", status: "Done", time: "took 1m" });
 	});
 
+	it("a codex exec run says Codex, its model by name, and Codex's own figure for how long it took", () => {
+		const codex = { parentId: "chat:a", kind: "codex", depth: 1, chatId: "a", agent: "codex" } as const;
+		const rows = agentRows(
+			agents([
+				node("chat:a"),
+				node("run-agent:r1", { ...codex, model: "" }),
+				node("run-agent:r2", { ...codex, model: "gpt-6.3-astra", status: "done", endedAt: 9 * 60_000, durationMs: 3 * 60_000 }),
+				// The PC's clock a little ahead of the server's.
+				node("run-agent:r3", { ...codex, startedAt: NOW + 2000 }),
+			]),
+			"all",
+			NOW,
+		);
+		expect(rows.slice(1).map((r) => [r.kind, r.model, r.time])).toEqual([
+			["Codex", "Codex default", "10m"],
+			["Codex", "GPT-6.3 Astra", "took 3m"],
+			["Codex", "Opus", "0s"],
+		]);
+	});
+
 	it("filters to the trees with a chat that needs the user, a waiting worker keeping its Orchestrator", () => {
 		const tree = agents([
 			node("chat:a", { waiting: true }),

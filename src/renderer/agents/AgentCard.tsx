@@ -1,8 +1,17 @@
-import { Bot, MessageSquare, Sparkles, Timer } from "lucide-react";
+import { Bot, Hexagon, MessageSquare, Sparkles, Timer } from "lucide-react";
 import { useModelLabel } from "../state/agents.ts";
 import type { AgentNode, AgentNodeKind, AgentStatus } from "./tree.ts";
 
 /** One agent in the tree: what it is, what it runs on, how it is doing and what it is doing now. */
+
+/** The model's badge, for the agents that are not Claude's own. */
+const BADGE_COLOR: Partial<Readonly<Record<AgentNodeKind, string>>> = {
+	antigravity: "border-violet/50 text-violet",
+	codex: "border-[#10a37f]/50 text-[#10a37f]",
+};
+
+/** What it is doing now. A Codex run shows before Codex starts, and its command may have to wait for its turn. */
+export const stepOf = (node: AgentNode): string => node.current || (node.kind === "codex" && node.status === "running" ? "Waiting for its first step…" : "");
 
 /** A finished node dims after this long, so what still works stands out. */
 const DIM_AFTER_MS = 60_000;
@@ -11,6 +20,7 @@ export const KIND_ICON: Readonly<Record<AgentNodeKind, typeof Bot>> = {
 	chat: MessageSquare,
 	subagent: Bot,
 	antigravity: Sparkles,
+	codex: Hexagon,
 	automation: Timer,
 };
 
@@ -18,6 +28,7 @@ export const KIND_COLOR: Readonly<Record<AgentNodeKind, string>> = {
 	chat: "text-red",
 	subagent: "text-text",
 	antigravity: "text-violet",
+	codex: "text-[#10a37f]",
 	automation: "text-muted",
 };
 
@@ -25,6 +36,7 @@ export const KIND_LABEL: Readonly<Record<AgentNodeKind, string>> = {
 	chat: "Chat",
 	subagent: "Subagent",
 	antigravity: "Antigravity",
+	codex: "Codex",
 	automation: "Automation",
 };
 
@@ -92,9 +104,7 @@ export function AgentCard({
 				<span className="min-w-0 truncate font-condensed text-[13px] font-semibold uppercase tracking-wider">{node.title}</span>
 				{label ? (
 					<span
-						className={`shrink-0 border px-1.5 font-mono text-[9.5px] leading-4 ${
-							node.kind === "antigravity" ? "border-violet/50 text-violet" : "border-border text-muted"
-						}`}
+						className={`shrink-0 border px-1.5 font-mono text-[9.5px] leading-4 ${BADGE_COLOR[node.kind] ?? "border-border text-muted"}`}
 					>
 						{label}
 					</span>
@@ -104,7 +114,7 @@ export function AgentCard({
 					<span className="w-14 text-right font-mono text-[10.5px] tabular-nums text-muted">{formatElapsed(elapsedOf(node, now))}</span>
 				</span>
 			</span>
-			{node.current ? <span className="truncate pl-[22px] font-mono text-[10.5px] text-muted">{node.current}</span> : null}
+			{stepOf(node) ? <span className="truncate pl-[22px] font-mono text-[10.5px] text-muted">{stepOf(node)}</span> : null}
 		</button>
 	);
 }

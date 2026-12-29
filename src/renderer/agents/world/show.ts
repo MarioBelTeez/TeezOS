@@ -128,7 +128,9 @@ export class Show {
 				if (!parent || parent === owner) break;
 				owner = parent;
 			}
-			const cast = castFor(owner.node.model, member.leads, characters, member.id);
+			// A Codex run says which model it is on a few seconds in.
+			const model = owner.node.model || (owner.node.kind === "codex" ? "codex" : "");
+			const cast = castFor(model, member.leads, characters, member.id);
 			const actor = known && known.cast === cast && stateOf(known.machine, now) !== "despawning" ? known : this.#enter(member, cast, spot, now);
 			const asks = member.node.status === "running" && asking.has(member.id);
 			const next = restOf(member, members, asks, at);

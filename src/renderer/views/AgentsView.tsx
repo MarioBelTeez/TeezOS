@@ -122,7 +122,7 @@ export function AgentsView(): React.JSX.Element {
 				{roots.length === 0 ? (
 					<div className="flex h-full items-center justify-center">
 						<p className="max-w-sm text-center font-mono text-[11px] leading-relaxed text-muted">
-							No agents running. Subagents and Antigravity runs show up here live.
+							No agents running. Subagents, Codex and Antigravity runs show up here live.
 						</p>
 					</div>
 				) : layout === "map" ? (
