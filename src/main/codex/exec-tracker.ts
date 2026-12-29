@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { open, readFile, readdir, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type { AgentRunStep, TaskEnd, UiEvent } from "../claude/events.ts";
 import { codexRollouts } from "../sessions/transcript-file.ts";
 import { parseExecCommand, type ExecCall } from "./exec-command.ts";
-import { fits, lettersIn, likeness, MIN_LETTERS, pipedAfter, plainOf, promptOf, type Prompt } from "./prompt.ts";
+import { lettersIn, likeness, matchOf, MIN_LETTERS, plainOf, promptOf, type Prompt } from "./prompt.ts";
 import { RolloutReader, type RolloutItem } from "./rollout.ts";
 
 /**
@@ -53,6 +53,8 @@ const RESUME_BACK = 256 * 1024;
 /** What a prompt file held when it was first read, and since: a loop may write it again and again. */
 const MAX_VERSIONS = 20;
 const MAX_LAST_LOOKUP = 100;
+/** Turns whose owner is remembered: a resumed session is read by each run that waits for its own. */
+const MAX_TURNS = 1000;
 /** Finished runs a chat remembers, for a resume. */
 const MAX_FINISHED = 200;
 
@@ -75,9 +77,22 @@ function nativePath(path: string): string {
 	if (/^\/tmp(?=\/|$)/.test(path)) return tmpdir() + path.slice(4);
 	return path.replace(/^\/([a-z])(?=\/|$)/i, "$1:");
 }
+/** One folder can have several names (a link, a short name): what each stands for. */
+const realFolders = new Map<string, string>();
 function folderKey(path: string): string {
 	const full = resolve(path.replace(/^\\\\\?\\/, ""));
-	return WINDOWS ? full.toLowerCase() : full;
+	let real = realFolders.get(full);
+	if (real === undefined) {
+		try {
+			real = isRemote(full) ? full : realpathSync.native(full);
+		} catch {
+			// Not there, or not yet.
+			return WINDOWS ? full.toLowerCase() : full;
+		}
+		if (realFolders.size >= 500) realFolders.clear();
+		realFolders.set(full, real);
+	}
+	return WINDOWS ? real.toLowerCase() : real;
 }
 /** Names a folder by itself, in words that can be compared: not a `~1` short name or a Git Bash mount. */
 const isPlace = (path: string): boolean => isAbsolute(path) && !/~\d/.test(path) && !(WINDOWS && /^[\\/](?![\\/])/.test(path));
@@ -92,6 +107,8 @@ type Proof = {
 	readonly whole: boolean;
 	/** It is what the prompt file held when the command started, not what was written there since. */
 	readonly first: boolean;
+	/** Only the words around its variables are known: another command could have asked it too. */
+	readonly partial?: true;
 };
 
 /** When a session began: its id is a UUIDv7, whose first 48 bits are the time; else the file's name, in local time. */
@@ -290,6 +307,9 @@ type Gate = {
 	turn: RolloutItem[];
 };
 
+/** A log on the disk, by its name. */
+type Session = { readonly path: string; readonly made: { readonly id: string; readonly at: number } };
+
 type Chat = {
 	readonly cwd: string;
 	readonly onEvent: (event: UiEvent) => void;
@@ -317,6 +337,8 @@ export class ExecTracker {
 	readonly #logs = new Map<string, Log>();
 	/** Logs that are a run's, and those that never can be, with when they were opened. */
 	readonly #claimed = new Map<string, number>();
+	/** Whose each turn of a session is, by the session and when it began; null when two chats asked the very same. */
+	readonly #turns = new Map<string, Run | null>();
 	/** Commands that are over, but may have left agents working whose logs are yet to come: for how many polls. */
 	readonly #lingering = new Map<Command, number>();
 	#timer: ReturnType<typeof setTimeout> | null = null;
@@ -470,7 +492,9 @@ export class ExecTracker {
 			known.resumes += 1;
 			known.nexts.push(askOf(command, call));
 		} else if (known && known.parent === command.parent && this.#isOver(known)) {
+			const { command: old, state, startedAt, durationMs, background, model } = known;
 			this.#wake(known, command, call);
+			if (!call.resumeId) void this.#recheck(known, command, call, { command: old, state, startedAt, durationMs, background, model }).catch(() => undefined);
 		} else {
 			const run = this.#newRun(command, call);
 			this.#send(run);
@@ -543,29 +567,23 @@ export class ExecTracker {
 		if (call.resumeId) return logged.find((run) => run.log?.id === call.resumeId?.toLowerCase()) ?? null;
 		if (!call.resumeLast) return null;
 		const folder = folderKey(folderOf(command, call));
-		const run = logged.filter((run) => run.log && folderKey(run.log.cwd) === folder).sort((a, b) => b.startedAt - a.startedAt)[0];
-		return run?.log && !this.#isPassed(run.log, folder) ? run : null;
+		return logged.filter((run) => run.log && folderKey(run.log.cwd) === folder).sort((a, b) => b.startedAt - a.startedAt)[0] ?? null;
 	}
 
-	/** Another session of the folder was written to since: `--last` means that one. */
-	#isPassed(log: Log, folder: string): boolean {
-		try {
-			const since = statSync(log.tail.path).mtimeMs;
-			const now = this.#now();
-			const later = [...new Set([log.created, now - 86_400_000, now])].flatMap((at) => {
-				const dir = dayFolder(this.#root, at);
-				let names: string[] = [];
-				try {
-					names = readdirSync(dir);
-				} catch {
-					// No session that day.
-				}
-				return names.filter((name) => ROLLOUT.test(name)).map((name) => join(dir, name)).filter((path) => path !== log.tail.path && statSync(path).mtimeMs > since);
-			});
-			return [...new Set(later)].slice(-MAX_LAST_LOOKUP).some((path) => folderKey(folderIn(path)) === folder);
-		} catch {
-			return false;
-		}
+	/** `--last` means the session of the folder that was written to last. When that is another's, the run woken for it goes back to what it was. */
+	async #recheck(run: Run, command: Command, call: ExecCall, before: Partial<Run>): Promise<void> {
+		const gate = gateOf(command, call);
+		const found = await this.#sessionOf(call, folderKey(folderOf(command, call)));
+		if (!found || found.made.id === run.log?.id || run.command !== command || !run.gate || run.chat.disposed) return;
+		Object.assign(run, before, { gate: null, guess: null, over: true, overAt: this.#now(), resumes: 0 });
+		command.runs = command.runs.filter((each) => each !== run);
+		this.#send(run);
+		this.#letGo(run);
+		const other = this.#newRun(command, call);
+		if (command.over) Object.assign(other, { over: true, overAt: this.#now(), background: command.leaves !== "no" });
+		this.#send(other);
+		this.#follow(other, command, call, gate, found);
+		this.#schedule();
 	}
 
 	#wake(run: Run, command: Command, call: ExecCall): void {
@@ -597,32 +615,37 @@ export class ExecTracker {
 
 	/** The log of a session this chat did not start. */
 	async #findSession(run: Run, command: Command, call: ExecCall): Promise<void> {
-		const folder = folderOf(command, call);
 		// Its command may be over, and its texts dropped, before the session is found.
 		const gate = gateOf(command, call);
-		const found = await this.#sessionOf(call, folderKey(folder));
+		const found = await this.#sessionOf(call, folderKey(folderOf(command, call)));
 		if (!found || run.log || !this.#runs.has(run) || run.command !== command || run.chat.disposed) return;
-		const log = newLog(found.path, found.made);
+		this.#follow(run, command, call, gate, found);
+	}
+
+	#follow(run: Run, command: Command, call: ExecCall, gate: Gate, { path, made }: Session): void {
+		const log = newLog(path, made);
 		log.tail.skipToEnd(RESUME_BACK);
-		log.cwd = folder;
+		log.cwd = folderOf(command, call);
 		run.gate = gate;
 		log.run = run;
 		run.log = log;
 	}
 
-	async #sessionOf(call: ExecCall, folder: string): Promise<{ readonly path: string; readonly made: { readonly id: string; readonly at: number } } | null> {
-		const newest: { readonly path: string; readonly made: { readonly id: string; readonly at: number }; readonly written: number }[] = [];
+	async #sessionOf(call: ExecCall, folder: string): Promise<Session | null> {
+		if (!call.resumeId && !call.resumeLast) return null;
+		const sessions: Session[] = [];
 		for await (const path of codexRollouts(this.#root)) {
 			const made = createdAt(basename(path));
 			if (!made) continue;
-			if (call.resumeId) {
-				if (made.id === call.resumeId.toLowerCase()) return { path, made };
-			} else {
-				if (!call.resumeLast || newest.length >= MAX_LAST_LOOKUP) break;
-				newest.push({ path, made, written: (await stat(path).catch(() => null))?.mtimeMs ?? 0 });
-			}
+			if (!call.resumeId) sessions.push({ path, made });
+			else if (made.id === call.resumeId.toLowerCase()) return { path, made };
 		}
-		for (const each of newest.sort((a, b) => b.written - a.written)) {
+		// An old session can be the last one that was written to.
+		const written: { readonly path: string; readonly made: Session["made"]; readonly at: number }[] = [];
+		for (let i = 0; i < sessions.length; i += 64) {
+			written.push(...(await Promise.all(sessions.slice(i, i + 64).map(async (each) => ({ ...each, at: (await stat(each.path).catch(() => null))?.mtimeMs ?? 0 })))));
+		}
+		for (const each of written.sort((a, b) => b.at - a.at).slice(0, MAX_LAST_LOOKUP)) {
 			const head = newLog(each.path, each.made);
 			await head.tail.read((line) => this.#take(head, line), () => head.exec === null).catch(() => undefined);
 			if (head.cwd && folderKey(head.cwd) === folder) return each;
@@ -910,31 +933,28 @@ export class ExecTracker {
 
 	#prove(command: Command, call: ExecCall, log: Log): Proof | null {
 		const { prompt } = log;
-		if (!prompt || !this.#possible(command, call, log)) return null;
+		// The very same words from a folder it cannot be in are another's.
+		if (!prompt || !this.#possible(command, call, log) || !this.#isNear(command, folderOf(command, call), log)) return null;
 		const files = call.promptFile ? this.#texts(command, call.promptFile, [fileOf(command, call, call.promptFile)], log) : [];
 		const hints = command.hints.map((name) => this.#texts(command, name, hintFiles(command, name), log));
 
 		const inline = command.inline.get(call);
-		if (inline) {
-			const level = likeness(inline, prompt);
-			if (level) return { level, whole: !call.promptFile && hints.length === 0, first: true };
-			const after = command.pipes ? pipedAfter(inline, prompt) : null;
-			if (!after) return null;
-			const found = files.findIndex((file) => likeness(file, after.piped) > 0);
-			// Another file's text: another call's.
-			if (found < 0 && files.length > 0) return null;
-			const known = found >= 0 || hints.some((texts) => texts.some((file) => likeness(file, after.piped) > 0));
-			return { level: after.level, whole: known, first: found <= 0 };
+		const parts = command.parts.get(call);
+		const words = inline ?? parts;
+		const match = words ? matchOf(words, files, command.pipes, prompt) : null;
+		if (words && !match) return null;
+		if (inline && match) {
+			const { level, piped, file } = match;
+			if (!piped) return { level, whole: !call.promptFile && hints.length === 0, first: true };
+			return { level, whole: file >= 0 || hints.some((texts) => texts.some((each) => likeness(each, piped) > 0)), first: file <= 0 };
 		}
-		if (files.length > 0 && call.kind !== "review") {
+		if (match && match.file >= 0) return { level: 1, whole: false, first: match.file === 0 };
+		if (!words && files.length > 0 && call.kind !== "review") {
 			const found = files.findIndex((file) => likeness(file, prompt) > 0);
 			return found < 0 ? null : { level: likeness(files[found]!, prompt), whole: true, first: found === 0 };
 		}
 
-		const parts = command.parts.get(call);
-		if (parts && !fits(parts, prompt, command.pipes)) return null;
-		const near = this.#isNear(command, folderOf(command, call), log);
-		const long = near && lettersIn(prompt.plain) >= MIN_LETTERS;
+		const long = lettersIn(prompt.plain) >= MIN_LETTERS;
 		const holds = (file: Prompt): boolean => likeness(file, prompt) > 0 || (long && lettersIn(file.plain) >= MIN_LETTERS && prompt.plain.includes(file.plain));
 		const hint = hints.findIndex((texts) => texts.some(holds));
 		if (hint >= 0) {
@@ -943,16 +963,15 @@ export class ExecTracker {
 			if (unknown.length === hints.length && unknown[hint] !== call) return null;
 			return { level: 1, whole: true, first: hints[hint]!.findIndex(holds) === 0 };
 		}
-		// Half a proof: the folder has to be right too.
-		if (!near) return null;
-		return (long && command.source.includes(prompt.plain)) || (parts && lettersIn(parts.join(" ")) >= MIN_LETTERS) ? { level: 1, whole: false, first: true } : null;
+		if (long && command.source.includes(prompt.plain)) return { level: 1, whole: false, first: true };
+		return parts && lettersIn(parts.join(" ")) >= MIN_LETTERS ? { level: 1, whole: false, first: true, partial: true } : null;
 	}
 
 	/** The call's prompt cannot be known, and nothing else speaks against the log. */
 	#plausible(command: Command, call: ExecCall, log: Log): boolean {
 		if (!this.#possible(command, call, log) || this.#expects(command, call) || folderKey(folderOf(command, call)) !== folderKey(log.cwd)) return false;
 		const parts = command.parts.get(call);
-		return !log.prompt || !parts || fits(parts, log.prompt, command.pipes);
+		return !log.prompt || !parts || matchOf(parts, [], command.pipes, log.prompt) !== null;
 	}
 
 	/** Its log would have to prove itself. */
@@ -968,12 +987,20 @@ export class ExecTracker {
 		const waiting = [...this.#runs].filter(isLooking);
 		// A command that is over, and left nothing working, opened its logs before that.
 		const inTime = (run: Run, log: Log): boolean => run.log === null && (!run.over || run.state === "running" || log.created <= run.overAt);
+		const seekers = this.#seekers();
+		/** Half a proof is none where another chat's command, whose prompt is not known, may have asked the same. */
+		const holds = (command: Command, proof: Proof | null, log: Log): proof is Proof => {
+			if (!proof?.partial) return proof !== null;
+			if (!seekers.some((other) => other.chat !== command.chat && other.calls.some((call) => call.kind !== "resume" && this.#plausible(other, call, log)))) return true;
+			log.contested = true;
+			return false;
+		};
 
 		for (const level of [3, 2, 1]) {
 			for (const log of free()) {
 				const fits = waiting.flatMap((run) => {
 					const proof = inTime(run, log) ? this.#prove(run.command, run.call, log) : null;
-					return proof?.level === level ? [{ run, proof, rank: rankOf(run, proof, log) }] : [];
+					return proof?.level === level && holds(run.command, proof, log) ? [{ run, proof, rank: rankOf(run, proof, log) }] : [];
 				});
 				const top = Math.max(...fits.map((fit) => fit.rank));
 				const best = fits.filter((fit) => fit.rank === top);
@@ -993,7 +1020,6 @@ export class ExecTracker {
 		}
 
 		// Without proof only a log no other command could have opened, alone in its folder and time.
-		const seekers = this.#seekers();
 		for (const log of free()) {
 			if (seekers.filter((command) => command.calls.some((call) => call.kind !== "resume" && this.#plausible(command, call, log))).length > 1) log.contested = true;
 		}
@@ -1018,7 +1044,7 @@ export class ExecTracker {
 			const offers = seekers
 				.filter((command) => command.open && (!command.over || this.#lingering.has(command)))
 				.flatMap((command) => {
-					const call = command.calls.find((each) => each.kind !== "resume" && this.#prove(command, each, log));
+					const call = command.calls.find((each) => each.kind !== "resume" && holds(command, this.#prove(command, each, log), log));
 					return call ? [{ command, call }] : [];
 				});
 			const [offer] = offers;
@@ -1067,20 +1093,19 @@ export class ExecTracker {
 			gate.turn = mine ? [item] : [];
 			return;
 		}
-		if (gate.turn.length === 0) return;
+		const [began] = gate.turn;
+		if (began?.type !== "started" || !run.log) return;
 		gate.turn.push(item);
 		let asked = 0;
 		if (item.type === "prompt") {
-			const answer = askedIn(gate, promptOf(item.text));
-			// Not sure to be this one's, while another waits for its turn in the same session.
-			if (!answer || (!answer.sure && this.#isAwaited(run))) {
+			const answer = this.#answer(run, gate, began.at, promptOf(item.text));
+			if (!answer) {
 				gate.turn = [];
 				return;
 			}
 			asked = answer.index;
 			// Codex writes the prompt first. Where it is not known, any sign of the turn will do.
-		} else if (item.type === "model" || gate.asks.some((ask) => ask.prompt || ask.parts || ask.file)) return;
-		if (!run.log) return;
+		} else if (item.type === "model" || gate.asks.some((ask) => ask.prompt || ask.parts || ask.file) || this.#rivals(run, began.at).length > 0) return;
 		run.gate = null;
 		if (run.state !== "running" && !run.guess) {
 			// Asked once, and those before it had their chance.
@@ -1096,9 +1121,32 @@ export class ExecTracker {
 		for (const each of gate.turn) this.#apply(run, each);
 	}
 
-	/** Another run waits for a turn of its own in this one's session. */
-	#isAwaited(run: Run): boolean {
-		return [...this.#runs].some((other) => other !== run && other.gate !== null && other.log?.id === run.log?.id);
+	/** The other runs that wait for a turn of their own in this one's session, and may have begun this one. */
+	#rivals(run: Run, began: number): Run[] {
+		return [...this.#runs].filter((other) => other !== run && other.gate && other.log?.id === run.log?.id && began >= other.gate.since - SLACK_MS);
+	}
+
+	/** Which of a run's resumes began this turn, when it is not as much another's. */
+	#answer(run: Run, gate: Gate, began: number, prompt: Prompt): Answer | null {
+		const answer = askedIn(gate, prompt);
+		const turn = `${run.log?.id} ${began}`;
+		const owner = this.#turns.get(turn);
+		if (!answer || (owner !== undefined && owner !== run)) return null;
+		for (const other of this.#rivals(run, began)) {
+			const theirs = other.gate && askedIn(other.gate, prompt);
+			if (!theirs || (answer.sure && !theirs.sure)) continue;
+			if (answer.sure === theirs.sure && other.chat !== run.chat) this.#keepTurn(turn, null);
+			// In one chat the turns go in the order of their commands.
+			else if (answer.sure === theirs.sure && other.startedAt > run.startedAt) continue;
+			return null;
+		}
+		this.#keepTurn(turn, run);
+		return answer;
+	}
+
+	#keepTurn(turn: string, owner: Run | null): void {
+		this.#turns.set(turn, owner);
+		if (this.#turns.size > MAX_TURNS) this.#turns.delete(this.#turns.keys().next().value!);
 	}
 
 	#apply(run: Run, item: RolloutItem): void {
@@ -1235,18 +1283,15 @@ function promptIn(file: string): Prompt | null {
 }
 
 /** Which of the resumes asks what the turn asks. Not sure: nothing speaks against it, but part of what it asks is not known. */
-function askedIn(gate: Gate, prompt: Prompt): { readonly index: number; readonly sure: boolean } | null {
-	const answers = gate.asks.flatMap((ask, index) => {
+type Answer = { readonly index: number; readonly sure: boolean };
+function askedIn(gate: Gate, prompt: Prompt): Answer | null {
+	const answers = gate.asks.flatMap((ask, index): Answer[] => {
 		const file = ask.file ? promptIn(ask.file) : null;
-		let sure: boolean | null = null;
-		if (ask.prompt) {
-			const piped = gate.pipes ? pipedAfter(ask.prompt, prompt)?.piped : undefined;
-			if (likeness(ask.prompt, prompt)) sure = !file;
-			else if (piped && (!file || likeness(file, piped))) sure = file !== null;
-		} else if (ask.parts) sure = fits(ask.parts, prompt, gate.pipes) ? false : null;
-		else if (file) sure = likeness(file, prompt) ? true : null;
-		else sure = false;
-		return sure === null ? [] : [{ index, sure }];
+		const words = ask.prompt ?? ask.parts;
+		if (!words) return !file || likeness(file, prompt) ? [{ index, sure: file !== null }] : [];
+		const match = matchOf(words, file?.exact ? [file] : [], gate.pipes, prompt);
+		if (!match) return [];
+		return [{ index, sure: ask.prompt !== null && (match.piped ? match.file >= 0 : !ask.file || file !== null) }];
 	});
 	return answers.find((answer) => answer.sure) ?? answers[0] ?? null;
 }
@@ -1277,18 +1322,6 @@ function dayFolder(root: string, at: number): string {
 	return join(root, String(day.getFullYear()), String(day.getMonth() + 1).padStart(2, "0"), String(day.getDate()).padStart(2, "0"));
 }
 
-/** The folder a session's first line names; "" when it cannot be read. */
-function folderIn(path: string): string {
-	const file = openSync(path, "r");
-	try {
-		const buffer = Buffer.allocUnsafe(CHUNK * 4);
-		const [line = ""] = buffer.toString("utf8", 0, readSync(file, buffer, 0, buffer.length, 0)).split("\n", 1);
-		const [meta] = new RolloutReader().push(line);
-		return meta?.type === "meta" ? meta.cwd : "";
-	} finally {
-		closeSync(file);
-	}
-}
 
 /** Among calls a log is proved for equally: the one whose file, folder and model fit best. */
 function rankOf(run: Run, proof: Proof, log: Log): number {

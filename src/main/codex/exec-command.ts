@@ -332,7 +332,9 @@ function parseCall(words: Word[], start: number, cwd: Folder, input: Input): Exe
 	const inline = positional[0];
 	const prompt = inline && (inline.hereString || inline.text !== "-") ? inline : input.body;
 	return {
-		kind, model, prompt: literal(prompt), promptParts: prompt?.parts ?? null,
+		kind, model, prompt: literal(prompt),
+		// Beside a file even a prompt of variables alone counts: the file is then not the prompt.
+		promptParts: prompt?.parts ?? (prompt && prompt === inline && prompt.dynamic && input.file ? ["", ""] : null),
 		cwd: folderPath(cwd), shellCwd, promptFile: input.file, resumeId, resumeLast,
 	};
 }

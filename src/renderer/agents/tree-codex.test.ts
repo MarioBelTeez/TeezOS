@@ -220,13 +220,19 @@ test("an end told late closes a run that was thought to work, and adds none that
 	expect(applyChatEvent(fresh, chat, ended, 5000).nodes["run-agent:r1"]).toMatchObject({ endedAt: 1500 });
 });
 
+test("two commands of one call that look the same are two steps", () => {
+	const at = (event: UiEvent): UiEvent => ({ ...event, at: 3 }) as UiEvent;
+	expect(play([command, run(), at(tool("a")), at(tool("b"))], EMPTY_TREE, 100).nodes[ID]?.steps).toHaveLength(2);
+});
+
 test("a step has the time its log gives it, and is not there twice when it is told again", () => {
 	const at = (event: UiEvent, when: number): UiEvent => ({ ...event, at: when }) as UiEvent;
+	const back = (event: UiEvent, when: number): UiEvent => ({ ...event, at: when, again: true }) as UiEvent;
 	const t = play([command, run(), at(tool("t"), 3), at(says("ok"), 5), at(says("ahead"), 9999)], EMPTY_TREE, 100);
 	expect(t.nodes[ID]?.steps.map((each) => each.at)).toEqual([3, 5, 104]);
-	const told = play([at(says("ok"), 5)], play([command, run(), at(says("ok"), 5)], EMPTY_TREE, 100), 200);
+	const told = play([back(says("ok"), 5)], play([command, run(), at(says("ok"), 5)], EMPTY_TREE, 100), 200);
 	expect(told.nodes[ID]?.steps).toHaveLength(1);
-	const again = play([at(tool("t"), 5), at(toolEnd("t"), 6)], play([command, run(), at(tool("t"), 5)], EMPTY_TREE, 100), 200);
+	const again = play([back(tool("t"), 5), back(toolEnd("t"), 6)], play([command, run(), at(tool("t"), 5)], EMPTY_TREE, 100), 200);
 	expect(again.nodes[ID]).toMatchObject({ activeTools: {}, steps: [{ text: "Bash: npm test" }] });
 	expect(play([says("ok"), says("ok")], t, 200).nodes[ID]?.steps).toHaveLength(5);
 });

@@ -320,7 +320,7 @@ function agentRunStep(tree: AgentTree, event: Extract<UiEvent, { kind: "agent-ru
 	const at = Math.min(now, event.at ?? now);
 	const add = (text: string): AgentNode => {
 		const last = node.steps.at(-1);
-		return event.at !== undefined && last?.at === at && last.text === text ? node : withStep(node, text, at);
+		return event.again && last?.at === at && last.text === text ? node : withStep(node, text, at);
 	};
 	if (step.type === "says") {
 		const text = oneLine(step.text).slice(0, SAYS_CHARS);

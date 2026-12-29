@@ -18,25 +18,26 @@ export const plainOf = (value: string): string =>
 export const promptOf = (value: string): Prompt => ({ exact: spaced(value.normalize("NFC")), plain: plainOf(value) });
 export const lettersIn = (value: string): number => value.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
 
-/** What a pipe with another encoding can make of one character: question marks, or a sign for each of its bytes. */
-function garbledAt(char: string, said: string, at: number): number {
-	const bytes = Buffer.byteLength(char);
-	const marks = /^(?:\?+|\uFFFD+)/.exec(said.slice(at, at + bytes))?.[0].length ?? 0;
-	if (marks > 0) return marks === bytes ? bytes : Math.min(marks, char.length);
-	// The letters, signs and line drawings of the old one-byte code pages.
-	return new RegExp(`^[\\u0080-\\u25FF]{${bytes}}`).test(said.slice(at, at + bytes)) ? bytes : 0;
-}
+const WINDOWS_1252 = new TextDecoder("windows-1252");
 
+/** The prompt after a pipe with another encoding: UTF-8 read as Windows' own, or question marks where a letter is not known. */
 function isGarbled(own: string, said: string): boolean {
 	if (!/[^\x00-\x7f]/.test(own)) return false;
+	if (said === spaced(WINDOWS_1252.decode(Buffer.from(own)))) return true;
+	// Question marks fit any letters: what is left of the others has to be proof enough.
+	if ((own.match(/[a-z0-9]/gi)?.length ?? 0) < MIN_LETTERS) return false;
 	let at = 0;
 	for (const char of own) {
-		if (said.startsWith(char, at)) at += char.length;
-		else {
-			const taken = char > "\x7f" ? garbledAt(char, said, at) : 0;
-			if (taken === 0) return false;
-			at += taken;
+		if (said.startsWith(char, at)) {
+			at += char.length;
+			continue;
 		}
+		if (char <= "\x7f") return false;
+		// One for the letter, or for each of its bytes.
+		const bytes = Buffer.byteLength(char);
+		const marks = /^(?:\?+|\uFFFD+)/.exec(said.slice(at, at + bytes))?.[0].length ?? 0;
+		if (marks === 0) return false;
+		at += marks === bytes ? bytes : Math.min(marks, char.length);
 	}
 	return at === said.length;
 }
@@ -47,21 +48,11 @@ export function likeness(own: Prompt, said: Prompt): 0 | 2 | 3 {
 	return own.plain === said.plain || isGarbled(own.plain, said.plain) ? 2 : 0;
 }
 
-/** What Codex was piped besides its prompt: it writes that after it, as `<stdin>`. Null when the log's prompt is not that. */
-export function pipedAfter(own: Prompt, said: Prompt): { readonly level: 2 | 3; readonly piped: Prompt } | null {
-	for (let at = said.exact.indexOf("<stdin>"), tries = 0; at >= 0 && tries < 5; at = said.exact.indexOf("<stdin>", at + 1), tries++) {
-		const level = likeness(own, promptOf(said.exact.slice(0, at)));
-		if (level) return { level, piped: promptOf(said.exact.slice(at + 7).replace(/<\/stdin>$/, "")) };
-	}
-	return null;
-}
-
 /**
  * A prompt with variables in it, by the fixed words around them: the first
  * begins the prompt and the last ends it ("" where a variable does).
  */
-export function fits(parts: readonly string[], said: Prompt, pipes: boolean): boolean {
-	const { plain } = said;
+export function fits(parts: readonly string[], { plain }: Prompt): boolean {
 	if (!plain.startsWith(parts[0] ?? "")) return false;
 	let from = (parts[0] ?? "").length;
 	for (const part of parts.slice(1, -1)) {
@@ -70,8 +61,30 @@ export function fits(parts: readonly string[], said: Prompt, pipes: boolean): bo
 		from = at + part.length;
 	}
 	const last = parts.length > 1 ? parts.at(-1)! : "";
-	const ends = (text: string): boolean => text.length - last.length >= from && text.endsWith(last);
-	if (ends(plain)) return true;
-	const piped = pipes ? plain.indexOf(" <stdin>", from) : -1;
-	return piped >= 0 && ends(plain.slice(0, piped));
+	return plain.length - last.length >= from && plain.endsWith(last);
+}
+
+/** `piped`: what the log says was piped besides the prompt. `file`: which of the texts expected there that is, or -1. */
+export type Match = { readonly level: 2 | 3; readonly piped: Prompt | null; readonly file: number };
+
+/**
+ * Whether a call asked what the log says: its prompt, or the fixed words of
+ * it, and what was piped to it besides. Codex writes that after the prompt, as
+ * `<stdin>`. `files` is what that may be; [] when the call names no file, or
+ * one that is empty or not known.
+ */
+export function matchOf(words: Prompt | readonly string[], files: readonly Prompt[], pipes: boolean, said: Prompt): Match | null {
+	const own = (prompt: Prompt): 0 | 2 | 3 => ("exact" in words ? likeness(words, prompt) : fits(words, prompt) ? 2 : 0);
+	const whole = own(said);
+	if (whole && files.length === 0) return { level: whole, piped: null, file: -1 };
+	if (!pipes) return null;
+	// The prompt may speak of `<stdin>` itself.
+	for (let at = said.exact.indexOf("<stdin>"), tries = 0; at >= 0 && tries < 5; at = said.exact.indexOf("<stdin>", at + 1), tries++) {
+		const level = own(promptOf(said.exact.slice(0, at)));
+		if (!level) continue;
+		const piped = promptOf(said.exact.slice(at + 7).replace(/<\/stdin>$/, ""));
+		const file = files.findIndex((each) => likeness(each, piped) > 0);
+		if (file >= 0 || files.length === 0) return { level, piped, file };
+	}
+	return null;
 }

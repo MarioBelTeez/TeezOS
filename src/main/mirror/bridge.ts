@@ -123,6 +123,8 @@ export class MirrorBridge {
 	#keepRun(entry: Entry, event: AgentRunEvent): void {
 		// When it ended is only known now: a phone that hears of it later would count until then.
 		const ended = event.state !== "running" && event.durationMs === undefined;
+		// Resumed, it starts with nothing done.
+		if (event.state === "running" && entry.runs.get(event.runId)?.state !== "running") entry.steps.delete(event.runId);
 		entry.runs.delete(event.runId);
 		entry.runs.set(event.runId, ended ? { ...event, durationMs: Math.max(0, this.now() - event.startedAt) } : event);
 		if (entry.runs.size <= MAX_RUNS) return;
@@ -156,7 +158,7 @@ export class MirrorBridge {
 			[...entry.runs.values()]
 				.flatMap((run) => {
 					const last = entry.steps.get(run.runId);
-					return [run, ...(last ? [last.start] : []), ...(last?.end ? [last.end] : [])];
+					return [run, ...(last ? [{ ...last.start, again: true as const }] : []), ...(last?.end ? [{ ...last.end, again: true as const }] : [])];
 				})
 				.map((event): MirrorUpdate => ({ type: "event", chatId, event, title: entry.title, updatedAt: entry.updatedAt })),
 		);
