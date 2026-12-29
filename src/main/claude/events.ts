@@ -257,6 +257,12 @@ export class EventConverter {
 		return this.effort(caller, level);
 	}
 
+	/** A subagent stopped, and worked at this level. Its id is its task's. */
+	stoppedEffort(agentId: string, level: string): UiEvent[] {
+		const call = this.#taskCalls.get(agentId);
+		return call ? this.effort(call, level) : [];
+	}
+
 	/** The level of the chat (null) or of a subagent. Nothing when that was told already, unless it was asked for anew. */
 	effort(parentToolUseId: string | null, effort: string, asked = false): UiEvent[] {
 		if (!asked && this.#efforts.get(parentToolUseId) === effort) return [];
@@ -331,6 +337,7 @@ export class EventConverter {
 			return [{ kind: "task-state", sessionId, toolUseId, state: "running" }];
 		}
 		const state = taskEnd(change["status"]);
+		if (state) this.#efforts.delete(toolUseId);
 		if (!state || !this.#background.delete(toolUseId)) return [];
 		return [{ kind: "task-state", sessionId, toolUseId, state }];
 	}
@@ -489,6 +496,7 @@ export class EventConverter {
 				this.#taskCall(launched, toolUseId);
 				this.#background.add(toolUseId);
 			}
+			if (!this.#background.has(toolUseId)) this.#efforts.delete(toolUseId);
 			events.push({
 				kind: "tool-end",
 				sessionId,

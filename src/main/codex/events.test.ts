@@ -127,3 +127,14 @@ test("a delayed wait snapshot cannot restart a completed worker", () => {
 	activity("completed");
 	expect(c.convert("item/completed", { item: { type: "collabAgentToolCall", tool: "wait", agentsStates: { a: { status: "running" } } } })).toEqual([]);
 });
+
+test("a worker's model and effort are corrected by what its creation settled on, whenever that comes", () => {
+	const c = new CodexEventConverter(() => "main");
+	const spawn = { type: "collabAgentToolCall", tool: "spawnAgent", status: "completed", receiverThreadIds: ["child"], agentsStates: {}, model: null, reasoningEffort: null };
+	c.convert("item/completed", { item: spawn });
+	const settled = { type: "subAgentActivity", id: "i", kind: "started", agentThreadId: "child", agentPath: "/root/a", model: "gpt-5.5", reasoningEffort: "high" };
+	const told = c.convert("item/completed", { item: settled });
+	expect(told).toContainEqual({ kind: "subagent-text", sessionId: "main", parentToolUseId: "codex:child", text: "", model: "gpt-5.5" });
+	expect(told).toContainEqual({ kind: "agent-effort", sessionId: "main", parentToolUseId: "codex:child", effort: "high" });
+	expect(c.convert("item/completed", { item: settled })).toEqual([]);
+});

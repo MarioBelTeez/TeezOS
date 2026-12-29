@@ -613,4 +613,14 @@ describe("ClaudeSession — effort", () => {
 		expect(await hook({ tool_use_id: "m1" })).toEqual({});
 		expect(efforts(h)).toEqual([["A", "low"]]);
 	});
+
+	test("a subagent that ends without a call tells its level then", async () => {
+		const h = harness([{ type: "system", subtype: "task_started", session_id: "s", task_id: "agent-1", tool_use_id: "A" }, { type: "result", subtype: "success", session_id: "s" }]);
+		h.session.send("hi");
+		await h.settled();
+		const hooks = h.calls[0]?.options["hooks"] as { SubagentStop: { hooks: ((input: unknown) => Promise<unknown>)[] }[] };
+		expect(await hooks.SubagentStop[0]!.hooks[0]!({ agent_id: "agent-1", effort: { level: "high" } })).toEqual({});
+		expect(await hooks.SubagentStop[0]!.hooks[0]!({ agent_id: "agent-1" })).toEqual({});
+		expect(efforts(h)).toEqual([["A", "high"]]);
+	});
 });

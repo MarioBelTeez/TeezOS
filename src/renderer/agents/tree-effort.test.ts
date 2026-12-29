@@ -81,3 +81,49 @@ describe("the level an agent works at", () => {
 		expect(effortInUse({ agent: "codex", model: "gpt-6.3-astra", effort: "medium" })).toBe("medium");
 	});
 });
+
+describe("an effort told outside a call", () => {
+	const task = { type: "system", subtype: "task_started", session_id: "s", task_id: "agent-1", tool_use_id: "A" };
+	const over = (id: string) => ({ type: "user", session_id: "s", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] } });
+
+	test("a subagent that made no call tells it when it stops", () => {
+		const converter = new EventConverter();
+		const events = [...converter.push(call("A", "Agent")), ...converter.push(task), ...converter.stoppedEffort("agent-1", "high"), ...converter.stoppedEffort("stranger", "low")];
+		expect(play(events).nodes["tool:A"]?.effort).toBe("high");
+		expect(events.filter((event) => event.kind === "agent-effort")).toHaveLength(1);
+	});
+
+	test("what was told is forgotten with the subagent, so that a resumed one tells it anew", () => {
+		const converter = new EventConverter();
+		const start = [call("A", "Agent"), task].flatMap((message) => converter.push(message));
+		expect(start.length).toBeGreaterThan(0);
+		expect(converter.stoppedEffort("agent-1", "high")).toHaveLength(1);
+		expect(converter.stoppedEffort("agent-1", "high")).toHaveLength(0);
+		converter.push(over("A"));
+		expect(converter.stoppedEffort("agent-1", "high")).toHaveLength(1);
+	});
+
+	test("a level picked while the chat is idle leaves its finished turn alone, and the next one has it", () => {
+		const done = play([{ kind: "text-delta", sessionId: "s", text: "Hi" }, { kind: "turn-end", sessionId: "s", ok: true, text: "", durationMs: 1, numTurns: 1, costUsd: 0, context: null }]);
+		expect(play([level(null, "low")], meta, done)).toBe(done);
+		expect(play([{ kind: "text-delta", sessionId: "s", text: "Hi" }], { ...meta, effort: "low" }, done).nodes["chat:c"]?.effort).toBe("low");
+		// A short turn can be over before its level is known.
+		const unknown = play([{ kind: "text-delta", sessionId: "s", text: "Hi" }, { kind: "turn-end", sessionId: "s", ok: true, text: "", durationMs: 1, numTurns: 1, costUsd: 0, context: null }], { ...meta, effort: "" });
+		expect(play([level(null, "low")], meta, unknown).nodes["chat:c"]?.effort).toBe("low");
+	});
+});
+
+test.each([
+	["agy -p (Get-Content task.md | Out-String) --model gemini-3.1-pro-high", "high"],
+	['agy -p "$(cat a.md; cat b.md)" --effort low', "low"],
+	["agy -p $(cat a.md | head -5) --effort low", "low"],
+	["agy \\\n  -p 'x' \\\n  --effort low", "low"],
+	["agy `\r\n  -p 'x' `\r\n  --effort low", "low"],
+	["agy -p \"say \\\"a; b\\\" now\" --effort low", "low"],
+	["(agy -p 'x') && other --effort max", undefined],
+	["agy -p 'x' | other --effort max", undefined],
+	["agy -p 'x'\nother --effort max", undefined],
+	["agy -p 'x' > log.txt 2>&1 & other --effort max", undefined],
+] as const)("an Antigravity command's own options are read in %j", (command, effort) => {
+	expect(play(new EventConverter().push(call("G", "Bash", { command }))).nodes["tool:G"]?.effort).toBe(effort);
+});

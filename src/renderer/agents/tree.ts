@@ -101,13 +101,39 @@ function agyPrompt(args: string): string | null {
 	return rest.split(/\s/, 1)[0] ?? null;
 }
 
+/** A command's own words: up to where the next command begins, without what stands in quotes or brackets and may hold others. */
+function ownWords(args: string): string {
+	let own = "";
+	for (let i = 0; i < args.length; i++) {
+		const c = args[i]!;
+		const next = args[i + 1] ?? "";
+		if ((c === "\\" || c === "`") && next) {
+			// Before a line's end it joins the lines.
+			own += next === "\n" || next === "\r" ? " " : c + next;
+			i += next === "\r" && args[i + 2] === "\n" ? 2 : 1;
+		} else if (c === '"' || c === "'") {
+			let end = i + 1;
+			while (end < args.length && args[end] !== c) end += c === '"' && (args[end] === "\\" || args[end] === "`") ? 2 : 1;
+			const quoted = args.slice(i, end + 1);
+			own += /[\s;&|]/.test(quoted) ? '""' : quoted;
+			i = end;
+		} else if (c === "(") {
+			let depth = 1;
+			while (depth > 0 && ++i < args.length) depth += args[i] === "(" ? 1 : args[i] === ")" ? -1 : 0;
+			own += "()";
+		} else if (";|\n)".includes(c) || (c === "&" && !/[<>]/.test(args[i - 1] ?? "") && next !== ">")) return own;
+		else own += c;
+	}
+	return own;
+}
+
 function agyTitle(command: string): { readonly title: string; readonly model: string; readonly effort: string } {
 	const match = AGY_COMMAND.exec(command);
 	const args = match ? command.slice(match.index + match[0].length) : command;
 	const prompt = agyPrompt(args);
 	const firstLine = prompt?.split(/\r?\n/, 1)[0]?.trim() ?? "";
 	// Its own options: not those a prompt talks about, nor another command's after it.
-	const options = args.replace(/"[^"]*"|'[^']*'/g, (quoted) => (/[\s;&|]/.test(quoted) ? '""' : quoted)).split(/(?<!>)&|[;|\n]/, 1)[0]!;
+	const options = ownWords(args);
 	const model = /(?:^|\s)(?:--model|-m)(?:\s+|=)["']?([\w.:-]+)/.exec(options)?.[1] ?? "";
 	const effort = effortOfModel(model) || (/(?:^|\s)--effort(?:\s+|=)["']?([a-z]+)/.exec(options)?.[1] ?? "");
 	return { title: firstLine ? firstLine.slice(0, AGY_TITLE_CHARS) : "Antigravity run", model, effort };
@@ -250,7 +276,9 @@ function withModel(tree: AgentTree, parentToolUseId: string | null, model: strin
 /** The level an agent works at. It starts nothing: the chat may be idle, and an unknown agent is not news. */
 function withEffort(tree: AgentTree, id: string, effort: string): AgentTree {
 	const node = tree.nodes[id];
-	return node && node.effort !== (effort || undefined) ? put(tree, { ...node, effort: effort || undefined }) : tree;
+	// What an ended turn worked at stays: a level picked since is the next one's.
+	if (!node || (node.kind === "chat" && node.status !== "running" && node.effort !== undefined)) return tree;
+	return node.effort !== (effort || undefined) ? put(tree, { ...node, effort: effort || undefined }) : tree;
 }
 
 function toolStart(tree: AgentTree, meta: ChatMeta, event: Extract<UiEvent, { kind: "tool-start" }>, now: number): AgentTree {

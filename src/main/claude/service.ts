@@ -243,7 +243,15 @@ export class ClaudeSession {
 			}
 			return {};
 		};
-		return { PreToolUse: [{ hooks: [hook] }] };
+		// One that only answers makes no call: it tells its level when it is done.
+		const stopped = async (input: unknown): Promise<Record<string, never>> => {
+			const { agent_id: agent, effort } = input as { readonly agent_id?: unknown; readonly effort?: { readonly level?: unknown } };
+			if (typeof agent === "string" && typeof effort?.level === "string" && !this.#disposed) {
+				for (const event of converter.stoppedEffort(agent, effort.level)) this.#deps.onEvent(event);
+			}
+			return {};
+		};
+		return { PreToolUse: [{ hooks: [hook] }], SubagentStop: [{ hooks: [stopped] }] };
 	}
 
 	/**
