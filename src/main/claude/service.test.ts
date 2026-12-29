@@ -393,6 +393,21 @@ describe("ClaudeSession — stopping and failing", () => {
 		expect(events.some((e) => e.kind === "run-error")).toBe(false);
 	});
 
+	test("if the CLI ends while it answers what was queued behind a stopped turn, that is an error too", async () => {
+		const events: UiEvent[] = [];
+		const query: QueryFn = () => {
+			async function* run(): AsyncGenerator<unknown, void> {
+				yield { type: "system", subtype: "init", session_id: "sess-8", model: "claude-opus", permissionMode: "auto", tools: [], cwd: "C:\\ws", slash_commands: [] };
+				yield { type: "result", subtype: "error_during_execution", terminal_reason: "aborted_tools", is_error: true, session_id: "sess-8", duration_ms: 5 };
+			}
+			return run();
+		};
+		const session = new ClaudeSession({ query, claudePath: "C:\\claude.exe", cwd: "C:\\ws", onEvent: (e) => events.push(e), onApproval: () => undefined });
+		session.send("first");
+		session.send("second");
+		await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ kind: "run-error", reason: "claude-exit" }));
+	});
+
 	test("if the CLI generator ends mid-turn without a result, emits a run-error so the UI is not stuck", async () => {
 		const events: UiEvent[] = [];
 		const query: QueryFn = () => {
