@@ -69,6 +69,11 @@ describe("agent tree", () => {
 		t = applyChatEvent(t, meta, { kind: "turn-end", sessionId: "s", ok: true, text: "", durationMs: 1, numTurns: 1, costUsd: 0, context: null }, 1200);
 		t = applyChatEvent(t, meta, { kind: "text-delta", sessionId: "s", text: "a" }, 1300);
 		expect(applyChatEvent(t, meta, stop, 1400).nodes["tool:before"]?.status).toBe("failed");
+		// Nor does it change when the next turn is stopped before it did anything.
+		t = applyChatEvent(EMPTY_TREE, meta, agy("before"), 1000);
+		t = applyChatEvent(t, meta, end("before"), 1100);
+		t = applyChatEvent(t, meta, { kind: "turn-end", sessionId: "s", ok: true, text: "", durationMs: 1, numTurns: 1, costUsd: 0, context: null }, 1200);
+		expect(applyChatEvent(t, meta, stop, 1400).nodes["tool:before"]?.status).toBe("failed");
 	});
 
 	test("Antigravity invoke_subagent nests with Role/model, survives parent turn-end, logs steps, and closes on tool-end or cancel", () => {

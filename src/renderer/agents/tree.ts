@@ -323,7 +323,10 @@ function endAgent(tree: AgentTree, meta: ChatMeta, id: string, status: AgentStat
 
 /** Stop ends a command with an error first, which looked like a failure of the agent it ran. */
 function stoppedFirst(tree: AgentTree, rootId: string, now: number): AgentTree {
-	const since = Math.max(now - STOP_MS, tree.nodes[rootId]?.startedAt ?? now);
+	const root = tree.nodes[rootId];
+	// Stopped before it did anything: what failed was in an earlier turn.
+	if (root?.status !== "running") return tree;
+	const since = Math.max(now - STOP_MS, root.startedAt);
 	let nodes: Record<string, AgentNode> | null = null;
 	for (const id of tree.order) {
 		const node = tree.nodes[id];
