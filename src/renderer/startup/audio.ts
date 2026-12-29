@@ -4,8 +4,8 @@ import type { StartupAnimation } from "./scene.ts";
  * The sound of a startup animation, one finished piece played on the
  * animation's clock: nothing is scheduled while the picture runs, so the two
  * cannot drift. No device, no permission, a failure: the picture goes on in
- * silence. The sounds are written in code (scenes/<name>/sound.ts), but made
- * ahead of time: making one takes half a second that a launch does not have.
+ * silence. The sounds are mixed ahead of time, from recordings
+ * (scripts/startup-sounds).
  */
 
 const RATE = 48_000;

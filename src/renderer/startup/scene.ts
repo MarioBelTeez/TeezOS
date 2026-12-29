@@ -31,7 +31,7 @@ export interface StartupScene {
 
 export type StartupAnimation = {
 	readonly id: StartupAnimationId;
-	/** The finished sound as a data URL, made from the scene's sound.ts by `scripts/startup-lab.mjs --sound`. */
+	/** The finished sound as a data URL, made by `scripts/startup-sounds`. */
 	readonly sound: string;
 	readonly createScene: (options: SceneOptions) => StartupScene;
 };

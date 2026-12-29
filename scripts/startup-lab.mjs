@@ -6,9 +6,6 @@
  *     --size 1920x1080    canvas size
  *     --tier high         quality: low, medium or high
  *     --sheet             also one contact sheet of all the moments (needs ffmpeg)
- *     --wav               also the sound
- *     --sound             makes the sound the app ships, scenes/<name>/sound.ogg (needs ffmpeg);
- *                         run it after changing sound.ts, cues.ts or synth.ts
  *     --video [fps]       a video with the sound (needs ffmpeg)
  *     --background #050307
  *     --cost              only prints how long frames, and what comes before them, take
@@ -16,7 +13,6 @@
  * Every frame is drawn from its time alone, so the result does not depend on
  * how fast this computer is. Development only.
  */
-import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -77,7 +73,7 @@ async function main() {
 		const at = (share) => cost[Math.floor(share * (cost.length - 1))].toFixed(2);
 		console.log(`cost at ${width}x${height}: median ${at(0.5)} ms, 95 % under ${at(0.95)} ms, longest ${at(1)} ms`);
 		console.log(`before it starts: picture ${Math.round(await run("window.__startupLab.prepared"))} ms, sound ${Math.round(await run("window.__startupLab.sounded()"))} ms`);
-	} else if ((!has("video") && !has("sound")) || has("times")) {
+	} else if (!has("video") || has("times")) {
 		const times = has("times") ? option("times", "0").split(",").map(Number) : Array.from({ length: Math.round(duration / 0.25) + 1 }, (_, i) => i * 0.25);
 		const files = [];
 		for (const t of times) {
@@ -96,16 +92,6 @@ async function main() {
 			console.log(`sheet: ${columns} x ${rows}, times ${times.join(", ")}`);
 		}
 	}
-	const wav = join(out, `${animation}.wav`);
-	if (has("wav") || has("video") || has("sound")) writeFileSync(wav, Buffer.from(await run("window.__startupLab.wav()"), "base64"));
-	if (has("sound")) {
-		const startup = join(root, "src/renderer/startup");
-		const scene = join(startup, "scenes", animation);
-		// sounds.test.ts looks for this, so a sound cannot fall behind its code.
-		const source = [join(startup, "synth.ts"), join(scene, "cues.ts"), join(scene, "sound.ts")].map((f) => readFileSync(f, "utf8").replaceAll("\r\n", "\n")).join("");
-		const mark = createHash("sha256").update(source).digest("hex").slice(0, 16);
-		ffmpeg(["-i", wav, "-c:a", "libopus", "-b:a", "128k", "-metadata", `made_from=${mark}`, join(scene, "sound.ogg")]);
-	}
 	if (has("video")) {
 		const fps = Number(option("video", "60"));
 		const frames = join(out, "frames");
@@ -113,7 +99,7 @@ async function main() {
 		mkdirSync(frames);
 		const count = Math.round((duration + 0.6) * fps);
 		for (let i = 0; i < count; i++) writeFileSync(join(frames, `${String(i).padStart(4, "0")}.jpg`), await image(i / fps, "image/jpeg"));
-		ffmpeg(["-framerate", String(fps), "-i", join(frames, "%04d.jpg"), "-i", wav, "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-shortest", join(out, `${animation}.mp4`)]);
+		ffmpeg(["-framerate", String(fps), "-i", join(frames, "%04d.jpg"), "-i", join(root, "src/renderer/startup/scenes", animation, "sound.ogg"), "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-shortest", join(out, `${animation}.mp4`)]);
 		rmSync(frames, { recursive: true, force: true });
 	}
 	console.log(`written to ${out}`);
