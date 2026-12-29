@@ -20,4 +20,4 @@ Surge XT starts its notes a little differently every time, so a sound made on an
 
 All CC0 (public domain), from `https://opengameart.org/content/<name>`:
 
-`100-cc0-sfx`, `30-cc0-sfx-loops`, `50-rpg-sound-effects`, `air-whoosh`, `33-metal-clang-sounds-cast-iron-pans`, `4-metal-dingsrings`, `7-mechanical-clicks-and-buzzes`, `cave-in`, `chunky-explosion`, `electricity-game-sound-pack`, `glass-break`, `impact`, `metal-impact-sounds`, `metal-interactions`, `old-elevator-door`, `swish-bamboo-stick-weapon-swhoshes`, `underwater-or-space-engine-rumble`
+`100-cc0-sfx`, `30-cc0-sfx-loops`, `50-rpg-sound-effects`, `33-metal-clang-sounds-cast-iron-pans`, `4-metal-dingsrings`, `7-mechanical-clicks-and-buzzes`, `cave-in`, `chunky-explosion`, `electricity-game-sound-pack`, `glass-break`, `impact`, `metal-impact-sounds`, `old-elevator-door`, `underwater-or-space-engine-rumble`, `wind1`

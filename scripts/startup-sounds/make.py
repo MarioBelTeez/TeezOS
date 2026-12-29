@@ -1,10 +1,10 @@
 """Makes the startup sounds: see README.md. python make.py <animation> [--ship]"""
 import hashlib,importlib,json,os,sys
 from desk import *
-LUFS=-17.5
+LUFS=-17.5  # unless the recipe asks for less
 def main(name,ship):
     desk,how=importlib.import_module(name).mix(); os.makedirs("out",exist_ok=True); wav=f"out/{name}.wav"
-    desk.master(wav,LUFS,**how); print(name,loud(wav),flush=True)
+    desk.master(wav,how.pop("lufs",LUFS),**how); print(name,loud(wav),flush=True)
     if ship:
         # sounds.test.ts looks for this mark, so a sound cannot fall behind its recipe or its cues.
         parts=[HERE/"desk.py",HERE/f"{name}.py",SCENES/name/"cues.ts"]
