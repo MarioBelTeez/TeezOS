@@ -2,11 +2,12 @@ import { useState } from "react";
 import { Check, Play } from "lucide-react";
 import { DEFAULT_STARTUP, STARTUP_ANIMATIONS, type StartupAnimationId, type StartupAnimationInfo } from "../../../shared/startup-experience.ts";
 import genesis from "../../assets/startup/genesis.jpg";
+import reactor from "../../assets/startup/reactor.jpg";
 import { useSettings } from "../../state/settings.ts";
 import { NumberField, Row, Section, Toggle } from "./controls.tsx";
 
 /** A frame of each animation, drawn by the animation itself (scripts/startup-lab.mjs). */
-const FRAMES: Readonly<Record<StartupAnimationId, string>> = { genesis };
+const FRAMES: Readonly<Record<StartupAnimationId, string>> = { genesis, reactor };
 
 const lessMotion = (): boolean => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
