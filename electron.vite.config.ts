@@ -18,12 +18,12 @@ export default defineConfig({
 		plugins: [externalizeDepsPlugin()],
 		build: {
 			rollupOptions: {
-				input: resolve(here, "src/preload/index.ts"),
+				input: { index: resolve(here, "src/preload/index.ts"), startup: resolve(here, "src/preload/startup.ts") },
 				// A sandboxed preload must be CommonJS. With "type": "module" in
 				// package.json electron-vite would emit index.mjs, which Electron
 				// refuses ("Cannot use import statement outside a module") — the
 				// bridge then never loads and the window renders nothing at all.
-				output: { format: "cjs", entryFileNames: "index.cjs" },
+				output: { format: "cjs", entryFileNames: "[name].cjs" },
 			},
 		},
 	},
@@ -34,7 +34,7 @@ export default defineConfig({
 		build: {
 			minify: "esbuild",
 			cssMinify: true,
-			rollupOptions: { input: resolve(here, "src/renderer/index.html") },
+			rollupOptions: { input: { index: resolve(here, "src/renderer/index.html"), startup: resolve(here, "src/renderer/startup.html") } },
 		},
 		// The Kokoro worker's eSpeak NG learns Italian and French (scripts/vite-espeak-languages.ts).
 		worker: { plugins: () => [espeakLanguages(here, { strict: true })] },

@@ -3,6 +3,7 @@ import { useSettings } from "../../state/settings.ts";
 import { useUi } from "../../state/ui.ts";
 import { DEFAULT_THEME_ID } from "../../../shared/themes.ts";
 import { Button, Row, Section, Toggle } from "./controls.tsx";
+import { StartupSection } from "./StartupSection.tsx";
 import { ThemePicker } from "./ThemePicker.tsx";
 
 /** How TeezAI looks and behaves as an app: theme, notifications, starting with Windows, and first-run setup/tutorial. */
@@ -22,6 +23,7 @@ export function GeneralPage(): React.JSX.Element | null {
 		<Section title="Appearance">
 			<ThemePicker value={theme} onChange={(id) => setLayout({ theme: id })} />
 		</Section>
+		<StartupSection />
 		<Section title="App">
 			<Row
 				label="Notifications"

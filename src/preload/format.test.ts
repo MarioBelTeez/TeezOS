@@ -17,12 +17,12 @@ import config from "../../electron.vite.config.ts";
  * the Node runtime the design deliberately keeps away from it.
  */
 
-const outputOptions = (): Record<string, unknown> => {
+const rollupOptions = (): Record<string, unknown> => {
 	const preload = (config as { preload?: Record<string, unknown> }).preload ?? {};
 	const build = (preload["build"] ?? {}) as Record<string, unknown>;
-	const rollup = (build["rollupOptions"] ?? {}) as Record<string, unknown>;
-	return (rollup["output"] ?? {}) as Record<string, unknown>;
+	return (build["rollupOptions"] ?? {}) as Record<string, unknown>;
 };
+const outputOptions = () => (rollupOptions()["output"] ?? {}) as Record<string, unknown>;
 
 describe("preload build output", () => {
 	test("is built as CommonJS, because a sandboxed preload cannot be ESM", () => {
@@ -30,7 +30,8 @@ describe("preload build output", () => {
 	});
 
 	test("is named .cjs, so Node does not read it as a module despite type:module", () => {
-		expect(outputOptions()["entryFileNames"]).toBe("index.cjs");
+		expect(outputOptions()["entryFileNames"]).toBe("[name].cjs");
+		expect(Object.keys(rollupOptions()["input"] as object)).toEqual(["index", "startup"]);
 	});
 
 	test("main loads that exact file", () => {
@@ -41,6 +42,14 @@ describe("preload build output", () => {
 
 	test("the sandbox stays on — the fix is the format, not the boundary", () => {
 		const source = readFileSync(join(import.meta.dirname, "../main/index.ts"), "utf-8");
+		expect(source).toContain("sandbox: true");
+		expect(source).toContain("contextIsolation: true");
+		expect(source).toContain("nodeIntegration: false");
+	});
+
+	test("the startup animation's window loads its own bridge, behind the same boundary", () => {
+		const source = readFileSync(join(import.meta.dirname, "../main/startup/window.ts"), "utf-8");
+		expect(source).toContain("preload/startup.cjs");
 		expect(source).toContain("sandbox: true");
 		expect(source).toContain("contextIsolation: true");
 		expect(source).toContain("nodeIntegration: false");

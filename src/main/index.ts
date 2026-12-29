@@ -43,12 +43,22 @@ import { registerVoiceIpc, registerVoiceScheme } from "./ipc/voice.ts";
 import { KokoroModel } from "./voice/kokoro-model.ts";
 import { PopoutManager, registerPopoutIpc, type PopoutColors } from "./popouts.ts";
 import { themeById } from "../shared/themes.ts";
+import { StartupWindow } from "./startup/window.ts";
+import { isStartupAnimationId, type StartupAnimationId } from "../shared/startup-experience.ts";
 
 /** BelTeez `--bg`. Set on the window so startup never flashes white. */
 const BACKGROUND = "#08060A";
 
 /** The panels in windows of their own, of the main window there is now. */
 let popouts: PopoutManager | null = null;
+
+/** The startup animation (or a preview of one), while its full-screen window is open. */
+let intro: StartupWindow | null = null;
+
+/** The app shows whatever its page has said, this long after it loaded. */
+const APP_READY_LIMIT_MS = 2_500;
+
+const windowStateFile = (): string => join(app.getPath("userData"), "window-state.json");
 
 /** Where a link clicked in the app goes: the built-in browser when it is on, else the system browser. */
 type LinkRouting = {
@@ -59,7 +69,7 @@ type LinkRouting = {
 const ALLOWED_SESSION_PERMISSIONS = new Set(["media", "clipboard-sanitized-write", "clipboard-write"]);
 
 function createWindow(links: LinkRouting, popoutColors: () => PopoutColors, logger: Logger): BrowserWindow {
-	const stateFile = join(app.getPath("userData"), "window-state.json");
+	const stateFile = windowStateFile();
 	// A dev capture keeps the window hidden at the default size and never saves its state.
 	const capturing = isCaptureMode();
 	const state = capturing ? { bounds: null, maximized: false } : loadWindowState(stateFile);
@@ -83,12 +93,37 @@ function createWindow(links: LinkRouting, popoutColors: () => PopoutColors, logg
 		},
 	});
 
+	// The startup animation gives way once the window is behind it and its interface is drawn.
+	let shown = false;
+	let drawn = false;
+	const reveal = (): void => {
+		if (shown && drawn) intro?.appReady();
+	};
+	window.webContents.ipc.once("startup:app-ready", () => {
+		drawn = true;
+		reveal();
+	});
+	window.webContents.once("did-finish-load", () => {
+		setTimeout(() => {
+			drawn = true;
+			reveal();
+		}, APP_READY_LIMIT_MS);
+	});
+
 	if (capturing) {
 		maybeCapture(window);
 	} else {
 		window.once("ready-to-show", () => {
 			if (state.maximized) window.maximize();
-			window.show();
+			if (intro?.active) {
+				// Behind the startup animation, which keeps the keys and clicks that skip it.
+				window.showInactive();
+				intro.keepFront();
+			} else {
+				window.show();
+			}
+			shown = true;
+			reveal();
 		});
 		trackWindowState(window, stateFile);
 	}
@@ -145,6 +180,8 @@ function createWindow(links: LinkRouting, popoutColors: () => PopoutColors, logg
 		}
 	};
 
+	window.on("closed", () => intro?.close());
+
 	const devServer = process.env["ELECTRON_RENDERER_URL"];
 	const manager = new PopoutManager(window, {
 		url: devServer ? new URL("/popout.html", devServer).href : pathToFileURL(join(import.meta.dirname, "../renderer/popout.html")).href,
@@ -154,6 +191,7 @@ function createWindow(links: LinkRouting, popoutColors: () => PopoutColors, logg
 		guard: (contents, ownUrl) => guardPanelWindow(contents, ownUrl),
 	});
 	popouts = manager;
+	if (intro?.active) manager.setCovered(true);
 
 	// The built-in browser panel takes them when it is on; middle click and
 	// Shift+click go to the system browser. A "new-window" file URL is revealed.
@@ -450,7 +488,33 @@ if (gotSingleInstanceLock) void app.whenReady().then(() => {
 		popouts?.recolor();
 	});
 	app.on("will-quit", offTheme);
-	let mainWindow = createWindow(links, popoutColors, mainLogger);
+	const openIntro = (near: Electron.Rectangle | null, preview?: StartupAnimationId): Promise<void> =>
+		new Promise((resolve) => {
+			intro = new StartupWindow({
+				settings: store.get().startup,
+				...(preview ? { animation: preview } : {}),
+				background: themeById(store.get().layout.theme).tokens.bg,
+				preview: preview !== undefined,
+				near,
+				logger: mainLogger,
+				onClosed: () => {
+					intro = null;
+					popouts?.setCovered(false);
+					if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) mainWindow.focus();
+					resolve();
+				},
+			});
+		});
+	let mainWindow: BrowserWindow | null = null;
+	// Before the app's own window, so the screen is covered from the first moment. Never in a dev capture.
+	if (store.get().startup.play && !isCaptureMode()) {
+		openIntro(loadWindowState(windowStateFile()).bounds).catch((error: unknown) => mainLogger.warn(`Startup animation could not open: ${String(error)}`));
+	}
+	ipcMain.handle("startup:preview", async (event, animation: unknown) => {
+		if (intro || !mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || !isStartupAnimationId(animation)) return;
+		await openIntro(mainWindow.getBounds(), animation);
+	});
+	mainWindow = createWindow(links, popoutColors, mainLogger);
 	app.on("second-instance", () => {
 		if (!mainWindow || mainWindow.isDestroyed()) return;
 		if (mainWindow.isMinimized()) mainWindow.restore();
@@ -458,7 +522,7 @@ if (gotSingleInstanceLock) void app.whenReady().then(() => {
 		mainWindow.focus();
 	});
 	const currentWindow = (): BrowserWindow | null =>
-		mainWindow.isDestroyed() ? null : mainWindow;
+		mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
 
 	const stopSettings = registerSettingsIpc(store, currentWindow);
 	// A capture run never shows on Discord.
@@ -521,7 +585,7 @@ if (gotSingleInstanceLock) void app.whenReady().then(() => {
 	});
 
 	app.on("activate", () => {
-		if (mainWindow.isDestroyed()) mainWindow = createWindow(links, popoutColors, mainLogger);
+		if (!mainWindow || mainWindow.isDestroyed()) mainWindow = createWindow(links, popoutColors, mainLogger);
 	});
 });
 

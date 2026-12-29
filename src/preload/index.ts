@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { UiEvent } from "../main/claude/events.ts";
 import type { ApprovalRequest } from "../main/claude/service.ts";
 import type { UpdateStatus } from "../main/update/updater.ts";
+import type { StartupAnimationId, StartupSettings } from "../shared/startup-experience.ts";
 import type { Settings, Workspace, LayoutSettings, AgentSettings, UpdateSettings } from "../main/settings/store.ts";
 import type { ModulesPatch, ShellChoice } from "../shared/modules.ts";
 import type { Preset } from "../shared/presets.ts";
@@ -151,8 +152,15 @@ const teez = {
 			readonly modules?: ModulesPatch;
 			readonly presets?: readonly Preset[];
 			readonly updates?: Partial<UpdateSettings>;
+			readonly startup?: Partial<StartupSettings>;
 		}): Promise<Settings> => ipcRenderer.invoke("settings:update", patch),
 		onChange: (handler: (settings: Settings) => void) => on("settings:changed", handler),
+	},
+	startup: {
+		/** The interface is drawn: the startup animation, if one is playing, may give way. */
+		appReady: (): void => ipcRenderer.send("startup:app-ready"),
+		/** Plays an animation full screen, with the sound settings as they are. Resolves when it has closed. */
+		preview: (animation: StartupAnimationId): Promise<void> => ipcRenderer.invoke("startup:preview", animation),
 	},
 	workspaces: {
 		/** Opens the folder picker in the main process. */
