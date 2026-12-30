@@ -7,6 +7,10 @@ import type { ApprovalRequest } from "../claude/service.ts";
 import type { ChildLike } from "../agy/session.ts";
 import { CodexSession, codexPolicy, type CodexSessionDeps } from "./session.ts";
 
+/** Absolute on the system the tests run on: a change is accepted unasked only for an absolute path. */
+const WORK = process.platform === "win32" ? "C:/work" : "/work";
+const SITE = `${WORK}/site`;
+
 type Written = { id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown };
 
 /** A stand-in for `codex app-server`: answers the handshake, thread and turn requests, records everything written to it. */
@@ -80,7 +84,7 @@ function setup(overrides: Partial<CodexSessionDeps> = {}) {
 	});
 	const session = new CodexSession({
 		codexPath: "C:/codex/codex.exe",
-		cwd: "C:/work/site",
+		cwd: SITE,
 		model: "gpt-5.5",
 		permission: "ask",
 		effort: "medium",
@@ -133,10 +137,10 @@ describe("CodexSession", () => {
 		const { session, spawn, child } = setup();
 		session.send("hi");
 		await flush();
-		expect(spawn).toHaveBeenCalledWith("C:/codex/codex.exe", ["app-server"], { cwd: "C:/work/site" });
+		expect(spawn).toHaveBeenCalledWith("C:/codex/codex.exe", ["app-server"], { cwd: SITE });
 		const c = child();
 		expect(c.written.map((w) => w.method ?? "answer")).toEqual(["initialize", "initialized", "thread/start", "turn/start"]);
-		expect(c.requests("thread/start")[0]!.params).toMatchObject({ cwd: "C:/work/site", model: "gpt-5.5", approvalPolicy: "untrusted", sandbox: "workspace-write" });
+		expect(c.requests("thread/start")[0]!.params).toMatchObject({ cwd: SITE, model: "gpt-5.5", approvalPolicy: "untrusted", sandbox: "workspace-write" });
 		expect(c.requests("turn/start")[0]!.params).toMatchObject({
 			threadId: "thread-1",
 			input: [{ type: "text", text: "hi", text_elements: [] }],
@@ -160,14 +164,14 @@ describe("CodexSession", () => {
 		const { session, child, approvals } = setup();
 		session.send("run it");
 		await flush();
-		child().send({ id: 90, method: "item/commandExecution/requestApproval", params: { itemId: "c1", command: "echo hi > a.txt", cwd: "C:/work/site" } });
+		child().send({ id: 90, method: "item/commandExecution/requestApproval", params: { itemId: "c1", command: "echo hi > a.txt", cwd: SITE } });
 		await flush();
-		expect(approvals).toEqual([{ id: expect.any(String), toolName: "Bash", input: { command: "echo hi > a.txt", cwd: "C:/work/site" } }]);
+		expect(approvals).toEqual([{ id: expect.any(String), toolName: "Bash", input: { command: "echo hi > a.txt", cwd: SITE } }]);
 		session.respondToApproval(approvals[0]!.id, "allow");
 		await flush();
 		expect(child().answerTo(90)).toEqual({ id: 90, result: { decision: "accept" } });
 
-		child().send({ id: 91, method: "item/commandExecution/requestApproval", params: { itemId: "c2", command: "del *", cwd: "C:/work/site" } });
+		child().send({ id: 91, method: "item/commandExecution/requestApproval", params: { itemId: "c2", command: "del *", cwd: SITE } });
 		await flush();
 		session.respondToApproval(approvals[1]!.id, "deny");
 		await flush();
@@ -178,7 +182,7 @@ describe("CodexSession", () => {
 		const { session, child, approvals } = setup({ permission: "auto-edit" });
 		session.send("edit");
 		await flush();
-		child().send({ method: "item/started", params: { item: { type: "fileChange", id: "f1", changes: [{ path: join("C:/work/site", "notes.txt"), kind: { type: "add" }, diff: "hi\n" }] } } });
+		child().send({ method: "item/started", params: { item: { type: "fileChange", id: "f1", changes: [{ path: join(SITE, "notes.txt"), kind: { type: "add" }, diff: "hi\n" }] } } });
 		child().send({ id: 92, method: "item/fileChange/requestApproval", params: { itemId: "f1" } });
 		await flush();
 		expect(approvals).toEqual([]);
@@ -189,12 +193,12 @@ describe("CodexSession", () => {
 		const { session, child, approvals } = setup({ permission: "auto-edit" });
 		session.send("edit");
 		await flush();
-		child().send({ method: "item/started", params: { item: { type: "fileChange", id: "f2", changes: [{ path: "C:/work/other/x.txt", kind: { type: "add" }, diff: "x\n" }] } } });
+		child().send({ method: "item/started", params: { item: { type: "fileChange", id: "f2", changes: [{ path: `${WORK}/other/x.txt`, kind: { type: "add" }, diff: "x\n" }] } } });
 		child().send({ id: 93, method: "item/fileChange/requestApproval", params: { itemId: "f2" } });
 		await flush();
 		expect(approvals).toHaveLength(1);
 		expect(approvals[0]!.toolName).toBe("Edit");
-		expect(approvals[0]!.input).toMatchObject({ file_path: "C:/work/other/x.txt", diff: "x\n" });
+		expect(approvals[0]!.input).toMatchObject({ file_path: `${WORK}/other/x.txt`, diff: "x\n" });
 		expect(child().answerTo(93)).toBeUndefined();
 	});
 
@@ -202,7 +206,7 @@ describe("CodexSession", () => {
 		const { session, child, approvals } = setup({ permission: "ask" });
 		session.send("edit");
 		await flush();
-		child().send({ method: "item/started", params: { item: { type: "fileChange", id: "f3", changes: [{ path: "C:/work/site/a.txt", kind: { type: "add" }, diff: "a\n" }] } } });
+		child().send({ method: "item/started", params: { item: { type: "fileChange", id: "f3", changes: [{ path: `${WORK}/site/a.txt`, kind: { type: "add" }, diff: "a\n" }] } } });
 		child().send({ id: 94, method: "item/fileChange/requestApproval", params: { itemId: "f3" } });
 		await flush();
 		expect(approvals).toHaveLength(1);
@@ -215,7 +219,7 @@ describe("CodexSession", () => {
 		await session.stop();
 		await flush();
 		expect(child().requests("turn/interrupt")[0]!.params).toEqual({ threadId: "thread-1", turnId: "turn-1" });
-		child().send({ id: 95, method: "item/commandExecution/requestApproval", params: { itemId: "c9", command: "rm -rf x", cwd: "C:/work/site" } });
+		child().send({ id: 95, method: "item/commandExecution/requestApproval", params: { itemId: "c9", command: "rm -rf x", cwd: SITE } });
 		await flush();
 		expect(approvals).toEqual([]);
 		expect(child().answerTo(95)).toEqual({ id: 95, result: { decision: "decline" } });
@@ -243,7 +247,7 @@ describe("CodexSession", () => {
 		const { session, child, approvals } = setup();
 		session.send("go");
 		await flush();
-		child().send({ id: 96, method: "item/commandExecution/requestApproval", params: { itemId: "c1", command: "x", cwd: "C:/work/site" } });
+		child().send({ id: 96, method: "item/commandExecution/requestApproval", params: { itemId: "c1", command: "x", cwd: SITE } });
 		await flush();
 		expect(approvals).toHaveLength(1);
 		await session.stop();
@@ -258,7 +262,7 @@ describe("CodexSession", () => {
 		const c = child();
 		session.dispose();
 		expect(c.kill).toHaveBeenCalled();
-		c.send({ id: 97, method: "item/commandExecution/requestApproval", params: { itemId: "c1", command: "x", cwd: "C:/work/site" } });
+		c.send({ id: 97, method: "item/commandExecution/requestApproval", params: { itemId: "c1", command: "x", cwd: SITE } });
 		await flush();
 		expect(approvals).toEqual([]);
 	});
