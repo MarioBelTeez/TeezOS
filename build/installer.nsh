@@ -7,7 +7,9 @@
 #    or future UAC prompts), while existing per-machine installs (C:\Program Files\TeezOS)
 #    still upgrade in place without creating a duplicate copy.
 
-Var relaunchLegacyUpdate
+!ifndef BUILD_UNINSTALLER
+  Var relaunchLegacyUpdate
+!endif
 
 !macro customInit
   StrCpy $relaunchLegacyUpdate "0"
