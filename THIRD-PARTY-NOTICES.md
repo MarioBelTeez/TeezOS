@@ -41,3 +41,15 @@ Draws 3D models in Canvas. https://threejs.org
 ## Simple Icons (CC0-1.0)
 
 Service logos in Settings → Connections come from https://simpleicons.org. The logos are trademarks of their owners.
+
+## UI SFX (MIT / CC0-1.0)
+
+Interface sound synthesis and semantic cues (`uisfx`). Code is MIT licensed; sound designs are CC0-1.0. https://github.com/romainsimon/uisfx
+
+## Paper Shaders (Apache-2.0)
+
+Halftone, dithering, and paper-grain WebGL2 shaders (`@paper-design/shaders`, `@paper-design/shaders-react`). https://github.com/paper-design/shaders
+
+## simplex-noise (MIT)
+
+Procedural 2D/3D noise for surface textures (`simplex-noise`). https://github.com/jwagner/simplex-noise.js

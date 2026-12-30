@@ -20,7 +20,7 @@ export type AgentRow = {
 	readonly key: string;
 	readonly depth: number;
 	readonly title: string;
-	/** What it is: "Orchestrator", "Worker", "Chat", "Subagent", "Antigravity". */
+	/** What it is: "Orchestrator", "Worker", "Chat", "Subagent", "Antigravity", "Codex". */
 	readonly kind: string;
 	/** The model as a person reads it: "Opus 5.6", "GPT-5.5 Codex". */
 	readonly model: string;
@@ -35,7 +35,7 @@ export type AgentRow = {
 	readonly waiting: boolean;
 };
 
-const KIND: Readonly<Record<MirrorAgentNode["kind"], string>> = { chat: "Chat", subagent: "Subagent", antigravity: "Antigravity", automation: "Automation" };
+const KIND: Readonly<Record<MirrorAgentNode["kind"], string>> = { chat: "Chat", subagent: "Subagent", antigravity: "Antigravity", codex: "Codex", automation: "Automation" };
 const ROLE: Readonly<Record<NonNullable<MirrorAgentNode["role"]>, string>> = { lead: "Orchestrator", worker: "Worker", helper: "Helper" };
 const NODE_STATUS: Readonly<Record<MirrorAgentNode["status"], string>> = { running: "Running", done: "Done", failed: "Failed", cancelled: "Cancelled" };
 
@@ -53,11 +53,12 @@ export function runTone(status: RunStatus): AgentTone {
 
 /** How long it has run, or ran. */
 export function elapsed(startedAt: number, endedAt: number | null, now: number): string {
-	const seconds = ((endedAt ?? now) - startedAt) / 1000;
+	// The PC's clock may run a moment ahead of the server's.
+	const seconds = Math.max(0, (endedAt ?? now) - startedAt) / 1000;
 	return endedAt === null ? duration(seconds) : `took ${duration(seconds)}`;
 }
 
-/** "Orchestrator", "Worker", "Chat", "Subagent", "Antigravity". */
+/** "Orchestrator", "Worker", "Chat", "Subagent", "Antigravity", "Codex". */
 export function nodeKind(node: Pick<MirrorAgentNode, "kind" | "role">): string {
 	return node.kind === "chat" && node.role ? ROLE[node.role] : KIND[node.kind];
 }
@@ -69,10 +70,10 @@ function row(node: MirrorAgentNode, now: number): AgentRow {
 		depth: node.depth,
 		title: node.title || kind,
 		kind,
-		model: friendlyModel(node.model, node.agent ?? (node.kind === "antigravity" ? "agy" : undefined)),
+		model: friendlyModel(node.model, node.agent ?? (node.kind === "antigravity" ? "agy" : node.kind === "codex" ? "codex" : undefined)),
 		tone: nodeTone(node.status, node.waiting),
 		status: node.waiting ? "Needs you" : NODE_STATUS[node.status],
-		time: elapsed(node.startedAt, node.endedAt, now),
+		time: elapsed(node.startedAt, node.endedAt !== null && node.durationMs !== undefined ? node.startedAt + node.durationMs : node.endedAt, now),
 		current: node.current,
 		chatId: node.chatId,
 		waiting: node.waiting,

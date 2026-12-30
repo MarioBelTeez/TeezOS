@@ -238,7 +238,7 @@ export class MirrorHub {
 			added.add(node.id);
 			const isChat = node.kind === "chat" && chatId !== null;
 			const chat = isChat ? this.#chats.get(chatId) : undefined;
-			const agent: MirrorAgent = chat?.info.agent ?? (node.kind === "antigravity" ? "agy" : (parent?.agent ?? "claude"));
+			const agent: MirrorAgent = chat?.info.agent ?? (node.kind === "antigravity" ? "agy" : node.kind === "codex" ? "codex" : (parent?.agent ?? "claude"));
 			const model = chat ? this.#modelOf(chat) : node.model || (node.kind === "subagent" ? (parent?.model ?? "") : "");
 			nodes.push({
 				id: node.id,
@@ -249,6 +249,7 @@ export class MirrorHub {
 				status: node.status,
 				startedAt: node.startedAt,
 				endedAt: node.endedAt,
+				...(node.durationMs !== undefined ? { durationMs: node.durationMs } : {}),
 				current: node.current.slice(0, MIRROR_AGENT_STEP_CHARS),
 				depth: Math.min(depth, MAX_AGENT_DEPTH),
 				chatId,

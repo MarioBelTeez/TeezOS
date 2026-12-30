@@ -180,6 +180,26 @@ describe("reduceChat", () => {
 		expect(chat.cards[1]).toMatchObject({ kind: "cancelled" });
 	});
 
+	test("Stop keeps the chat working while Claude answers a message queued behind the stopped one", () => {
+		const stop = { kind: "turn-cancelled" as const, sessionId: "s", durationMs: 10 };
+		const two = addUserMessage(addUserMessage(EMPTY_CHAT, "a"), "b");
+		const next = reduceChat(two, { ...stop, goesOn: true });
+		expect(next).toMatchObject({ running: true, pending: 1 });
+		expect(reduceChat(next, { kind: "session-state", sessionId: "s", state: "idle" })).toMatchObject({ running: false, pending: 0 });
+		// Nothing was queued, or the agent drops what was.
+		expect(reduceChat(addUserMessage(EMPTY_CHAT, "a"), { ...stop, goesOn: true })).toMatchObject({ running: false, pending: 0 });
+		expect(reduceChat(two, stop)).toMatchObject({ running: false, pending: 0 });
+	});
+
+	test("an agent that is gone answers nothing that was queued; a turn that failed is only one", () => {
+		const three = ["a", "b", "c"].reduce((chat, text) => addUserMessage(chat, text), EMPTY_CHAT);
+		const stopped = reduceChat(three, { kind: "turn-cancelled", sessionId: "s", durationMs: 10, goesOn: true });
+		for (const reason of ["claude-exit", "sdk-error"]) {
+			expect(reduceChat(stopped, { kind: "run-error", sessionId: "s", reason, message: "" })).toMatchObject({ running: false, pending: 0 });
+		}
+		expect(reduceChat(three, { kind: "run-error", sessionId: "s", reason: "error_during_execution", message: "" })).toMatchObject({ running: true, pending: 2 });
+	});
+
 	test("cost: each turn is the difference between the session's running totals", () => {
 		const turn = (costUsd: number) => ({ kind: "turn-end" as const, sessionId: "s", ok: true as const, text: "", durationMs: 1, numTurns: 1, costUsd, context: null });
 		let chat = addUserMessage(EMPTY_CHAT, "a");

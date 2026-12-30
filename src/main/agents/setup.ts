@@ -183,7 +183,72 @@ async function checkAgy(): Promise<ProviderState> {
 }
 
 export async function readProviderStatuses(): Promise<ProviderState[]> {
+	if (process.platform === "win32" && (!locateClaude() || !locateCodex() || !locateAgy())) {
+		await refreshWindowsPath();
+	}
 	return Promise.all([checkClaude(), checkCodex(), checkAgy()]);
+}
+
+/**
+ * Finds `npm` or `npx` on PATH or in standard Node.js install folders (so a fresh
+ * Node.js install is found even when the parent shell's PATH predates it).
+ */
+export function resolveNodeBin(
+	tool: "npm" | "npx",
+	platform: NodeJS.Platform,
+	env: Readonly<Record<string, string | undefined>>,
+	home: string,
+	isFileFn: (file: string) => boolean,
+): { readonly cmd: string; readonly dir: string } | null {
+	const win = platform === "win32";
+	const joiner = win ? path.win32 : path.posix;
+	const sep = win ? ";" : ":";
+	const cmd = win ? `${tool}.cmd` : tool;
+	const pathDirs = (env["PATH"] ?? env["Path"] ?? "").split(sep).map((d) => d.trim()).filter(Boolean);
+	const fallbackDirs = win
+		? [
+				env["ProgramFiles"] ? joiner.join(env["ProgramFiles"], "nodejs") : "",
+				"C:\\Program Files\\nodejs",
+				env["ProgramFiles(x86)"] ? joiner.join(env["ProgramFiles(x86)"], "nodejs") : "",
+				env["LOCALAPPDATA"] ? joiner.join(env["LOCALAPPDATA"], "Programs", "nodejs") : joiner.join(home, "AppData", "Local", "Programs", "nodejs"),
+				env["NVM_SYMLINK"] ?? "",
+			].filter(Boolean)
+		: [
+				"/opt/homebrew/bin",
+				"/usr/local/bin",
+				"/usr/bin",
+				joiner.join(home, ".volta", "bin"),
+				joiner.join(home, ".local", "bin"),
+			];
+
+	for (const dir of [...pathDirs, ...fallbackDirs]) {
+		if (isFileFn(joiner.join(dir, cmd))) return { cmd, dir };
+	}
+	return null;
+}
+
+async function ensureNodeTool(tool: "npm" | "npx"): Promise<{ readonly ok: true; readonly cmd: string } | { readonly ok: false; readonly error: string }> {
+	const win = process.platform === "win32";
+	if (win) await refreshWindowsPath();
+	let found = resolveNodeBin(tool, process.platform, process.env, homedir(), isFile);
+	if (!found && win) {
+		await wingetInstall("OpenJS.NodeJS.LTS");
+		found = resolveNodeBin(tool, process.platform, process.env, homedir(), isFile);
+	}
+	if (!found) {
+		void shell.openExternal("https://nodejs.org");
+		return {
+			ok: false,
+			error: "Node.js is required to install this CLI. Install Node.js LTS from nodejs.org, then click One-Click Install again.",
+		};
+	}
+	if (win) {
+		const npmBin = path.win32.join(homedir(), "AppData", "Roaming", "npm");
+		process.env["PATH"] = mergeWindowsPath(process.env["PATH"] ?? "", `${found.dir};${npmBin}`);
+	} else if (!(process.env["PATH"] ?? "").split(":").includes(found.dir)) {
+		process.env["PATH"] = [found.dir, process.env["PATH"] ?? ""].filter(Boolean).join(":");
+	}
+	return { ok: true, cmd: found.cmd };
 }
 
 function runBrowserAuth(command: string, args: readonly string[]): Promise<LoginResult> {
@@ -242,6 +307,10 @@ function runBrowserAuth(command: string, args: readonly string[]): Promise<Login
 }
 
 export async function loginProvider(id: ProviderId): Promise<LoginResult> {
+	if (process.platform === "win32") {
+		const missing = id === "claude" ? !locateClaude() : id === "codex" ? !locateCodex() : !locateAgy();
+		if (missing) await refreshWindowsPath();
+	}
 	if (id === "claude") {
 		const claudePath = locateClaude();
 		if (!claudePath) return { ok: false, error: "Claude Code is not installed yet." };
@@ -262,14 +331,15 @@ export async function installProvider(id: ProviderId): Promise<InstallResult> {
 		await shell.openExternal("https://antigravity.google");
 		return { ok: true };
 	}
+	const nodeTool = await ensureNodeTool("npm");
+	if (!nodeTool.ok) return nodeTool;
 	const pkg = id === "claude" ? "@anthropic-ai/claude-code" : "@openai/codex@0.166";
-	const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
-	return new Promise((resolve) => {
+	const res = await new Promise<InstallResult>((resolve) => {
 		execFile(
-			npmCmd,
+			nodeTool.cmd,
 			["install", "-g", pkg],
 			{ windowsHide: true, timeout: INSTALL_TIMEOUT_MS, shell: process.platform === "win32" },
-			(error, _stdout, stderr) => {
+			(error, stdout, stderr) => {
 				if (!error) {
 					resolve({ ok: true });
 					return;
@@ -277,13 +347,15 @@ export async function installProvider(id: ProviderId): Promise<InstallResult> {
 				const msg = String(stderr || error.message);
 				if (/not recognized|ENOENT/i.test(msg)) {
 					void shell.openExternal("https://nodejs.org");
-					resolve({ ok: false, error: "Node.js is required to install this CLI. Opened nodejs.org in your browser." });
+					resolve({ ok: false, error: "Node.js is required to install this CLI. Install Node.js LTS from nodejs.org, then click One-Click Install again." });
 					return;
 				}
-				resolve({ ok: false, error: msg.trim().split(/\r?\n/).slice(-3).join(" ") || "Install failed." });
+				resolve({ ok: false, error: describeCommandError(error, String(stdout), String(stderr), INSTALL_TIMEOUT_MS) || "Install failed." });
 			},
 		);
 	});
+	if (res.ok && process.platform === "win32") await refreshWindowsPath();
+	return res;
 }
 
 function hasBinary(name: string): Promise<boolean> {
@@ -313,10 +385,11 @@ export async function readExtrasStatus(): Promise<ExtrasStatus> {
 export const ECC_INSTALL_ARGS = ["-y", "ecc-universal@2.2.3", "install", "--target", "claude", "--profile", "developer", "--no-hooks"] as const;
 
 export async function installEcc(): Promise<InstallResult> {
-	const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
+	const nodeTool = await ensureNodeTool("npx");
+	if (!nodeTool.ok) return nodeTool;
 	return new Promise((resolve) => {
 		execFile(
-			npxCmd,
+			nodeTool.cmd,
 			[...ECC_INSTALL_ARGS],
 			{ windowsHide: true, timeout: INSTALL_TIMEOUT_MS, shell: process.platform === "win32" },
 			(error, stdout, stderr) => {
@@ -327,7 +400,7 @@ export async function installEcc(): Promise<InstallResult> {
 				const msg = String(stderr || error.message);
 				if (/not recognized|ENOENT/i.test(msg)) {
 					void shell.openExternal("https://nodejs.org");
-					resolve({ ok: false, error: "Node.js is required to install ECC. Opened nodejs.org in your browser." });
+					resolve({ ok: false, error: "Node.js is required to install ECC. Install Node.js LTS from nodejs.org, then try again." });
 					return;
 				}
 				resolve({ ok: false, error: `ECC: ${describeCommandError(error, String(stdout), String(stderr), INSTALL_TIMEOUT_MS)}` });

@@ -9,7 +9,7 @@ import { safeMarkdownUrl } from "../../shared/safe-url.ts";
 import { AlertTriangle, Check, CircleDot, Copy, Loader2, ShieldAlert, X } from "lucide-react";
 import type { Card, ToolStep } from "./reduce.ts";
 import { summarize } from "./summarize.ts";
-import { needsLogin } from "./agent-options.ts";
+import { needsLogin, needsSetup } from "./agent-options.ts";
 import { browserEnabled, openInBrowser } from "../browser/open.ts";
 import { parseQuestionInput, QuestionCard } from "./QuestionCard.tsx";
 import { isBlankAnswers } from "../../shared/questions.ts";
@@ -183,6 +183,8 @@ export type CardActions = {
 	readonly onOpenFile: (path: string) => void;
 	readonly onRetry: () => void;
 	readonly onLogin: () => void;
+	/** Opens AI setup (Settings → Chat → AI connections) when an AI CLI is missing or unsupported. */
+	readonly onSetup?: () => void;
 	/** The login button's text, when it does something else (a local or API model has no login). */
 	readonly loginLabel?: string;
 	readonly onSend?: (text: string) => void;
@@ -365,11 +367,11 @@ export const CardView = memo(function CardView({
 
 /** What an error means and what to do, rather than just its code. */
 const HELP: Readonly<Record<string, string>> = {
-	"claude-not-found": "Claude Code is not installed yet. Open Settings → Setup & Tutorial to install it in one click.",
-	"agy-not-found": "Antigravity was not found. Install it from antigravity.google, then reopen TeezOS.",
-	"codex-not-found": "ChatGPT Codex is not installed yet. Open Settings → Setup & Tutorial to install it in one click.",
+	"claude-not-found": "Claude Code is not installed yet. Click Set up AI below (or open Settings → Chat → AI connections) to install it in one click.",
+	"agy-not-found": "Antigravity was not found. Click Set up AI below (or open Settings → Chat → AI connections) to download it, then click Retry.",
+	"codex-not-found": "ChatGPT Codex is not installed yet. Click Set up AI below (or open Settings → Chat → AI connections) to install it in one click.",
 	"codex-logged-out": "ChatGPT Codex is signed out. Click Sign in below to connect your ChatGPT account in your browser.",
-	"codex-unsupported": "This Codex version isn't supported yet. TeezOS works with Codex 0.166.x — update TeezOS or reinstall from Setup.",
+	"codex-unsupported": "This Codex version isn't supported yet. TeezOS works with Codex 0.166.x — click Set up AI below to install the supported version.",
 	"codex-start": "Codex couldn't start this chat. Click Sign in below if you haven't connected your ChatGPT account yet, then retry.",
 	"codex-exited": "Codex stopped unexpectedly. Send your message again to continue the same conversation.",
 	authentication_failed: "Claude is signed out. Click Sign in below to connect your Claude account in your browser.",
@@ -390,7 +392,8 @@ function ErrorCard({
 }): React.JSX.Element {
 	const help = HELP[reason] ?? Object.entries(HELP).find(([key]) => text.includes(key))?.[1];
 	const login = needsLogin(reason, text);
-	const canRetry = reason !== "agy-denied" && reason !== "claude-not-found" && reason !== "agy-not-found";
+	const setup = needsSetup(reason) && Boolean(actions.onSetup);
+	const canRetry = reason !== "agy-denied";
 	return (
 		<div className="cut-corner bg-red/10 px-3 py-2 text-[length:var(--chat-text)] ring-1 ring-red/40">
 			<p className="flex items-center gap-2 font-condensed text-xs uppercase tracking-wider text-red">
@@ -400,8 +403,13 @@ function ErrorCard({
 			{help && !(login && actions.loginLabel) ? <p className="mt-1">{help}</p> : null}
 			<pre className="mt-1 max-h-40 overflow-auto font-mono text-[length:var(--chat-code)] whitespace-pre-wrap text-muted">{text}</pre>
 			<div className="mt-2 flex gap-2">
+				{setup ? (
+					<button type="button" onClick={actions.onSetup} className="cut-corner bg-red px-3 py-0.5 font-condensed text-[11px] uppercase tracking-wider text-on-red">
+						Set up AI
+					</button>
+				) : null}
 				{login ? (
-					<button type="button" onClick={actions.onLogin} className="cut-corner bg-red px-3 py-0.5 font-condensed text-[11px] uppercase tracking-wider">
+					<button type="button" onClick={actions.onLogin} className="cut-corner bg-red px-3 py-0.5 font-condensed text-[11px] uppercase tracking-wider text-on-red">
 						{actions.loginLabel ?? "Log in"}
 					</button>
 				) : null}

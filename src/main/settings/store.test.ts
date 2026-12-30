@@ -242,4 +242,21 @@ describe("SettingsStore", () => {
 		expect(store.get().workspaces.map((w) => w.id)).toEqual([a.id]);
 		expect(store.get().activeWorkspaceId).toBe(a.id);
 	});
+
+	test("normalizes sound pack, startup boot signature, and volume bounds", () => {
+		const defaults = normalizeSettings({});
+		expect(defaults.layout.soundPack).toBe("mechanical");
+		expect(defaults.layout.bootSound).toBe("slash");
+		expect(defaults.layout.soundVolume).toBe(65);
+
+		const custom = normalizeSettings({ layout: { soundPack: "arcade", bootSound: "relay", soundVolume: 140 } });
+		expect(custom.layout.soundPack).toBe("arcade");
+		expect(custom.layout.bootSound).toBe("relay");
+		expect(custom.layout.soundVolume).toBe(100);
+
+		const bad = normalizeSettings({ layout: { soundPack: "beep", bootSound: "chime", soundVolume: -20 } });
+		expect(bad.layout.soundPack).toBe("mechanical");
+		expect(bad.layout.bootSound).toBe("slash");
+		expect(bad.layout.soundVolume).toBe(0);
+	});
 });

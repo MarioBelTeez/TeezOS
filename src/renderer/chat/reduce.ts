@@ -61,6 +61,8 @@ export type ChatView = {
 	readonly running: boolean;
 	readonly sessionId: string;
 	readonly sessionModel: string;
+	/** The level its agent says it thinks at ("" for none); null while it has not said, or since another was picked. */
+	readonly reportedEffort: string | null;
 	/** The assistant card receiving deltas, if a reply is streaming. */
 	readonly streamingId: string | null;
 	readonly nextId: number;
@@ -90,6 +92,7 @@ export const EMPTY_CHAT: ChatView = {
 	running: false,
 	sessionId: "",
 	sessionModel: "",
+	reportedEffort: null,
 	streamingId: null,
 	nextId: 1,
 	totalCostUsd: 0,
@@ -252,6 +255,10 @@ export function reduceChat(chat: ChatView, event: UiEvent): ChatView {
 				slashCommands: event.slashCommands.length > 0 ? event.slashCommands : chat.slashCommands,
 			};
 
+		// A subagent's is for the Agents tree only.
+		case "agent-effort":
+			return event.parentToolUseId === null && chat.reportedEffort !== event.effort ? { ...chat, reportedEffort: event.effort } : chat;
+
 		case "text-delta": {
 			const streaming = chat.streamingId;
 			if (streaming) {
@@ -321,7 +328,7 @@ export function reduceChat(chat: ChatView, event: UiEvent): ChatView {
 			// Not the answer to the user: it reads as the Agent card's running
 			// commentary instead.
 			const owner = ownerOf(chat.cards, event.parentToolUseId);
-			if (owner < 0) return chat;
+			if (owner < 0 || !event.text) return chat;
 			return updateCard(chat, owner, (card) =>
 				card.kind === "tool" ? { ...card, summary: card.summary ? `${card.summary}\n\n${event.text}` : event.text } : card,
 			);
@@ -358,15 +365,18 @@ export function reduceChat(chat: ChatView, event: UiEvent): ChatView {
 			}
 			return chat.running ? chat : { ...chat, running: true, pending: Math.max(1, chat.pending) };
 
-		case "turn-cancelled":
-			// Stop interrupts the turn and drops anything queued behind it.
+		case "turn-cancelled": {
+			// Stop interrupts the turn. What was queued behind it is dropped, but for Claude, which answers that next.
+			const pending = event.goesOn ? Math.max(0, chat.pending - 1) : 0;
 			return withCard(
-				{ ...chat, cards: expireApprovals(chat.cards), running: false, pending: 0, streamingId: null },
+				{ ...chat, cards: expireApprovals(chat.cards), running: pending > 0, pending, streamingId: null },
 				(id) => ({ id, kind: "cancelled", durationMs: event.durationMs }),
 			);
+		}
 
 		case "run-error": {
-			const pending = event.reason === "chat-closed" ? 0 : Math.max(0, chat.pending - 1);
+			// With the agent gone, nothing that was queued is answered.
+			const pending = ["chat-closed", "claude-exit", "sdk-error"].includes(event.reason) ? 0 : Math.max(0, chat.pending - 1);
 			// A message refused at the bridge never reached the agent: whatever turn
 			// is running (and any approval it waits on) is untouched.
 			if (event.reason === "bad-image") {

@@ -83,6 +83,7 @@ function npmGlobalCandidates(deps: LocateDeps): readonly string[] {
 				...PACKAGE_SUBPATH,
 				exe,
 			),
+			joinFor(deps.platform, deps.home, ".local", "bin", exe),
 		];
 	}
 
@@ -91,6 +92,8 @@ function npmGlobalCandidates(deps: LocateDeps): readonly string[] {
 		joinFor(deps.platform, "/usr/local/lib", ...PACKAGE_SUBPATH, exe),
 		joinFor(deps.platform, "/usr/lib", ...PACKAGE_SUBPATH, exe),
 		joinFor(deps.platform, deps.home, ".local/lib", ...PACKAGE_SUBPATH, exe),
+		joinFor(deps.platform, deps.home, ".local", "bin", exe),
+		joinFor(deps.platform, "/opt/homebrew/bin", exe),
 	];
 }
 

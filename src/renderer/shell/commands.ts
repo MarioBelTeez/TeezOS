@@ -70,6 +70,15 @@ export function buildCommands(): Command[] {
 			return { id: `view.${v}`, label: `Show ${meta.label.split(" — ")[0] ?? meta.label}`, keys: meta.key, run: () => showView(v) };
 		}),
 		{ id: "view.settings", label: "Open Settings", keys: "Ctrl+,", run: () => useUi.getState().setView("settings") },
+		{ id: "setup.ai", label: "Setup: Connect AI (install Claude, Codex or Antigravity)", run: () => useUi.getState().openSettings("chat") },
+		{
+			id: "setup.onboarding",
+			label: "Setup: Open setup & tutorial",
+			run: () => {
+				useUi.getState().setView("desk");
+				useUi.getState().setDialog("onboarding");
+			},
+		},
 		{ id: "help.whats-new", label: "What's new in TeezOS", run: () => void import("./WhatsNew.tsx").then((m) => m.openWhatsNew()) },
 		{ id: "layout.terminal", label: "Toggle terminal", keys: "Ctrl+`", run: () => togglePanel("terminal") },
 		{ id: "layout.chat", label: "Toggle chat", keys: "Ctrl+J", run: () => togglePanel("chat") },

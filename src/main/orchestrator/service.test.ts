@@ -209,6 +209,9 @@ describe("Orchestrator", () => {
 		// Second list without changes: compact one-liner.
 		const second = orchestrator.list("lead");
 		expect(second[0]?.compact).toBe(true);
+		// An agent it started still works: no news from the worker itself.
+		orchestrator.event("chat-2", { kind: "agent-run-step", sessionId: "s", runId: "r", step: { type: "says", text: "hi" } });
+		expect(orchestrator.list("lead")[0]?.compact).toBe(true);
 		// Closed worker reported once, then dropped.
 		orchestrator.closed("chat-2");
 		expect(orchestrator.list("lead")).toMatchObject([{ id: "w1", state: "closed" }]);

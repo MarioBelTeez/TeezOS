@@ -151,6 +151,8 @@ export class Orchestrator {
 
 	/** Every chat event, so workers' states stay current. */
 	event(chatId: string, event: MirrorEvent): void {
+		// What an agent the worker started does is not news from the worker: its reply is the same.
+		if (event.kind === "agent-run" || event.kind === "agent-run-step" || event.kind === "agent-effort") return;
 		const worker = this.#workers.get(chatId);
 		if (!worker || worker.closed) return;
 		worker.view = foldMirror(worker.view, event);

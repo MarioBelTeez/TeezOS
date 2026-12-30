@@ -70,6 +70,8 @@ type Entry = { readonly options: ChatOptions; readonly session: AgentSession; re
 
 export class ChatRegistry {
 	readonly #chats = new Map<string, Entry>();
+	/** Chats that could not start when opened (e.g. CLI not installed yet); retried on send once installed. */
+	readonly #unstarted = new Map<string, ChatOptions>();
 	readonly #closeListeners = new Set<(chatId: string) => void>();
 	#activity = 0;
 
@@ -90,6 +92,7 @@ export class ChatRegistry {
 			onApproval: (request) => this.emit.approval({ chatId, request }),
 		});
 		if ("error" in made) {
+			this.#unstarted.set(chatId, options);
 			this.emit.event({
 				chatId,
 				event: { kind: "run-error", sessionId: "", reason: made.reason, message: made.error },
@@ -105,13 +108,31 @@ export class ChatRegistry {
 	}
 
 	options(chatId: string): ChatOptions | undefined {
-		return this.#chats.get(chatId)?.options;
+		return this.#chats.get(chatId)?.options ?? this.#unstarted.get(chatId);
 	}
 
 	send(chatId: string, text: string, images: readonly ChatImage[] = []): boolean {
-		const entry = this.#chats.get(chatId);
-		if (!entry) return false;
-		this.#chats.set(chatId, { ...entry, active: (this.#activity += 1) });
+		let entry = this.#chats.get(chatId);
+		if (!entry) {
+			const pending = this.#unstarted.get(chatId);
+			if (!pending) return false;
+			const made = this.factory(pending, {
+				onEvent: (event) => this.emit.event({ chatId, event }),
+				onApproval: (request) => this.emit.approval({ chatId, request }),
+			});
+			if ("error" in made) {
+				this.emit.event({
+					chatId,
+					event: { kind: "run-error", sessionId: "", reason: made.reason, message: made.error },
+				});
+				return true;
+			}
+			this.#unstarted.delete(chatId);
+			entry = { options: pending, session: made, active: (this.#activity += 1) };
+			this.#chats.set(chatId, entry);
+		} else {
+			this.#chats.set(chatId, { ...entry, active: (this.#activity += 1) });
+		}
 		entry.session.send(text, images);
 		return true;
 	}
@@ -127,7 +148,11 @@ export class ChatRegistry {
 	/** The chat's options follow the switch, so anything reading them later (a /btw) sees the model in use. */
 	async setModel(chatId: string, model: string): Promise<void> {
 		const entry = this.#chats.get(chatId);
-		if (!entry) return;
+		if (!entry) {
+			const pending = this.#unstarted.get(chatId);
+			if (pending) this.#unstarted.set(chatId, { ...pending, model });
+			return;
+		}
 		await entry.session.setModel(model);
 		const current = this.#chats.get(chatId);
 		if (current) this.#chats.set(chatId, { ...current, options: { ...current.options, model } });
@@ -141,7 +166,11 @@ export class ChatRegistry {
 
 	async setEffort(chatId: string, effort: string): Promise<void> {
 		const entry = this.#chats.get(chatId);
-		if (!entry) return;
+		if (!entry) {
+			const pending = this.#unstarted.get(chatId);
+			if (pending) this.#unstarted.set(chatId, { ...pending, effort });
+			return;
+		}
 		await entry.session.setEffort(effort);
 		const current = this.#chats.get(chatId);
 		if (current) this.#chats.set(chatId, { ...current, options: { ...current.options, effort } });
@@ -149,7 +178,11 @@ export class ChatRegistry {
 
 	async setPermissionMode(chatId: string, mode: string): Promise<void> {
 		const entry = this.#chats.get(chatId);
-		if (!entry) return;
+		if (!entry) {
+			const pending = this.#unstarted.get(chatId);
+			if (pending) this.#unstarted.set(chatId, { ...pending, permission: mode });
+			return;
+		}
 		await entry.session.setPermissionMode(mode);
 		const current = this.#chats.get(chatId);
 		if (current) this.#chats.set(chatId, { ...current, options: { ...current.options, permission: mode } });
@@ -179,7 +212,12 @@ export class ChatRegistry {
 
 	close(chatId: string): void {
 		const entry = this.#chats.get(chatId);
-		if (!entry) return;
+		if (!entry) {
+			if (this.#unstarted.delete(chatId)) {
+				for (const listener of this.#closeListeners) listener(chatId);
+			}
+			return;
+		}
 		this.#chats.delete(chatId);
 		entry.session.dispose();
 		for (const listener of this.#closeListeners) listener(chatId);
@@ -189,9 +227,12 @@ export class ChatRegistry {
 		for (const [chatId, entry] of this.#chats) {
 			if (entry.options.workspaceId === workspaceId) this.close(chatId);
 		}
+		for (const [chatId, pending] of this.#unstarted) {
+			if (pending.workspaceId === workspaceId) this.close(chatId);
+		}
 	}
 
 	disposeAll(): void {
-		for (const chatId of [...this.#chats.keys()]) this.close(chatId);
+		for (const chatId of [...this.#chats.keys(), ...this.#unstarted.keys()]) this.close(chatId);
 	}
 }

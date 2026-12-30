@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Check, Download, ExternalLink, RefreshCw } from "lucide-react";
 import type { ExtrasStatus, ProviderId, ProviderState } from "../../main/agents/setup.ts";
+import { useAgents } from "../state/agents.ts";
 import { useUi } from "../state/ui.ts";
 import type { GhStatus } from "../../shared/github-cli.ts";
 import { GitHubCliRow } from "./GitHubCliRow.tsx";
@@ -58,11 +59,14 @@ export function ProviderSetupList({
 	}, []);
 
 	useEffect(() => {
-		// Back from the browser after signing in: the main process has already re-asked gh.
-		const onFocus = (): void => void refreshGh(false);
+		// Back from the browser after signing in or installing Node.js / Antigravity: re-check providers & gh.
+		const onFocus = (): void => {
+			void refreshGh(false);
+			if (busyId === null) void window.teez.agents.setupStatus().then(setProviders);
+		};
 		window.addEventListener("focus", onFocus);
 		return () => window.removeEventListener("focus", onFocus);
-	}, [refreshGh]);
+	}, [refreshGh, busyId]);
 
 	const handleInstallGh = async (): Promise<void> => {
 		setGhBusy("install");
@@ -112,6 +116,7 @@ export function ProviderSetupList({
 				toast("Opened antigravity.google — install it, then click Refresh.", "info");
 			} else {
 				toast("Installed! Now click Sign in with Browser.", "success");
+				void useAgents.getState().load();
 			}
 			await refresh();
 		} finally {
@@ -126,6 +131,7 @@ export function ProviderSetupList({
 			const res = await window.teez.agents.login(id);
 			if (res.ok) {
 				toast("Connected!", "success");
+				void useAgents.getState().load();
 				onConnected?.();
 			} else {
 				setError(res.error ?? "Sign-in did not complete.");

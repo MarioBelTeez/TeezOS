@@ -36,6 +36,17 @@ it("keeps the centre and the existing workers on their sides as one joins", () =
 	expect(pixelSteps(800, 1.5)).toEqual([3, 2]);
 });
 
+it("takes the small names when the large ones do not fit, and scrolls only when neither does", () => {
+	// Between the two widths a scrollbar used to come and go, and the whole map with it.
+	for (const width of [559, 570]) {
+		const fit = fitTeam(team(3), width, 360, 360, 1.5, null);
+		expect(fit.labels.compact).toBe(true);
+		expect(fit.arrangement.height * fit.unit).toBeLessThanOrEqual(360);
+	}
+	expect(fitTeam(team(3), 570, 800, 800, 1.5, null).labels.compact).toBe(false);
+	expect(fitTeam(team(3), 570, 100, 100, 1.5, null).labels.compact).toBe(false);
+});
+
 it("bows opposite ways, lands exactly and bounds long flights", () => {
 	const a = { x: 0, y: 20 };
 	const b = { x: 100, y: 20 };

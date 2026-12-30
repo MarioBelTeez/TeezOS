@@ -52,6 +52,30 @@ describe("agent tree", () => {
 		expect(visibleRoots(t, 1000)).toHaveLength(1);
 		expect(visibleRoots(t, 31 * 60_000)).toHaveLength(0);
 	});
+	test("an agent that Stop ended with an error first is cancelled; one that failed before is not", () => {
+		const agy = (id: string) => ({ kind: "tool-start", sessionId: "s", toolUseId: id, name: "Bash", input: { command: 'agy -p "x"' }, parentToolUseId: null }) as const;
+		const end = (id: string) => ({ kind: "tool-end", sessionId: "s", toolUseId: id, isError: true, content: "", parentToolUseId: null }) as const;
+		const stop = { kind: "turn-cancelled", sessionId: "s", durationMs: 1 } as const;
+		let t = applyChatEvent(EMPTY_TREE, meta, agy("early"), 1000);
+		t = applyChatEvent(t, meta, end("early"), 2000);
+		t = applyChatEvent(t, meta, agy("late"), 3000);
+		t = applyChatEvent(t, meta, end("late"), 9000);
+		expect(t.nodes["tool:late"]?.status).toBe("failed");
+		t = applyChatEvent(t, meta, stop, 9100);
+		expect(["early", "late"].map((id) => t.nodes[`tool:${id}`])).toMatchObject([{ status: "failed", endedAt: 2000 }, { status: "cancelled", endedAt: 9000 }]);
+		// A failure of an earlier turn stays one, however soon the next is stopped.
+		t = applyChatEvent(EMPTY_TREE, meta, agy("before"), 1000);
+		t = applyChatEvent(t, meta, end("before"), 1100);
+		t = applyChatEvent(t, meta, { kind: "turn-end", sessionId: "s", ok: true, text: "", durationMs: 1, numTurns: 1, costUsd: 0, context: null }, 1200);
+		t = applyChatEvent(t, meta, { kind: "text-delta", sessionId: "s", text: "a" }, 1300);
+		expect(applyChatEvent(t, meta, stop, 1400).nodes["tool:before"]?.status).toBe("failed");
+		// Nor does it change when the next turn is stopped before it did anything.
+		t = applyChatEvent(EMPTY_TREE, meta, agy("before"), 1000);
+		t = applyChatEvent(t, meta, end("before"), 1100);
+		t = applyChatEvent(t, meta, { kind: "turn-end", sessionId: "s", ok: true, text: "", durationMs: 1, numTurns: 1, costUsd: 0, context: null }, 1200);
+		expect(applyChatEvent(t, meta, stop, 1400).nodes["tool:before"]?.status).toBe("failed");
+	});
+
 	test("Antigravity invoke_subagent nests with Role/model, survives parent turn-end, logs steps, and closes on tool-end or cancel", () => {
 		const agyMeta = { chatId: "a1", title: "Agy chat", agent: "agy" as const, model: "gemini-4-neon-high" };
 		const turnEnd = { kind: "turn-end", sessionId: "s", ok: true, text: "", durationMs: 1, numTurns: 1, costUsd: 0, context: null } as const;

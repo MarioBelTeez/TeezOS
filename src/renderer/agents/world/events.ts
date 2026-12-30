@@ -33,7 +33,7 @@ export type WorldEvent =
 
 const SAYS = "says: ";
 /** The tree writes one of these into the parent's log for every agent it starts; the new agent itself shows that. */
-const DELEGATION = /^(?:Agent|Task|invoke_subagent|Antigravity): /;
+const DELEGATION = /^(?:Agent|Task|invoke_subagent|Antigravity|Codex): /;
 /** A step that wrote an image file, or made one. Shell commands are left out: their text does not say what came of them. */
 const MADE_PICTURE = /^(?:(?:Write|Edit|MultiEdit|write_to_file|replace_file_content): .*\.(?:png|jpe?g|webp|gif|svg|avif|bmp|ico)$|generate_image\b)/i;
 /** A chat that starts a turn this soon after a result came in is working with that result. */

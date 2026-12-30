@@ -37,6 +37,13 @@ export const AGENT_STYLE: Readonly<Record<AgentKind, { readonly title: string; r
 /** An error that a login fixes: Claude Code logged out, or Codex not logged in or unable to start. */
 const LOGIN = /authentication_failed|not logged in|please log in|login required|\/login|invalid api key|oauth/i;
 
+const NEEDS_SETUP = new Set(["claude-not-found", "codex-not-found", "agy-not-found", "codex-unsupported"]);
+
+/** Whether an error card should offer a direct button to open AI connections setup. */
+export function needsSetup(reason: string): boolean {
+	return NEEDS_SETUP.has(reason);
+}
+
 export function needsLogin(reason: string, text: string): boolean {
 	return reason === "authentication_failed" || reason === "codex-logged-out" || reason === "codex-start" || LOGIN.test(text);
 }

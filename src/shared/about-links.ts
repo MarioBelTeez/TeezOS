@@ -51,4 +51,7 @@ export const CREDITS: readonly { readonly name: string; readonly what: string; r
 	{ name: "AivisSpeech: まお", what: "Mochi's voice (©Oz Chat/Trippy, CV: ねゆたろ), ACML 1.0", url: "https://hub.aivis-project.com/aivm-models/a59cb814-0083-4369-8542-f51a29e72af7" },
 	{ name: "Mochiy Pop One", what: "Mochi's lettering, OFL 1.1", url: "https://fonts.google.com/specimen/Mochiy+Pop+One" },
 	{ name: "ONNX Runtime", what: "Runs the voice model", url: "https://onnxruntime.ai" },
+	{ name: "UI SFX", what: "Interface sound engine, MIT / CC0", url: "https://github.com/romainsimon/uisfx" },
+	{ name: "Paper Shaders", what: "Halftone & dither shaders, Apache-2.0", url: "https://github.com/paper-design/shaders" },
+	{ name: "simplex-noise", what: "Procedural surface grain, MIT", url: "https://github.com/jwagner/simplex-noise.js" },
 ];

@@ -31,7 +31,13 @@
 /** Tokens in the model's context at the last top-level call, out of its window. */
 export type ContextUse = { readonly used: number; readonly window: number };
 
-type TaskEnd = "done" | "failed" | "cancelled";
+export type TaskEnd = "done" | "failed" | "cancelled";
+
+/** One thing an agent run did: something it said, or a tool call's start and end. */
+export type AgentRunStep =
+	| { readonly type: "says"; readonly text: string }
+	| { readonly type: "tool-start"; readonly id: string; readonly name: string; readonly input: Readonly<Record<string, unknown>> }
+	| { readonly type: "tool-end"; readonly id: string; readonly isError: boolean };
 
 export type UiEvent =
 	| {
@@ -50,7 +56,10 @@ export type UiEvent =
 			readonly kind: "subagent-text";
 			readonly sessionId: string;
 			readonly parentToolUseId: string;
+			/** "" when it only tells the model. */
 			readonly text: string;
+			/** The model the subagent runs on. */
+			readonly model?: string;
 	  }
 	| {
 			readonly kind: "tool-start";
@@ -60,6 +69,8 @@ export type UiEvent =
 			readonly input: Record<string, unknown>;
 			/** The Task call whose subagent made this call; null at top level. */
 			readonly parentToolUseId: string | null;
+			/** The model that subagent runs on. */
+			readonly model?: string;
 	  }
 	| {
 			readonly kind: "tool-end";
@@ -80,6 +91,39 @@ export type UiEvent =
 			readonly state: "running" | TaskEnd;
 			readonly durationMs?: number;
 	  }
+	| {
+			/**
+			 * An agent a shell command runs (`codex exec`), as its own log tells it.
+			 * Sent whole each time it changes; only the Agents tree draws it.
+			 */
+			readonly kind: "agent-run";
+			readonly sessionId: string;
+			readonly runId: string;
+			readonly agent: "codex";
+			/** The Task call whose subagent ran the command; null when the chat did. */
+			readonly parentToolUseId: string | null;
+			readonly title: string;
+			/** "" until known. */
+			readonly model: string;
+			/** Absent until known. */
+			readonly effort?: string;
+			readonly state: "running" | TaskEnd;
+			readonly startedAt: number;
+			/** Its command works on after the turn that started it. */
+			readonly background: boolean;
+			/** The agent's own figure, once it ended. */
+			readonly durationMs?: number;
+	  }
+	| {
+			/** The level the chat, or a subagent of it, thinks at: told by the CLI, not by what was picked. "" when the model takes none. */
+			readonly kind: "agent-effort";
+			readonly sessionId: string;
+			/** The Task call whose subagent it is; null for the chat itself. */
+			readonly parentToolUseId: string | null;
+			readonly effort: string;
+	  }
+	/** `at`: when it was, by the agent's own log. `again`: told before, to a phone that may have missed it. */
+	| { readonly kind: "agent-run-step"; readonly sessionId: string; readonly runId: string; readonly step: AgentRunStep; readonly at?: number; readonly again?: true }
 	| {
 			readonly kind: "turn-end";
 			readonly sessionId: string;
@@ -112,6 +156,8 @@ export type UiEvent =
 			readonly kind: "turn-cancelled";
 			readonly sessionId: string;
 			readonly durationMs: number;
+			/** Messages queued behind the stopped one are answered next; `session-state` says when it is idle. */
+			readonly goesOn?: true;
 	  }
 	| {
 			readonly kind: "run-error";
@@ -193,6 +239,39 @@ export class EventConverter {
 	/** Calls whose task works in the background and has not ended. */
 	readonly #background = new Set<string>();
 
+	/** Calls seen without their level, and whose they are: the hook that tells it names the call only. */
+	readonly #callers = new Map<string, string | null>();
+
+	/** Levels told before their call's message came. */
+	readonly #levels = new Map<string, string>();
+
+	/** The last level told for the chat (null) and for each subagent. */
+	readonly #efforts = new Map<string | null, string>();
+
+	/** A call is about to run at this level. */
+	callEffort(toolUseId: string, level: string): UiEvent[] {
+		const caller = this.#callers.get(toolUseId);
+		if (caller === undefined) {
+			this.#levels.set(toolUseId, level);
+			return [];
+		}
+		this.#callers.delete(toolUseId);
+		return this.effort(caller, level);
+	}
+
+	/** A subagent stopped, and worked at this level. Its id is its task's. */
+	stoppedEffort(agentId: string, level: string): UiEvent[] {
+		const call = this.#taskCalls.get(agentId);
+		return call ? this.effort(call, level) : [];
+	}
+
+	/** The level of the chat (null) or of a subagent. Nothing when that was told already, unless it was asked for anew. */
+	effort(parentToolUseId: string | null, effort: string, asked = false): UiEvent[] {
+		if (!asked && this.#efforts.get(parentToolUseId) === effort) return [];
+		this.#efforts.set(parentToolUseId, effort);
+		return [{ kind: "agent-effort", sessionId: this.#sessionId, parentToolUseId, effort }];
+	}
+
 	push(message: unknown): UiEvent[] {
 		if (!isBag(message)) return [];
 
@@ -260,6 +339,7 @@ export class EventConverter {
 			return [{ kind: "task-state", sessionId, toolUseId, state: "running" }];
 		}
 		const state = taskEnd(change["status"]);
+		if (state) this.#efforts.delete(toolUseId);
 		if (!state || !this.#background.delete(toolUseId)) return [];
 		return [{ kind: "task-state", sessionId, toolUseId, state }];
 	}
@@ -323,6 +403,9 @@ export class EventConverter {
 		const content = isBag(inner) ? inner["content"] : undefined;
 		if (!Array.isArray(content)) return [];
 
+		// The call that starts a subagent rarely names its model; the subagent's own messages do.
+		const ran = parentToolUseId && isBag(inner) ? str(inner["model"]) : "";
+		const model: { readonly model?: string } = ran && ran !== "<synthetic>" ? { model: ran } : {};
 		const events: UiEvent[] = [];
 		for (const block of content) {
 			if (!isBag(block)) continue;
@@ -336,13 +419,21 @@ export class EventConverter {
 					name: str(block["name"]),
 					input: isBag(input) ? input : {},
 					parentToolUseId,
+					...model,
 				});
+				const toolUseId = str(block["id"]);
+				const level = this.#levels.get(toolUseId);
+				this.#callers.set(toolUseId, parentToolUseId);
+				if (level !== undefined) {
+					this.#levels.delete(toolUseId);
+					events.push(...this.callEffort(toolUseId, level));
+				}
 				continue;
 			}
 
 			if (block["type"] === "text" && parentToolUseId) {
 				const text = str(block["text"]);
-				if (text) events.push({ kind: "subagent-text", sessionId, parentToolUseId, text });
+				if (text) events.push({ kind: "subagent-text", sessionId, parentToolUseId, text, ...model });
 				continue;
 			}
 
@@ -352,6 +443,8 @@ export class EventConverter {
 				if (text) events.push({ kind: "text", sessionId, text });
 			}
 		}
+		// It only thought: that names its model too.
+		if (events.length === 0 && parentToolUseId && model.model) events.push({ kind: "subagent-text", sessionId, parentToolUseId, text: "", ...model });
 		return events;
 	}
 
@@ -398,11 +491,14 @@ export class EventConverter {
 		for (const block of content) {
 			if (!isBag(block) || block["type"] !== "tool_result") continue;
 			const toolUseId = str(block["tool_use_id"]);
+			// Refused before the hook, or a CLI that tells no level.
+			this.#callers.delete(toolUseId);
 			const isError = block["is_error"] === true;
 			if (launched !== null && !isError) {
 				this.#taskCall(launched, toolUseId);
 				this.#background.add(toolUseId);
 			}
+			if (!this.#background.has(toolUseId)) this.#efforts.delete(toolUseId);
 			events.push({
 				kind: "tool-end",
 				sessionId,
@@ -420,6 +516,8 @@ export class EventConverter {
 
 	#result(message: Bag, sessionId: string): UiEvent[] {
 		this.#streamedText = false;
+		// A stopped turn leaves calls that never ran.
+		for (const [id, caller] of this.#callers) if (caller === null) this.#callers.delete(id);
 		const subtype = str(message["subtype"]);
 
 		if (subtype !== "success") {
@@ -427,12 +525,13 @@ export class EventConverter {
 			// `is_error: true`, no result text. Only `terminal_reason` says it
 			// was a cancellation — and a cancel the user asked for must not be
 			// dressed up as an error.
-			if (str(message["terminal_reason"]) === "aborted_streaming") {
+			if (["aborted_streaming", "aborted_tools"].includes(str(message["terminal_reason"]))) {
 				return [
 					{
 						kind: "turn-cancelled",
 						sessionId,
 						durationMs: num(message["duration_ms"]),
+						goesOn: true,
 					},
 				];
 			}

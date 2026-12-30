@@ -368,12 +368,14 @@ export function parseMirrorUsage(raw: unknown): MirrorUsage | null {
 export type MirrorAgentNode = {
 	readonly id: string;
 	readonly parentId: string | null;
-	readonly kind: "chat" | "subagent" | "antigravity" | "automation";
+	readonly kind: "chat" | "subagent" | "antigravity" | "codex" | "automation";
 	readonly title: string;
 	readonly model: string;
 	readonly status: "running" | "done" | "failed" | "cancelled";
 	readonly startedAt: number;
 	readonly endedAt: number | null;
+	/** The agent's own figure for how long it took, when it gave one: more exact than the two times above. */
+	readonly durationMs?: number;
 	/** The latest step, one line. */
 	readonly current: string;
 	/** 0 for a root. */

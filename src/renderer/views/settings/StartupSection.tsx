@@ -47,11 +47,11 @@ export function StartupSection(): React.JSX.Element {
 					/>
 				))}
 			</div>
-			<Row label="Startup sound">
-				<Toggle value={startup.sound} label="Startup sound" onChange={(sound) => setStartup({ sound })} />
+			<Row label="Animation sound">
+				<Toggle value={startup.sound} label="Animation sound" onChange={(sound) => setStartup({ sound })} />
 			</Row>
-			<Row label="Startup volume">
-				<NumberField value={startup.volume} min={0} max={100} step={1} unit="%" label="Startup volume" onChange={(volume) => setStartup({ volume })} />
+			<Row label="Animation volume">
+				<NumberField value={startup.volume} min={0} max={100} step={1} unit="%" label="Animation volume" onChange={(volume) => setStartup({ volume })} />
 			</Row>
 		</Section>
 	);

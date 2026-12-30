@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeCommandError, ECC_INSTALL_ARGS, extractAuthUrl, mergeWindowsPath, parseClaudeAuthStatus, wingetAlreadyInstalled } from "./setup.ts";
+import { describeCommandError, ECC_INSTALL_ARGS, extractAuthUrl, mergeWindowsPath, parseClaudeAuthStatus, resolveNodeBin, wingetAlreadyInstalled } from "./setup.ts";
 
 describe("agent setup helpers", () => {
 	it("extracts an https OAuth URL from CLI output", () => {
@@ -50,5 +50,20 @@ describe("agent setup helpers", () => {
 	it("gives ECC a profile and leaves its hooks off", () => {
 		expect(ECC_INSTALL_ARGS).toContain("--profile");
 		expect(ECC_INSTALL_ARGS).toContain("--no-hooks");
+	});
+
+	it("finds npm.cmd in standard Windows Node.js folders even when startup PATH lacks it", () => {
+		const files = new Set(["c:\\program files\\nodejs\\npm.cmd"]);
+		const found = resolveNodeBin("npm", "win32", { PATH: "C:\\Windows\\System32" }, "C:\\Users\\user", (p) => files.has(p.toLowerCase()));
+		expect(found).toEqual({ cmd: "npm.cmd", dir: "C:\\Program Files\\nodejs" });
+	});
+
+	it("prefers an npm entry already on PATH and returns null when Node.js is absent", () => {
+		const files = new Set(["d:\\nvm\\nodejs\\npm.cmd"]);
+		expect(resolveNodeBin("npm", "win32", { PATH: "C:\\Windows;D:\\nvm\\nodejs" }, "C:\\Users\\user", (p) => files.has(p.toLowerCase()))).toEqual({
+			cmd: "npm.cmd",
+			dir: "D:\\nvm\\nodejs",
+		});
+		expect(resolveNodeBin("npm", "win32", { PATH: "C:\\Windows" }, "C:\\Users\\user", () => false)).toBeNull();
 	});
 });

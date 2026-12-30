@@ -323,6 +323,25 @@ describe("MirrorHub agents (the phone's Agents tab)", () => {
 		expect(nodes[0]).not.toHaveProperty("steps");
 	});
 
+	it("shows a codex exec run under its chat, on Codex, with its latest step and Codex's own figure for how long it took", () => {
+		let now = 1000;
+		const hub = new MirrorHub({ now: () => now });
+		hub.sync([snapshot("a", { model: "opus" })]);
+		const run = { kind: "agent-run", sessionId: "s", runId: "r1", agent: "codex", parentToolUseId: null, title: "Fix the tests", model: "", state: "running", startedAt: 900, background: false };
+		hub.apply([
+			ev("a", { kind: "tool-start", toolUseId: "t1", name: "Bash", input: { command: "codex exec x" } }),
+			ev("a", run),
+			ev("a", { kind: "agent-run-step", sessionId: "s", runId: "r1", step: { type: "tool-start", id: "c1", name: "Bash", input: { command: "npm test" } } }),
+		]);
+		const codex = () => hub.agents().nodes.find((n) => n.id === "run-agent:r1");
+		// No model yet: Codex's default, never the chat's own model.
+		expect(codex()).toMatchObject({ kind: "codex", agent: "codex", model: "", depth: 1, parentId: "chat:a", chatId: "a", status: "running", startedAt: 900, current: "Bash: npm test" });
+		expect(codex()).not.toHaveProperty("durationMs");
+		now = 9000;
+		hub.apply([ev("a", { ...run, model: "gpt-6.3-astra", state: "failed", durationMs: 4321 })]);
+		expect(codex()).toMatchObject({ model: "gpt-6.3-astra", status: "failed", endedAt: 9000, durationMs: 4321 });
+	});
+
 	it("ends a chat's subtree when its turn ends, when it closes, and when a sync shows it stopped", () => {
 		const hub = new MirrorHub();
 		hub.sync([snapshot("a"), snapshot("b")]);
