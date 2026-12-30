@@ -1,6 +1,6 @@
 # Startup sounds
 
-Development only. Each startup animation's sound is mixed from real recordings and a few synthesizer notes, by one recipe per animation (`genesis.py`, `reactor.py`, `singularity.py`). The recipes read their moments from the animation's own `cues.ts`. The app ships only the result, `src/renderer/startup/scenes/<name>/sound.ogg`.
+Development only. Each startup animation's sound is mixed from real recordings and a few synthesizer notes, by one recipe per animation (`genesis.py`, `reactor.py`, `singularity.py`, `mochi.py`). The recipes read their moments from the animation's own `cues.ts`. The app ships only the result, `src/renderer/startup/scenes/<name>/sound.ogg`.
 
 After changing a recipe, `desk.py` or a `cues.ts`, make the sound again, or `sounds.test.ts` fails:
 
@@ -21,3 +21,9 @@ Surge XT starts its notes a little differently every time, so a sound made on an
 All CC0 (public domain), from `https://opengameart.org/content/<name>`:
 
 `100-cc0-sfx`, `30-cc0-sfx-loops`, `50-rpg-sound-effects`, `33-metal-clang-sounds-cast-iron-pans`, `4-metal-dingsrings`, `7-mechanical-clicks-and-buzzes`, `cave-in`, `chunky-explosion`, `electricity-game-sound-pack`, `glass-break`, `impact`, `metal-impact-sounds`, `old-elevator-door`, `underwater-or-space-engine-rumble`, `wind1`
+
+For Mochi also: `18-random-video-game-sound-effects`, `3-pop-sounds`, `bell-dingschimes`, `bubble-sound-effects`, `bubbles-pop`, `pop-sounds`, `spring-sounds`. Her toy piano, bells, plucked strings and springs are calculated in the recipe.
+
+## Mochi's voice
+
+Her lines are spoken by [AivisSpeech Engine](https://github.com/Aivis-Project/AivisSpeech-Engine) 1.3.1, on this computer only, with the voice [まお](https://hub.aivis-project.com/aivm-models/a59cb814-0083-4369-8542-f51a29e72af7) (©Oz Chat/Trippy, CV: ねゆたろ). Its licence, [ACML 1.0](https://github.com/Aivis-Project/ACML), allows any use of what it says, commercial too, except harmful or misleading ones. With the engine running, `python <repo>/scripts/startup-sounds/mochi.py voices` records them into `raw/mochi-voice/`. Every recording comes out a little different, so keep the files.
