@@ -103,6 +103,8 @@ npm run package      # installers for this system in release/
 On Windows and macOS nothing is compiled: `node-pty` ships N-API prebuilds
 (`npmRebuild` is off in the electron-builder config). On Linux `npm install` compiles
 it, which needs Python 3, `make` and a C++ compiler (`build-essential` on Debian and Ubuntu).
+`.npmrc` skips the CUDA files `onnxruntime-node` would download there; npm warns that it does not
+know that setting, which is harmless.
 
 `npm run package` builds for the system it runs on: NSIS on Windows, `.dmg` and `.zip`
 (Intel and Apple silicon) on macOS, AppImage and `.deb` (x64) on Linux. On a Mac without a
