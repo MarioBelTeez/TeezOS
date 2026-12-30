@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, expect, test, vi } from "vitest";
 import type { UiEvent } from "../claude/events.ts";
@@ -177,7 +178,7 @@ describe("CodexSession", () => {
 		const { session, child, approvals } = setup({ permission: "auto-edit" });
 		session.send("edit");
 		await flush();
-		child().send({ method: "item/started", params: { item: { type: "fileChange", id: "f1", changes: [{ path: "C:\\work\\site\\notes.txt", kind: { type: "add" }, diff: "hi\n" }] } } });
+		child().send({ method: "item/started", params: { item: { type: "fileChange", id: "f1", changes: [{ path: join("C:/work/site", "notes.txt"), kind: { type: "add" }, diff: "hi\n" }] } } });
 		child().send({ id: 92, method: "item/fileChange/requestApproval", params: { itemId: "f1" } });
 		await flush();
 		expect(approvals).toEqual([]);
