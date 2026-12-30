@@ -10,6 +10,40 @@ export type ChangelogEntry = { readonly version: string; readonly date: string; 
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
 	{
+		version: "1.6.0",
+		date: "2026-12-30",
+		sections: [
+			{
+				title: "Startup animations, by smoky0y",
+				items: [
+					"Six full-screen GPU startup animations (Genesis, Overdrive, Singularity, Reactor, Resonance, and Mochi) with custom synthesized audio and instant Preview: Settings → General → Startup. Off by default, skippable with any key or click, and isolated in their own window so your workspace loads at full speed behind them.",
+				],
+			},
+			{
+				title: "Worktrees & shadow checkpoints",
+				items: [
+					"Isolated Git worktrees: run parallel chat tabs or `teezos spawn --worktree` workers in their own clean branch checkout without stepping on your main folder, then inspect diffs, merge, or remove them from Git → Worktrees (or `/worktree`).",
+					"Automatic shadow checkpoints: TeezOS snapshots your workspace before every chat turn into an isolated shadow store without touching your project's `.git` (works in non-git folders too). Roll back any turn from Git → Checkpoints, `/rollback`, or `/checkpoint`.",
+				],
+			},
+			{
+				title: "Session search, skills & System Doctor",
+				items: [
+					"Full-transcript session search: search every past Claude Code, Codex, and Antigravity conversation by content with highlighted matches in the Sessions panel, or let orchestrators recall past solutions via `teezos recall`.",
+					"Unified Skills manager: view and sync skills across Claude (`.claude/skills`) and Codex/Antigravity (`.agents/skills`) in Settings → Skills, draft reusable skills from chat with `/learn`, and inspect setup health from Settings → About → System Doctor (or `/doctor` and `teezos doctor --fix`).",
+				],
+			},
+			{
+				title: "Fixes",
+				items: [
+					"App updates on Windows now install silently without reopening the folder-picker wizard.",
+					"Chats and spawned workers show up on the Agents Live map and Tree immediately while thinking, and idle Live map cards link straight to recent runs in Tree.",
+					"Retrying a failed or stopped Antigravity message keeps any pasted screenshots attached.",
+				],
+			},
+		],
+	},
+	{
 		version: "1.5.2",
 		date: "2026-12-30",
 		sections: [

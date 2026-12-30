@@ -144,8 +144,11 @@ export class StartupWindow {
 		if (this.#closed || this.#leaving) return;
 		const step = handoverStep(this.#state);
 		if (step === "leave") this.#leave(this.#state.skipped ? FADE_MS.skip : FADE_MS.end);
-		// After a full run the last frame already is the still logo.
-		else if (step === "hold" && this.#state.skipped) this.#window.webContents.send("startup:hold");
+		else if (step === "hold") {
+			this.#limit(HOLD_LIMIT_MS, "the app took too long to load");
+			// After a full run the last frame already is the still logo.
+			if (this.#state.skipped) this.#window.webContents.send("startup:hold");
+		}
 	}
 
 	#leave(duration: number): void {

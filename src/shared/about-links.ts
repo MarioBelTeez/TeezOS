@@ -54,4 +54,6 @@ export const CREDITS: readonly { readonly name: string; readonly what: string; r
 	{ name: "UI SFX", what: "Interface sound engine, MIT / CC0", url: "https://github.com/romainsimon/uisfx" },
 	{ name: "Paper Shaders", what: "Halftone & dither shaders, Apache-2.0", url: "https://github.com/paper-design/shaders" },
 	{ name: "simplex-noise", what: "Procedural surface grain, MIT", url: "https://github.com/jwagner/simplex-noise.js" },
+	{ name: "Mochiy Pop One", what: "Mochi startup letterforms, OFL-1.1", url: "https://github.com/fontdasu/MochiyPop" },
+	{ name: "AivisSpeech (まお)", what: "Mochi startup voice cue, ACML-1.0", url: "https://github.com/Aivis-Project/ACML" },
 ];

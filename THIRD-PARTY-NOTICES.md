@@ -53,3 +53,14 @@ Halftone, dithering, and paper-grain WebGL2 shaders (`@paper-design/shaders`, `@
 ## simplex-noise (MIT)
 
 Procedural 2D/3D noise for surface textures (`simplex-noise`). https://github.com/jwagner/simplex-noise.js
+
+## Mochiy Pop One (SIL OFL-1.1)
+
+Letterform outlines in the Mochi startup scene (`src/renderer/startup/scenes/mochi/letters.ts`) come from Mochiy Pop One.
+Copyright 2021 The Mochiy Pop Project Authors (https://github.com/fontdasu/MochiyPop), FONTDASU.
+Licensed under the SIL Open Font License, Version 1.1 (https://openfontlicense.org).
+
+## AivisSpeech Voice Model "まお" (ACML-1.0)
+
+The voice cue in the Mochi startup scene (`src/renderer/startup/scenes/mochi/sound.ogg`) was generated with AivisSpeech using voice model "まお" (Mao).
+Distributed under the Aivis Voice Model License (ACML) 1.0: https://github.com/Aivis-Project/ACML
