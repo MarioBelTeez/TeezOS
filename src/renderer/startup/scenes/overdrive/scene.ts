@@ -57,7 +57,9 @@ export class OverdriveScene implements StartupScene {
 	async prepare(): Promise<void> {
 		const renderer = this.#renderer;
 		renderer.setRenderTarget(this.#target);
-		const jobs = this.#shots.map((scene) => renderer.compileAsync(scene, this.#camera));
+		const jobs = this.#shots.filter((shot) => shot !== this.#track.scene).map((shot) => renderer.compileAsync(shot, this.#camera));
+		// The track takes the longest and comes on seconds later: the driver finishes it while the opening plays.
+		renderer.compile(this.#track.scene, this.#camera);
 		if (this.#bloom) {
 			renderer.setRenderTarget(this.#bloom);
 			jobs.push(renderer.compileAsync(this.#blur, this.#camera));

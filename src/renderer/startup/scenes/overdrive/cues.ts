@@ -35,5 +35,5 @@ export const CUES = {
 	click: 7.54,
 	/** Only the logo is left. */
 	clear: 7.74,
-	end: 7.98,
+	end: 8,
 } as const;

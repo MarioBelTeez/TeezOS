@@ -69,10 +69,12 @@ const timing = /* glsl */`
 		return a.x + dt * u;
 	}
 	float birth(float s) {
-		if (s <= 0.0) return ${C.barFrom} + s / ${number(splits[0][2])};
+		// One way out: Direct3D warns about functions that return early.
+		float t = ${number(C.stemTo)} + (s - ${number(STEM_END)}) / ${number(splits[4][2])};
+		if (s <= 0.0) t = ${number(C.barFrom)} + s / ${number(splits[0][2])};
 		${splits.slice(1).map((row, i) =>
-			`if (s <= ${number(row[1])}) return passed(s, vec3(${splits[i]!.map(number)}), vec3(${row.map(number)}));`).join("\n\t\t")}
-		return ${C.stemTo} + (s - ${STEM_END}) / ${number(splits[4][2])};
+			`else if (s <= ${number(row[1])}) t = passed(s, vec3(${splits[i]!.map(number)}), vec3(${row.map(number)}));`).join("\n\t\t")}
+		return t;
 	}
 `;
 
