@@ -13,15 +13,30 @@ This guide has two parts:
 
 ### 1. Install TeezOS
 
+On Windows:
+
 1. Download `TeezOS-Setup-<version>.exe` from the [Releases page](../../../releases).
 2. Run it. Windows will say **"Windows protected your PC"**, because the installer isn't code-signed. Click **More info → Run anyway**.
-3. TeezOS opens. There are no automatic updates yet: check the Releases page now and then.
+3. TeezOS opens. It looks for new versions on its own (**Settings → Updates**).
+
+On a Mac:
+
+1. Download the `.dmg` from the same page: `mac-arm64` for Apple silicon (M1 and newer), `mac-x64` for Intel.
+2. Open it and drag TeezOS to **Applications**.
+3. Open TeezOS. macOS refuses the first time, because the app isn't signed. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+
+On Linux:
+
+1. Download the `.AppImage`, make it executable (`chmod +x TeezOS-*.AppImage`) and run it. On Ubuntu, install `libfuse2` first if it doesn't start.
+2. Or, on Debian and Ubuntu, download the `.deb` and run `sudo apt install ./TeezOS-*.deb`.
+
+macOS and Linux are new, so not every version has files for them. Shortcuts in this guide use `Ctrl`; on a Mac that is `Cmd`.
 
 ### 2. Connect Claude (Claude Code)
 
 TeezOS doesn't have its own AI. It drives **Claude Code**, Anthropic's command-line version of Claude, and it uses **your Claude subscription** (Pro or Max), so there's no extra bill.
 
-1. Install Claude Code by following [code.claude.com](https://code.claude.com). On Windows that's one command in PowerShell.
+1. Install Claude Code by following [code.claude.com](https://code.claude.com). It's one command in PowerShell on Windows, or in a terminal on macOS and Linux.
 2. Open a terminal, type `claude` and log in with your Claude account when it asks. Close it again afterwards.
 3. Restart TeezOS. It finds Claude Code on its own. If the chat says *Claude Code is not installed where TeezOS looks*, open the terminal in TeezOS and run `claude` once.
 
@@ -29,7 +44,7 @@ TeezOS doesn't have its own AI. It drives **Claude Code**, Anthropic's command-l
 
 If you use ChatGPT instead of Claude, TeezOS can run **Codex**, OpenAI's coding agent, on **your ChatGPT account** (free or paid; the free plan has a usage cap).
 
-1. Install Codex: in PowerShell, `npm i -g @openai/codex@0.166` (you need [Node.js](https://nodejs.org) first). TeezOS works with Codex **0.166.x**; it tells you if yours is a different version.
+1. Install Codex: in PowerShell (or a terminal), `npm i -g @openai/codex@0.166` (you need [Node.js](https://nodejs.org) first). TeezOS works with Codex **0.166.x**; it tells you if yours is a different version.
 2. Run `codex login`. A browser opens: sign in with your ChatGPT account. TeezOS never sees your login; it only asks Codex whether you're logged in.
 3. Restart TeezOS. In a chat, open the **model** menu: the **ChatGPT · Codex** group lists the models your account can use. To make Codex the agent every new chat starts with, pick it in **Settings → Chat → Default agent**.
 
