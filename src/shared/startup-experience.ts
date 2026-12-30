@@ -36,7 +36,8 @@ export type StartupSettings = {
 	readonly volume: number;
 };
 
-export const DEFAULT_STARTUP: StartupSettings = { play: true, animation: "genesis", sound: true, volume: 35 };
+/** Off until someone chooses it: an app should open at once unless asked for a show. */
+export const DEFAULT_STARTUP: StartupSettings = { play: false, animation: "genesis", sound: true, volume: 35 };
 
 export function normalizeStartup(value: unknown): StartupSettings {
 	const raw = isBag(value) ? value : {};

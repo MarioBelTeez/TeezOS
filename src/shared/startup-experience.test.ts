@@ -3,7 +3,7 @@ import { DEFAULT_STARTUP, STARTUP_ANIMATIONS, STARTUP_ANIMATION_IDS, normalizeSt
 
 describe("normalizeStartup", () => {
 	test("nothing saved yet: on, Genesis, sound at 35 %", () => {
-		expect(normalizeStartup(undefined)).toEqual({ play: true, animation: "genesis", sound: true, volume: 35 });
+		expect(normalizeStartup(undefined)).toEqual({ play: false, animation: "genesis", sound: true, volume: 35 });
 	});
 	test("keeps what was chosen, drops what makes no sense", () => {
 		expect(normalizeStartup({ play: false, animation: "genesis", sound: false, volume: 0 })).toEqual({ play: false, animation: "genesis", sound: false, volume: 0 });
