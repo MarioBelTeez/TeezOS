@@ -16,7 +16,8 @@ describe("jobFolders", () => {
 		mkdirSync(join(base, "teezai-feed-job-1"));
 		writeFileSync(join(base, "teezai-feed-job-1", "stale.txt"), "old");
 		const dir = await folders.create("job-1");
-		expect(dir).toBe(join(base, "teezai-feed-job-1"));
+		// The real path: a Mac's temp folder is a link, and Windows can give a short name.
+		expect(dir).toBe(join(realpathSync.native(base), "teezai-feed-job-1"));
 		expect(existsSync(join(dir, "stale.txt"))).toBe(false);
 		await folders.remove(dir);
 		expect(existsSync(dir)).toBe(false);
