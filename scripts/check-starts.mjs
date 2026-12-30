@@ -13,9 +13,10 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-const [program, picture, ...flags] = process.argv.slice(2);
-if (!program || !picture) throw new Error("Usage: node scripts/check-starts.mjs <program> <picture.png> [--window-only]");
+const [given, picture, ...flags] = process.argv.slice(2);
+if (!given || !picture) throw new Error("Usage: node scripts/check-starts.mjs <program> <picture.png> [--window-only]");
 
+const program = path.resolve(given);
 const PORT = 9333;
 const START_MS = 120_000;
 const STAYS_OPEN_MS = 8_000;
