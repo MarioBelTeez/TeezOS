@@ -73,3 +73,40 @@ jobs:
           path: ${{ matrix.files }}
           if-no-files-found: error
           retention-days: 7
+
+      # The finished app is opened as its user would, and photographed.
+      - name: Opens on Windows
+        if: runner.os == 'Windows'
+        run: node scripts/check-starts.mjs release/win-unpacked/TeezOS.exe pictures/windows.png
+
+      - name: Opens on macOS, from the disk images
+        if: runner.os == 'macOS'
+        run: |
+          for arch in arm64 x64; do
+            hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg-$arch" release/*-mac-$arch.dmg
+            mkdir -p "$RUNNER_TEMP/$arch"
+            cp -R "$RUNNER_TEMP/dmg-$arch/TeezOS.app" "$RUNNER_TEMP/$arch/"
+            hdiutil detach "$RUNNER_TEMP/dmg-$arch"
+            codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/$arch/TeezOS.app"
+            # The Intel app runs through Rosetta here.
+            node scripts/check-starts.mjs "$RUNNER_TEMP/$arch/TeezOS.app/Contents/MacOS/TeezOS" pictures/mac-$arch.png
+          done
+
+      - name: Opens on Linux, installed and as an AppImage
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libfuse2t64 ./release/*.deb
+          # As on an Ubuntu desktop, whatever this runner allows.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1 || true
+          xvfb-run -a -s "-screen 0 1440x900x24" node scripts/check-starts.mjs /opt/TeezOS/teezos pictures/linux-deb.png
+          chmod +x release/*.AppImage
+          xvfb-run -a -s "-screen 0 1440x900x24" node scripts/check-starts.mjs release/*.AppImage pictures/linux-appimage.png --window-only
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Pictures-${{ matrix.name }}
+          path: pictures/
+          if-no-files-found: ignore
+          retention-days: 7
