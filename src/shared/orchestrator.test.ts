@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AGY_CALL, capWorkerPermission, formatManifest, formatWorker, lastReply, leadContext, parseSpawn, workerModel, workerState } from "./orchestrator.ts";
+import { AGY_CALL, AGY_CURL, capWorkerPermission, cliAccess, formatManifest, formatWorker, lastReply, leadContext, parseSpawn, workerModel, workerState } from "./orchestrator.ts";
 import type { Card } from "../renderer/chat/reduce.ts";
 
 describe("parseSpawn", () => {
@@ -69,6 +69,14 @@ describe("wording", () => {
 		expect(cliNote).toContain("teezos close ID");
 		expect(leadContext({ powershell: true })).toContain("$env:TEEZOS_URL/run");
 		expect(AGY_CALL).toContain("-TimeoutSec 600");
+	});
+
+	it("off Windows a sandboxed shell gets a curl line as well, never PowerShell", () => {
+		expect(cliAccess({ cli: "/home/a/.teezos/bin/teezos" })).not.toContain("curl");
+		const note = leadContext({ cli: "/home/a/.teezos/bin/teezos", curl: AGY_CURL });
+		expect(note).toContain("full path: /home/a/.teezos/bin/teezos");
+		expect(note).toContain('"$TEEZOS_URL/run"');
+		expect(note).not.toContain("PowerShell");
 	});
 
 	it("caps worker permission to the stricter of the Lead's mode and the worker's default", () => {

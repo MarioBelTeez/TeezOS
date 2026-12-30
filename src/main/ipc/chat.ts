@@ -43,8 +43,9 @@ import { formatPeek } from "../../shared/peek.ts";
 import { installCli, leadEnv, type CliPaths } from "../orchestrator/cli.ts";
 import { CLAUDE_CHOICES, claudeChoicesFrom, type ModelChoice } from "../../shared/models.ts";
 import { listClaudeModels, type ModelsQueryFn } from "../claude/models.ts";
-import { AGY_CALL, capWorkerPermission, helperContext, leadContext, workerModel, type Manifest, type WorkerWorktree } from "../../shared/orchestrator.ts";
+import { AGY_CALL, AGY_CURL, capWorkerPermission, helperContext, leadContext, workerModel, type Manifest, type WorkerWorktree } from "../../shared/orchestrator.ts";
 import { connectionsContext, harnessToolsContext } from "../../shared/connections.ts";
+import { shortcutText } from "../../shared/platform.ts";
 import type { ConnectionManager } from "../connections/manager.ts";
 import { checkClaude } from "../agents/setup.ts";
 import { SessionSearchIndex, formatRecallResults } from "../sessions/search.ts";
@@ -165,19 +166,20 @@ export function registerChatIpc(
 			: "";
 		// Services the chat can call, by name only: their tools are listed when an AI asks.
 		const names = hasToken && cli ? (connections?.enabled().map((c) => c.id) ?? []) : [];
-		const how = agent === "agy" ? { powershell: AGY_CALL } : { cli: agent === "claude" || process.platform !== "win32" ? (cli?.sh ?? "") : (cli?.cmd ?? "") };
+		const windows = process.platform === "win32";
+		const how = agent === "agy" ? (windows ? { powershell: AGY_CALL } : { cli: cli?.sh ?? "", curl: AGY_CURL }) : { cli: agent === "claude" || process.platform !== "win32" ? (cli?.sh ?? "") : (cli?.cmd ?? "") };
 		const parts = [plain + wtNote];
 		if (names.length > 0) parts.push(connectionsContext(names, how));
 		if (hasToken && cli) {
 			const needsAccessLine = names.length === 0 && role !== "lead" && role !== "helper";
 			parts.push(harnessToolsContext(how, needsAccessLine));
 		}
-		const base = parts.join("\n\n");
-		if (role === "helper") return [base, helperContext(cli ? how : null)].join("\n\n");
+		const base = shortcutText(parts.join("\n\n"), process.platform);
+		if (role === "helper") return [base, shortcutText(helperContext(cli ? how : null), process.platform)].join("\n\n");
 		if (role !== "lead" || !cli) return base;
 		// Claude's Bash tool is Git Bash on Windows: the sh shim. Codex uses cmd/PowerShell: the .cmd.
-		// Antigravity's sandboxed shell cannot read ~/.teezos at all, so it calls the server from PowerShell.
-		if (agent === "agy") return [base, leadContext({ powershell: true })].join("\n\n");
+		// Antigravity's sandboxed shell cannot read ~/.teezos at all, so there it calls the server from PowerShell.
+		if (agent === "agy") return [base, leadContext(windows ? { powershell: true } : { cli: cli.sh, curl: AGY_CURL })].join("\n\n");
 		return [base, leadContext({ cli: agent === "claude" || process.platform !== "win32" ? cli.sh : cli.cmd })].join("\n\n");
 	};
 

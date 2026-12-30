@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
+import { trashName } from "../../shared/platform.ts";
 import { DIGEST, draftRefusal, isSkillName, type DraftPreview, type SkillResult } from "../feed/skills.ts";
 
 export { DIGEST, draftRefusal, isSkillName, type DraftPreview, type SkillResult };
@@ -1361,7 +1362,7 @@ export async function removeInstalledSkill(
 		}
 		return { ok: true };
 	} catch (error) {
-		return { ok: false, reason: `Could not move ${name} to the Recycle Bin: ${message(error)}` };
+		return { ok: false, reason: `Could not move ${name} to the ${trashName(process.platform)}: ${message(error)}` };
 	}
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeCommandError, ECC_INSTALL_ARGS, extractAuthUrl, mergeWindowsPath, parseClaudeAuthStatus, resolveNodeBin, wingetAlreadyInstalled } from "./setup.ts";
+import { describeCommandError, ECC_INSTALL_ARGS, explainNpmError, extractAuthUrl, mergeWindowsPath, missingCommand, parseClaudeAuthStatus, resolveNodeBin, wingetAlreadyInstalled } from "./setup.ts";
 
 describe("agent setup helpers", () => {
 	it("extracts an https OAuth URL from CLI output", () => {
@@ -34,6 +34,15 @@ describe("agent setup helpers", () => {
 	it("prefers an error line over the end of a long help text", () => {
 		const stderr = "Error: Unknown profile\nAvailable locales:\n  - de-DE\n  - uk-UA\n  - pl\n";
 		expect(describeCommandError({ message: "x", code: 1 }, "", stderr, 1)).toBe("Error: Unknown profile");
+	});
+
+	it("says how to fix npm's folder on macOS and Linux, and names Homebrew when it is missing", () => {
+		const denied = "npm error code EACCES\nnpm error syscall mkdir\nnpm error path /usr/local/lib/node_modules";
+		expect(explainNpmError(denied, "darwin")).toContain("npm config set prefix");
+		expect(explainNpmError(denied, "win32")).toBeNull();
+		expect(explainNpmError("npm error code E404", "linux")).toBeNull();
+		expect(missingCommand("brew")).toContain("https://brew.sh");
+		expect(missingCommand("winget")).toBe("winget was not found on this computer.");
 	});
 
 	it("treats winget's already-installed codes as installed, signed or not", () => {

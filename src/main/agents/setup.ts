@@ -8,6 +8,7 @@ import { resolveClaudeBinary } from "../claude/locator.ts";
 import { resolveCodex } from "../codex/locate.ts";
 import { codexStatus, probeCodex, readCodexVersion } from "../codex/status.ts";
 import { locatePython, locateWatchScript } from "../feed/source.ts";
+import { withUsualFolders } from "../system/login-path.ts";
 
 function isFile(file: string): boolean {
 	try {
@@ -108,6 +109,18 @@ export function describeCommandError(error: CommandError, stdout: string, stderr
 		return (lines.find((line) => /^error\b/i.test(line)) ?? lines.slice(-3).join(" ")).slice(0, 400);
 	}
 	return typeof error.code === "number" ? `It failed with code 0x${(error.code >>> 0).toString(16)}.` : error.message;
+}
+
+/** npm's global folder belongs to root when Node came from a package manager or the nodejs.org installer. */
+export function explainNpmError(message: string, platform: NodeJS.Platform): string | null {
+	if (platform === "win32" || !/\bEACCES\b/.test(message)) return null;
+	return "npm may not write to its global folder. Run `npm config set prefix ~/.npm-global` in the terminal, then try again.";
+}
+
+/** What to say when an installer itself is missing. */
+export function missingCommand(command: string): string {
+	if (command === "brew") return "Homebrew was not found. Install it from https://brew.sh, then try again.";
+	return `${command} was not found on this computer.`;
 }
 
 /** Adds the entries of `latest` that `current` lacks, keeping the current order. Windows paths ignore case. */
@@ -350,11 +363,13 @@ export async function installProvider(id: ProviderId): Promise<InstallResult> {
 					resolve({ ok: false, error: "Node.js is required to install this CLI. Install Node.js LTS from nodejs.org, then click One-Click Install again." });
 					return;
 				}
-				resolve({ ok: false, error: describeCommandError(error, String(stdout), String(stderr), INSTALL_TIMEOUT_MS) || "Install failed." });
+				resolve({ ok: false, error: explainNpmError(msg, process.platform) ?? (describeCommandError(error, String(stdout), String(stderr), INSTALL_TIMEOUT_MS) || "Install failed.") });
 			},
 		);
 	});
 	if (res.ok && process.platform === "win32") await refreshWindowsPath();
+	// The first global install can create npm's folder, which was not there when PATH was read.
+	else if (res.ok) process.env["PATH"] = withUsualFolders(process.env["PATH"] ?? "", process.platform, homedir());
 	return res;
 }
 
@@ -413,7 +428,7 @@ function runCommand(cmd: string, args: readonly string[]): Promise<InstallResult
 	return new Promise((resolve) => {
 		execFile(cmd, [...args], { windowsHide: true, timeout: PACKAGE_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
 			if (!error || (cmd === "winget" && wingetAlreadyInstalled(error.code))) resolve({ ok: true });
-			else if (error.code === "ENOENT") resolve({ ok: false, error: `${cmd} was not found on this computer.` });
+			else if (error.code === "ENOENT") resolve({ ok: false, error: missingCommand(cmd) });
 			else resolve({ ok: false, error: describeCommandError(error, String(stdout), String(stderr), PACKAGE_TIMEOUT_MS) });
 		});
 	});
