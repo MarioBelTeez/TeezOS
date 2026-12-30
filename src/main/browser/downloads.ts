@@ -117,3 +117,8 @@ export function formatBytes(bytes: number): string {
 	}
 	return `${value.toFixed(1)} ${units[unit]}`;
 }
+
+/** The macOS counterpart, com.apple.quarantine: "downloaded by an app, not opened yet", when, and by which app. */
+export function quarantineValue(now: number): string {
+	return `0081;${Math.floor(now / 1000).toString(16)};TeezOS;`;
+}

@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { constants as fsConstants, existsSync, mkdirSync, rmSync } from "node:fs";
 import { copyFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -19,7 +20,8 @@ import {
 } from "electron";
 import { SEARCH_URL, isAllowedUrl, toUrl } from "./url.ts";
 import { decidePermission, originOf } from "./permissions.ts";
-import { DOWNLOAD_CONFIRM_MS, downloadGate, formatBytes, safeFileName, uniquePath, zoneIdentifier, type DownloadGate } from "./downloads.ts";
+import { DOWNLOAD_CONFIRM_MS, downloadGate, formatBytes, safeFileName, uniquePath, quarantineValue, zoneIdentifier, type DownloadGate } from "./downloads.ts";
+import { pageKeyAction } from "./keys.ts";
 import { startsNewDocument } from "./lifecycle.ts";
 import { MAX_BROWSER_TABS } from "../../shared/modules.ts";
 import type { Rect } from "./validate.ts";
@@ -85,11 +87,11 @@ type PendingDownload = {
 };
 type Pending = { readonly tabId: string; readonly origin: string; readonly permission: string; readonly callbacks: ((allow: boolean) => void)[]; readonly timer: ReturnType<typeof setTimeout> };
 
-/** The app's shortcuts a page should not swallow (see App.tsx). Ctrl+B/J/S stay the page's (webmail uses them); Ctrl+W closes the browser tab (see onKey). */
-function isAppShortcut(input: Input, ctrl: boolean): boolean {
-	const key = input.key.toLowerCase();
-	if (ctrl) return ["k", "p", "`", ",", "tab", "1", "2", "3", "4", "5", "6", "7"].includes(key);
-	return input.alt && /^[1-9]$/.test(key);
+/** macOS: Gatekeeper checks a program only when it is marked as downloaded. A file system without marks is no reason to lose the file. */
+function quarantine(file: string): Promise<void> {
+	return new Promise((resolve) => {
+		execFile("/usr/bin/xattr", ["-w", "com.apple.quarantine", quarantineValue(Date.now()), file], { timeout: 5_000 }, () => resolve());
+	});
 }
 
 export class BrowserManager {
@@ -407,32 +409,27 @@ export class BrowserManager {
 	/** Browser keys inside a page; preventDefault also keeps the app menu's accelerators (reload, zoom) off the app window. */
 	private onKey(tabId: string, contents: WebContents, event: Electron.Event, input: Input): void {
 		if (input.type !== "keyDown") return;
-		const ctrl = input.control || input.meta;
-		const key = input.key.toLowerCase();
-		const shortcut = (action: BrowserShortcut["action"]): void => {
-			event.preventDefault();
-			this.emit("browser:shortcut", { tabId, action } satisfies BrowserShortcut);
-		};
-		if (ctrl && !input.shift && key === "f") shortcut("find");
-		else if (ctrl && !input.shift && key === "l") shortcut("address");
-		else if (ctrl && !input.shift && key === "t") shortcut("new-tab");
-		else if (ctrl && !input.shift && key === "w") shortcut("close-tab");
-		else if (key === "f5" || (ctrl && key === "r")) {
-			event.preventDefault();
-			if (input.shift || ctrl) contents.reloadIgnoringCache();
-			else contents.reload();
-		} else if (input.alt && !ctrl && (key === "arrowleft" || key === "arrowright")) {
-			event.preventDefault();
-			this.action(tabId, key === "arrowleft" ? "back" : "forward");
-		} else if (ctrl && (key === "=" || key === "+" || key === "-" || key === "0")) {
-			event.preventDefault();
-			this.zoom(tabId, key === "0" ? 0 : key === "-" ? -1 : 1);
-		} else if (key === "escape") {
-			// The page still gets its Escape; the find bar closes as well.
-			this.emit("browser:shortcut", { tabId, action: "escape" } satisfies BrowserShortcut);
-		} else if (isAppShortcut(input, ctrl)) {
-			event.preventDefault();
-			this.emit("browser:key", { key: input.key, ctrl, shift: input.shift, alt: input.alt } satisfies BrowserForwardedKey);
+		const action = pageKeyAction(input, process.platform);
+		if (!action) return;
+		// The page still gets its Escape; the find bar closes as well.
+		if (action.kind !== "shortcut" || action.action !== "escape") event.preventDefault();
+		switch (action.kind) {
+			case "shortcut":
+				this.emit("browser:shortcut", { tabId, action: action.action } satisfies BrowserShortcut);
+				break;
+			case "reload":
+				if (action.hard) contents.reloadIgnoringCache();
+				else contents.reload();
+				break;
+			case "history":
+				this.action(tabId, action.direction);
+				break;
+			case "zoom":
+				this.zoom(tabId, action.step);
+				break;
+			case "app":
+				this.emit("browser:key", { key: action.key, ctrl: action.ctrl, shift: action.shift, alt: action.alt } satisfies BrowserForwardedKey);
+				break;
 		}
 	}
 
@@ -628,6 +625,7 @@ export class BrowserManager {
 		try {
 			// Marked before it moves, so it never sits in Downloads without its zone (rename and copy keep the stream).
 			if (process.platform === "win32") await writeFile(`${record.temp}:Zone.Identifier`, zoneIdentifier(record.url), "utf8");
+			else if (process.platform === "darwin") await quarantine(record.temp);
 			mkdirSync(this.downloadsDir, { recursive: true });
 			path = uniquePath(this.downloadsDir, record.name, (p) => existsSync(p) || this.reserved.has(p));
 			this.reserved.add(path);
