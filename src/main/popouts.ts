@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { BrowserWindow, ipcMain, screen, type BrowserWindowConstructorOptions, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents, type WindowOpenHandlerResponse } from "electron";
 import { isPanelKind, type PanelKind } from "../shared/desks.ts";
 import { canPopOut, popoutFrameName, popoutKindOf } from "../shared/popouts.ts";
+import { panelWindowChrome, removeWindowMenu, setWindowOverlay } from "./window-chrome.ts";
 import { MIN_POPOUT, NO_POPOUTS, TICKET_MS, parsePopoutState, popoutAllowed, popoutBounds, type PopoutState, type PopoutTicket } from "./popout-window.ts";
 
 /**
@@ -76,8 +77,7 @@ export class PopoutManager {
 			show: false,
 			backgroundColor: colors.background,
 			// Our bar with the system's own window buttons, so moving, snapping and maximising are the system's.
-			titleBarStyle: "hidden",
-			titleBarOverlay: this.overlay(colors),
+			...panelWindowChrome(process.platform, this.overlay(colors)),
 			webPreferences: {
 				contextIsolation: true,
 				nodeIntegration: false,
@@ -105,7 +105,7 @@ export class PopoutManager {
 		// The panel's code runs in the main window's page: minimised, that must keep running at full speed.
 		this.throttle();
 		// No menu: its Ctrl+R and Ctrl+W would act on this window behind the panel's back.
-		window.removeMenu();
+		removeWindowMenu(window);
 		this.deps.guard(window.webContents, this.deps.url);
 
 		// Hidden (the dev capture), it paints a frame only when asked; see dev-capture.ts.
@@ -188,7 +188,7 @@ export class PopoutManager {
 		for (const window of this.windows.values()) {
 			if (window.isDestroyed()) continue;
 			window.setBackgroundColor(colors.background);
-			window.setTitleBarOverlay(this.overlay(colors));
+			setWindowOverlay(window, this.overlay(colors));
 		}
 	}
 

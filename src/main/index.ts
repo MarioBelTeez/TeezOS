@@ -2,7 +2,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { homedir } from "node:os";
 import { existsSync, mkdirSync, statSync } from "node:fs";
-import { app, BrowserWindow, dialog, ipcMain, screen, shell, type WebContents } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell, systemPreferences, type WebContents } from "electron";
 import { SettingsStore, firstRunWorkspaces } from "./settings/store.ts";
 import { resolveDefaultVaultPath } from "../shared/brain-folder.ts";
 import { registerSettingsIpc } from "./ipc/settings.ts";
@@ -37,6 +37,12 @@ import { startPresence, type Presence } from "./discord/start.ts";
 import { PresenceTracker } from "./discord/presence.ts";
 import { isCaptureMode, maybeCapture, prepareCaptureProfile } from "./dev-capture.ts";
 import { LEGACY_LOGIN_ITEM, dataDirFor } from "./data-dir.ts";
+import { macAppMenu } from "./app-menu.ts";
+import { mainWindowChrome } from "./window-chrome.ts";
+import { autostartFile, autostartTarget, readAutostart, writeAutostart } from "./system/autostart.ts";
+import { readUserPath } from "./system/login-path.ts";
+import { replaceEnv, withoutAppImage } from "./system/appimage.ts";
+import type { BrowserForwardedKey } from "./browser/manager.ts";
 import { BrowserManager } from "./browser/manager.ts";
 import { registerBrowserIpc } from "./ipc/browser.ts";
 import { registerFeedIpc } from "./ipc/feed.ts";
@@ -82,7 +88,7 @@ function createWindow(links: LinkRouting, popoutColors: () => PopoutColors, logg
 		minHeight: 600,
 		show: false,
 		backgroundColor: BACKGROUND,
-		frame: false,
+		...mainWindowChrome(process.platform),
 		webPreferences: {
 			// CommonJS on purpose: a sandboxed preload cannot be an ES module.
 			preload: join(import.meta.dirname, "../preload/index.cjs"),
@@ -181,7 +187,11 @@ function createWindow(links: LinkRouting, popoutColors: () => PopoutColors, logg
 		}
 	};
 
-	window.on("closed", () => intro?.close());
+	window.on("closed", () => {
+		intro?.close();
+		// On macOS the app outlives its window, and the next one starts with nothing open.
+		unsavedFiles = 0;
+	});
 
 	const devServer = process.env["ELECTRON_RENDERER_URL"];
 	const manager = new PopoutManager(window, {
@@ -246,7 +256,13 @@ function createWindow(links: LinkRouting, popoutColors: () => PopoutColors, logg
 	window.webContents.session.setPermissionRequestHandler((_webContents, permission, callback, details) => {
 		if (permission === "media") {
 			const types = (details as { mediaTypes?: readonly string[] }).mediaTypes;
-			callback(!types || types.every((t) => t === "audio"));
+			const allowed = !types || types.every((t) => t === "audio");
+			// macOS asks the user itself, once per app; without this the microphone would record silence.
+			if (allowed && process.platform === "darwin") {
+				systemPreferences.askForMediaAccess("microphone").then(callback, () => callback(false));
+				return;
+			}
+			callback(allowed);
 			return;
 		}
 		callback(ALLOWED_SESSION_PERMISSIONS.has(permission));
@@ -311,9 +327,15 @@ function registerWindowControls(store: SettingsStore, logger: Logger): void {
 		if (typeof count === "number" && Number.isInteger(count) && count >= 0) unsavedFiles = count;
 	});
 	ipcMain.handle("app:login-item", (_event, enable: unknown) => {
-		// Packaged builds only: a dev run would register electron.exe itself.
-		if (typeof enable === "boolean" && app.isPackaged) app.setLoginItemSettings({ openAtLogin: enable });
-		return app.isPackaged ? app.getLoginItemSettings().openAtLogin : null;
+		// Packaged builds only: a dev run would register Electron itself.
+		if (!app.isPackaged) return null;
+		if (process.platform === "linux") {
+			const file = autostartFile(process.env, homedir());
+			if (typeof enable === "boolean") writeAutostart(file, autostartTarget(process.env, process.execPath), enable);
+			return readAutostart(file);
+		}
+		if (typeof enable === "boolean") app.setLoginItemSettings({ openAtLogin: enable });
+		return app.getLoginItemSettings().openAtLogin;
 	});
 	ipcMain.handle("app:info", () => ({
 		version: app.getVersion(),
@@ -465,10 +487,31 @@ function openSettings(): SettingsStore {
 	return store;
 }
 
-if (gotSingleInstanceLock) void app.whenReady().then(() => {
+/** On macOS and Linux: the PATH of the user's terminal, asked for while Electron starts. Null at once on Windows. */
+const userPath = gotSingleInstanceLock
+	? readUserPath({ packaged: app.isPackaged, env: process.env, platform: process.platform }).catch(() => null)
+	: Promise.resolve(null);
+
+/** The environment every shell, git and agent started from here inherits. */
+async function prepareEnvironment(): Promise<void> {
+	const path = await userPath;
+	if (process.platform === "linux") replaceEnv(process.env, withoutAppImage(process.env));
+	if (path) process.env["PATH"] = path;
+}
+
+if (gotSingleInstanceLock) void app.whenReady().then(prepareEnvironment).then(() => {
 	mainLogger.info(`TeezOS ${app.getVersion()} starting (Electron ${process.versions.electron}).`);
 	moveLegacyLoginItem();
 	const store = openSettings();
+	let mainWindow: BrowserWindow | null = null;
+	const currentWindow = (): BrowserWindow | null => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null);
+	if (process.platform === "darwin") {
+		const openSettingsPage = (): void => {
+			// The same key the window already answers.
+			currentWindow()?.webContents.send("browser:key", { key: ",", ctrl: true, shift: false, alt: false } satisfies BrowserForwardedKey);
+		};
+		Menu.setApplicationMenu(Menu.buildFromTemplate(macAppMenu({ name: "TeezOS", dev: !app.isPackaged, openSettings: openSettingsPage })));
+	}
 	registerWindowControls(store, mainLogger);
 	const links: LinkRouting = {
 		inBrowser: () => store.get().modules.browser.enabled,
@@ -506,7 +549,6 @@ if (gotSingleInstanceLock) void app.whenReady().then(() => {
 				},
 			});
 		});
-	let mainWindow: BrowserWindow | null = null;
 	// Before the app's own window, so the screen is covered from the first moment. Never in a dev capture.
 	if (store.get().startup.play && !isCaptureMode()) {
 		openIntro(loadWindowState(windowStateFile()).bounds).catch((error: unknown) => mainLogger.warn(`Startup animation could not open: ${String(error)}`));
@@ -522,9 +564,6 @@ if (gotSingleInstanceLock) void app.whenReady().then(() => {
 		mainWindow.show();
 		mainWindow.focus();
 	});
-	const currentWindow = (): BrowserWindow | null =>
-		mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
-
 	const stopSettings = registerSettingsIpc(store, currentWindow);
 	// A capture run never shows on Discord.
 	const presence: Presence = isCaptureMode() ? { tracker: new PresenceTracker(), changed: () => {}, stop: () => {} } : startPresence(store);
