@@ -2,7 +2,6 @@ import {
 	BufferAttribute, BufferGeometry, Color, HalfFloatType, LinearMipmapLinearFilter, Mesh, PerspectiveCamera,
 	Scene, Vector2, WebGLRenderer, WebGLRenderTarget,
 } from "three";
-import type { QualityTier } from "../../quality.ts";
 import type { SceneOptions, StartupScene } from "../../scene.ts";
 import { smooth, span } from "../../timeline.ts";
 import { CUES as C } from "./cues.ts";
@@ -11,21 +10,20 @@ import { cameraAt, FINAL_Z, finishAt, shotAt, VIEW_HEIGHT } from "./motion.ts";
 import { BLOOM_SCALE, bloomFragment, outputFragment, screenVertex } from "./optics.ts";
 import { mesh, uniforms } from "./studio.ts";
 import { buildTitanium, titaniumAt } from "./titanium.ts";
+import { buildTrack, trackAt } from "./track.ts";
 import { buildTunnel, tunnelAt } from "./tunnel.ts";
-import { buildWind, windAt } from "./wind.ts";
 
-const RETURN = 5.6;
+const RETURN = C.click - 0.36;
 
 export class OverdriveScene implements StartupScene {
 	readonly #renderer: WebGLRenderer;
 	readonly #camera = new PerspectiveCamera(30, 1, 0.05, 180);
 	readonly #u = uniforms();
 	readonly #theme: Color;
-	readonly #tier: QualityTier;
 	readonly #blank = new Scene();
 	readonly #macros = buildMacros(this.#u);
 	readonly #tunnel = buildTunnel(this.#u);
-	readonly #wind: Scene;
+	readonly #track: Scene;
 	readonly #metal = buildTitanium(this.#u);
 	readonly #shots: Scene[];
 	readonly #target: WebGLRenderTarget;
@@ -37,9 +35,8 @@ export class OverdriveScene implements StartupScene {
 	constructor({ canvas, quality, background }: SceneOptions) {
 		this.#renderer = new WebGLRenderer({ canvas, powerPreference: "high-performance" });
 		this.#theme = new Color(background).convertLinearToSRGB();
-		this.#tier = quality.tier;
-		this.#wind = buildWind(this.#u, quality.tier);
-		this.#shots = [this.#blank, ...this.#macros, this.#tunnel.scene, this.#wind, this.#metal.scene];
+		this.#track = buildTrack(this.#u, quality.tier);
+		this.#shots = [this.#blank, ...this.#macros, this.#tunnel.scene, this.#track, this.#metal.scene];
 		for (const shot of this.#shots) shot.background = this.#u.backdrop.value;
 
 		this.#target = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: quality.samples, resolveDepthBuffer: false });
@@ -86,7 +83,7 @@ export class OverdriveScene implements StartupScene {
 	#compose(t: number): Scene {
 		const u = this.#u, camera = this.#camera;
 		cameraAt(camera, t);
-		const h = VIEW_HEIGHT * camera.position.length() / (FINAL_Z * camera.zoom);
+		const h = VIEW_HEIGHT * (t >= C.track ? camera.position.z : camera.position.length()) / (FINAL_Z * camera.zoom);
 		u.viewSize.value.set(h * camera.aspect, h);
 		u.now.value = t;
 		u.finish.value = finishAt(t);
@@ -106,9 +103,9 @@ export class OverdriveScene implements StartupScene {
 			case "run":
 				this.#tunnel.bridge.visible = tunnelAt(u, t);
 				return this.#tunnel.scene;
-			case "wind":
-				windAt(u, t, this.#tier);
-				return this.#wind;
+			case "track":
+				trackAt(u, t, camera.position);
+				return this.#track;
 			case "metal":
 			case "art":
 				this.#metal.floor.visible = shot === "metal";

@@ -9,7 +9,8 @@ export function uniforms() {
 	return {
 		now: { value: 0 }, phase: { value: 0 }, finish: { value: 0 }, fade: { value: 0 },
 		backdrop: { value: new Color() }, resolution: { value: new Vector2() }, viewSize: { value: new Vector2() },
-		field: { value: makeField() }, air: { value: new Vector4() },
+		field: { value: makeField() }, axle: { value: new Vector4() },
+		shutter: { value: new Vector3() },
 		drive: { value: new Vector4() }, shift: { value: new Vector4() }, lamps: { value: new Float32Array(5) },
 		macro: { value: -1 }, focus: { value: new Vector3() }, sweep: { value: 0 }, edge: { value: 0 },
 		key: { value: new Vector3() }, fill: { value: new Vector3() }, rim: { value: new Vector3() },

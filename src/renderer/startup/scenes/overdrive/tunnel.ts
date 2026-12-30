@@ -24,7 +24,7 @@ function track(): BufferGeometry {
 	const profile = [...half, ...half.slice().reverse().map(([x, y]) => [-x!, y!]),
 		[-WALL + 0.26, 0], [WALL - 0.26, 0]];
 	const stride = profile.length;
-	for (let j = -1; j * PITCH < travel(C.wind) + 145; j++) {
+	for (let j = -1; j * PITCH < travel(C.track) + 145; j++) {
 		for (const [dz, inset] of [[0, 1], [0.11, 1], [0.16, 0.86], [0.21, 0.14], [0.27, 0],
 			[2.5, 0], [5.1, 0], [PITCH - 0.27, 0], [PITCH - 0.21, 0.14], [PITCH - 0.16, 0.86], [PITCH - 0.11, 1]] as const) {
 			const s = j * PITCH + dz, yaw = heading(s), roll = bank(s);
@@ -217,7 +217,7 @@ export function buildTunnel(u: Uniforms) {
 
 export function tunnelAt(u: Uniforms, t: number): boolean {
 	const a = C.gears[0], b = C.gears[1], s = travel(t);
-	u.drive.value.set(s, speedAt(t), smooth(t, C.launch, 2.17), smooth(t, 4.01, C.wind));
+	u.drive.value.set(s, speedAt(t), smooth(t, C.launch, 2.17), smooth(t, 4.01, C.track));
 	u.shift.value.set(gearAt(t, a), gearAt(t, b), liftAt(t, a) + liftAt(t, b), surge(t, a) + surge(t, b));
 	u.key.value.set(-2.85 + 1.15 * span(t, C.grid, C.launch), 1.7, 5.5);
 	u.fill.value.set(0, 4.5, 1.5);

@@ -39,7 +39,8 @@ export const outputFragment = /* glsl */`
 	uniform float now, finish, edge, macro;
 	uniform vec2 resolution, viewSize;
 	uniform vec3 focus, backdrop;
-	uniform vec4 drive, shift, air;
+	uniform vec4 drive, shift, axle;
+	uniform vec3 shutter;
 	#ifdef BLOOM
 		uniform sampler2D bloomMap;
 		uniform vec2 bloomStep;
@@ -99,22 +100,26 @@ export const outputFragment = /* glsl */`
 			c = closeup(uv, source);
 		} else if (now < ${C.launch}) {
 			c += tach(uv);
-		} else if (now < ${C.wind}) {
+		} else if (now < ${C.track}) {
 			vec2 velocity = (uv - vec2(0.5, 0.48)) * (${RADIAL_BLUR} * drive.y / 150.0) * (1.0 + shift.w * 0.53);
 			c = 0.24 * c + 0.22 * (texture2D(picture, uv - 0.23 * velocity).rgb + texture2D(picture, uv + 0.23 * velocity).rgb)
 				+ 0.16 * (texture2D(picture, uv - 0.51 * velocity).rgb + texture2D(picture, uv + 0.51 * velocity).rgb);
+		} else if (now < ${C.silence}) {
+			vec2 p = (uv - 0.5) * viewSize;
+			vec2 car = axle.xy + vec2(cos(axle.z), sin(axle.z)) - cameraPosition.xy;
+			float outer = smoothstep(0.14, 0.53, length(uv - 0.5)) * smoothstep(1.98, 3.1, length(p - car));
+			vec2 d = outer * (shutter.xy + p * shutter.z) / viewSize;
+			c = 0.2 * (c + texture2D(picture, uv + d * 0.25).rgb + texture2D(picture, uv - d * 0.25).rgb
+				+ texture2D(picture, uv + d * 0.5).rgb + texture2D(picture, uv - d * 0.5).rgb);
 		}
 		#ifdef BLOOM
-			float bloom = ${BLOOM_GAIN} * (1.0 - smoothstep(5.61, ${C.click}, now));
+			float bloom = ${BLOOM_GAIN} * (1.0 - smoothstep(${C.click - 0.35}, ${C.click.toFixed(2)}, now));
 			if (bloom > 0.0) c += bloom * (0.54 * glow(uv, 0.0, 0.66) + 0.34 * glow(uv, 1.7, 2.3) + 0.27 * glow(uv, 3.5, 7.8));
 		#endif
-		if (now >= ${C.wind} && now < ${C.impact}) {
+		if (now >= ${C.silence} && now < ${C.impact}) {
 			float d = sampleField((uv - 0.5) * viewSize).x;
 			float px = viewSize.y / resolution.y;
 			float w = max(${EDGE_WIDTH}, 1.55 * px);
-			// Last, after the lens. Even a chord between two exterior vertices
-			// or a wide bloom kernel cannot throw light across the silhouette.
-			c *= mix(1.0, smoothstep(0.0, px, d), air.y);
 			c += vec3(1.0, 0.004, 0.009) * edge * 0.43 * smoothstep(0.0, px, d) * (1.0 - smoothstep(w, w + px, d));
 		}
 		vec2 centre = uv - 0.5;
@@ -122,7 +127,7 @@ export const outputFragment = /* glsl */`
 			// The blow leaves a red haze hanging behind the metal.
 			float age = now - ${C.impact};
 			vec2 h = (uv - vec2(0.5, 0.44)) * vec2(resolution.x / resolution.y, 1.0);
-			c += vec3(1.0, 0.03, 0.03) * (0.10 * exp(-3.4 * age) + 0.022) * exp(-6.0 * dot(h, h)) * (1.0 - smoothstep(5.5, ${C.click}, now));
+			c += vec3(1.0, 0.03, 0.03) * (0.10 * exp(-3.4 * age) + 0.022) * exp(-6.0 * dot(h, h)) * (1.0 - smoothstep(${C.click - 0.46}, ${C.click.toFixed(2)}, now));
 		}
 		float shade = 1.0 - ${VIGNETTE} * smoothstep(0.06, 0.59, dot(centre, centre));
 		// The theme is already display-referred. Keep it out of the shoulder.

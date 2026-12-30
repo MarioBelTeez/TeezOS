@@ -1,9 +1,10 @@
 import { PerspectiveCamera, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
-import { LOGO_SILHOUETTES, LOGO_SIZE } from "../../logo-data.ts";
+import { carGeometry } from "./car.ts";
 import { CUES as C } from "./cues.ts";
-import { cameraAt, distanceAt, finishAt, shotAt, speedAt, windTime } from "./motion.ts";
-import { makeField, FIELD_SIZE, FIELD_WIDTH } from "./field.ts";
+import {
+	cameraAt, distanceAt, driftAt, FINAL_Z, finishAt, shotAt, speedAt, trackDistance, trackHeading, trackX, trackY,
+} from "./motion.ts";
 import { titaniumGeometry } from "./titanium.ts";
 
 describe("Overdrive", () => {
@@ -25,8 +26,8 @@ describe("Overdrive", () => {
 	});
 
 	it("cuts to a single shot on the cue and holds only the artwork after clear", () => {
-		const cuts = [0, C.ignition, ...C.macros, C.grid, C.launch, C.wind, C.impact, C.clear];
-		const shots = ["blank", "ignition", "carbon", "turbine", "gears", "exhaust", "grid", "run", "wind", "metal", "art"];
+		const cuts = [0, C.ignition, ...C.macros, C.grid, C.launch, C.track, C.impact, C.clear];
+		const shots = ["blank", "ignition", "carbon", "turbine", "gears", "exhaust", "grid", "run", "track", "metal", "art"];
 		cuts.forEach((t, i) => {
 			expect(shotAt(t)).toBe(shots[i]);
 			if (i) expect(shotAt(t - 1e-6)).toBe(shots[i - 1]);
@@ -36,7 +37,6 @@ describe("Overdrive", () => {
 			expect(shotAt(t)).toBe("art");
 			expect(finishAt(t)).toBe(0);
 		}
-		expect(windTime(C.impact - 1e-6)).toBe(windTime(C.silence));
 	});
 
 	it("locks to the final camera even when seeking backwards", () => {
@@ -81,34 +81,90 @@ describe("Overdrive", () => {
 		g.dispose();
 	});
 
-	it("keeps the wind mask closed over every silhouette, including adjoining pixels", () => {
-		const field = makeField();
-		const data = field.image.data!;
-		const scale = FIELD_SIZE / FIELD_WIDTH;
-		// The output clips the interpolated signed distance at zero. Check all
-		// four texels supporting every interior sample against the actual paths.
-		let leaks = 0, outside = 0;
-		for (let y = 0; y < LOGO_SIZE; y += 7) for (let x = 0; x < LOGO_SIZE; x += 7) {
-			const inside = LOGO_SILHOUETTES.some(({ points }) => {
-				let hit = false;
-				for (let i = 0; i < points.length; i++) {
-					const [a, b] = points[i]!, [c, d] = points[(i + 1) % points.length]!;
-					if ((b > y) !== (d > y) && x < a + (c - a) * (y - b) / (d - b)) hit = !hit;
-				}
-				return hit;
-			});
-			const u = Math.floor((x - 512) / 100 * scale + FIELD_SIZE / 2 - 0.5);
-			const v = Math.floor((512 - y) / 100 * scale + FIELD_SIZE / 2 - 0.5);
-			const k = v * FIELD_SIZE + u;
-			for (const j of [k, k + 1, k + FIELD_SIZE, k + FIELD_SIZE + 1]) {
-				if (data[4 * j]! > 128) {
-					if (inside) leaks++;
-					else outside++;
+	it("places the rear axle on the bar and stem at their cues", () => {
+		for (const [t, x, y, angle] of [
+			[C.barFrom, -2.45, 1.205, 0], [C.barTo, 2.31, 1.205, 0],
+			[C.stemFrom, -0.08, 3.595, 1.5 * Math.PI], [C.stemTo, -0.08, -4.62, 1.5 * Math.PI],
+		] as const) {
+			const s = trackDistance(t);
+			expect(trackX(s)).toBeCloseTo(x, 9);
+			expect(trackY(s)).toBeCloseTo(y, 9);
+			expect(trackHeading(s)).toBeCloseTo(angle, 9);
+		}
+		expect(trackY(trackDistance(C.traceTo - 0.01)) + 0.6).toBeLessThan(-21.58 / 2);
+	});
+
+	it("keeps positive continuous speed and heading through the slide", () => {
+		const h = 1e-5;
+		let min = Infinity, jump = 0, yaw = 0;
+		for (let i = 0; i <= 1760; i++) {
+			const t = C.track + i / 1000;
+			const a = trackDistance(t - h), b = trackDistance(t), c = trackDistance(t + h);
+			min = Math.min(min, (c - a) / (2 * h));
+			jump = Math.max(jump, Math.abs(c + a - 2 * b) / h);
+			yaw = Math.max(yaw, Math.abs(trackHeading(c) + driftAt(c) - trackHeading(a) - driftAt(a)));
+		}
+		expect(min).toBeGreaterThan(12);
+		expect(jump).toBeLessThan(0.005);
+		expect(yaw).toBeLessThan(0.0004);
+	});
+
+	it("moves the overhead camera C1 and freezes on the final framing", () => {
+		const camera = new PerspectiveCamera(), h = 1e-5;
+		const a = new Vector3(), b = new Vector3();
+		let jump = 0;
+		for (let i = 1; i <= 1939; i++) {
+			const t = C.track + i / 1000;
+			cameraAt(camera, t - h);
+			a.copy(camera.position);
+			cameraAt(camera, t);
+			b.copy(camera.position);
+			expect(camera.quaternion.w).toBe(1);
+			cameraAt(camera, t + h);
+			jump = Math.max(jump, a.add(camera.position).addScaledVector(b, -2).length() / h);
+		}
+		expect(jump).toBeLessThan(0.01);
+		for (const t of [C.silence, C.impact - h]) {
+			cameraAt(camera, t);
+			expect(camera.position.toArray()).toEqual([0, 0, FINAL_Z]);
+		}
+	});
+
+	it("fits even the steered car and wing tips until the bottom exit", () => {
+		const camera = new PerspectiveCamera(), p = new Vector3();
+		for (const aspect of [21 / 9, 16 / 9, 4 / 3, 0.7]) {
+			camera.aspect = aspect;
+			let limit = 0;
+			for (let i = 0; i <= 1400; i++) {
+				const t = 4.28 + i / 1000, s = trackDistance(t), yaw = trackHeading(s) + driftAt(s);
+				cameraAt(camera, t);
+				camera.updateMatrixWorld();
+				for (const x of [-0.61, 2.55]) for (const y of [-0.67, 0.67]) {
+					p.set(trackX(s) + x * Math.cos(yaw) - y * Math.sin(yaw),
+						trackY(s) + x * Math.sin(yaw) + y * Math.cos(yaw), 0.56).project(camera);
+					limit = Math.max(limit, Math.abs(p.x), Math.abs(p.y));
 				}
 			}
+			expect(limit).toBeLessThan(1);
 		}
-		expect(leaks).toBe(0);
-		expect(outside).toBeGreaterThan(40000);
-		field.dispose();
+	});
+
+	it("winds every car triangle outwards, including the caps", () => {
+		const g = carGeometry(), index = g.index!, p = g.attributes.position!, n = g.attributes.normal!;
+		const a = new Vector3(), b = new Vector3(), c = new Vector3(), normal = new Vector3();
+		let reversed = 0, volume = 0;
+		for (let i = 0; i < index.count; i += 3) {
+			const j = index.getX(i), k = index.getX(i + 1), l = index.getX(i + 2);
+			a.fromBufferAttribute(p, j);
+			b.fromBufferAttribute(p, k);
+			c.fromBufferAttribute(p, l);
+			const face = b.sub(a).cross(c.sub(a));
+			volume += a.dot(face) / 6;
+			normal.fromBufferAttribute(n, j).add(c.fromBufferAttribute(n, k)).add(c.fromBufferAttribute(n, l));
+			if (face.dot(normal) <= 0) reversed++;
+		}
+		expect(volume).toBeGreaterThan(0);
+		expect(reversed).toBe(0);
+		g.dispose();
 	});
 });

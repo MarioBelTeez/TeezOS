@@ -25,7 +25,7 @@ All CC0 (public domain), from `https://opengameart.org/content/<name>`:
 
 For Mochi also: `18-random-video-game-sound-effects`, `3-pop-sounds`, `bell-dingschimes`, `bubble-sound-effects`, `bubbles-pop`, `pop-sounds`, `spring-sounds`. Her toy piano, bells, plucked strings and springs are calculated in the recipe.
 
-For Overdrive also, from [BigSoundBank](https://bigsoundbank.com) (CC0), each in its own subfolder: `0534` (AC Cobra 427), `0600` (Aston Martin) and `0675` (a broken exhaust); and `rocket-engine` from OpenGameArt.
+For Overdrive also, from [BigSoundBank](https://bigsoundbank.com) (CC0), each in its own subfolder: `0534` (AC Cobra 427), `0600` (Aston Martin), `0675` (a broken exhaust), `2368` and `2369` (screeching tyres); and `rocket-engine` from OpenGameArt.
 
 ## Mochi's voice
 

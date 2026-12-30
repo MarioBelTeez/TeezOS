@@ -13,6 +13,11 @@ const TEETH = [24, 18] as const;
 const SIZES = TEETH.map((n) => n * MODULE / 2);
 const STRIP = 0.025;
 const HEAT = 1.65;
+/** The light in the opening: low sun and glowing metal. Nothing in it is grey or blue. */
+const LAMP = "vec3(1.0, 0.80, 0.56)";
+const warmStudio = studio
+	.replace("const vec3 ice = vec3(0.77, 0.87, 1.0)", `const vec3 ice = ${LAMP}`)
+	.replace("vec3(1.0, 0.07, 0.03) * c * 1.1", "vec3(1.0, 0.10, 0.012) * c * 1.5");
 const TAU = Math.PI * 2;
 
 function carbonPanel(): BufferGeometry {
@@ -173,7 +178,8 @@ const vertex = /* glsl */`
 `;
 
 const fragment = /* glsl */`
-	${studio}
+	${warmStudio}
+	const vec3 ember = vec3(1.0, 0.105, 0.008);
 	uniform float phase, macro;
 	varying vec3 p, n, local;
 	varying vec2 id;
@@ -191,8 +197,8 @@ const fragment = /* glsl */`
 			float line = y + (macro < 0.0 ? 0.05 : 0.89);
 			float power = macro < 0.0 ? smoothstep(0.0, 0.26, phase) : 1.0;
 			float reflection = panel(p, ray, vec3(0.0, -1.95, 1.6), vec3(8.0, -1.95, 0.0), vec3(0.024, 0.1, 0.0));
-			c = carbon(p.xy, N, v, light) * (macro < 0.0 ? 0.07 * power : 1.0);
-			c += red * power * (3.5 * stripe(line, ${STRIP}, 0.009) + 0.34 * exp(-6.0 * abs(line)) + 0.82 * reflection);
+			c = carbon(p.xy, N, v, 2.4 * light) * (macro < 0.0 ? 0.07 * power : 1.0);
+			c += ember * power * (3.2 * stripe(line, ${STRIP}, 0.009) + 0.34 * exp(-6.0 * abs(line)) + 0.82 * reflection);
 		} else if (id.x < 4.5) {
 			float occlusion = smoothstep(-0.48, 0.19, local.z);
 			float polish = id.x < 1.5 ? 0.85 : id.x < 2.5 ? 0.27 : 0.57;
@@ -202,14 +208,17 @@ const fragment = /* glsl */`
 			if (id.x > 3.5) c *= 0.68 + 0.32 * smoothstep(0.56, 0.69, radius);
 		} else {
 			float hot = phase * 0.76 + 0.23 - p.y * 0.21 + 0.08 * sin(3.2 * p.x + id.y);
-			vec3 oxide = mix(vec3(0.13, 0.15, 0.18), vec3(0.62, 0.34, 0.10), smoothstep(0.04, 0.36, hot));
-			oxide = mix(oxide, vec3(0.14, 0.17, 0.53), smoothstep(0.32, 0.59, hot));
+			vec3 oxide = mix(vec3(0.10, 0.075, 0.055), vec3(0.50, 0.25, 0.07), smoothstep(0.04, 0.36, hot));
+			oxide = mix(oxide, vec3(0.30, 0.045, 0.012), smoothstep(0.32, 0.59, hot));
 			float heat = smoothstep(0.53, 1.32, hot);
 			float lit = 0.5 + 0.5 * dot(N, normalize(vec3(-0.5, 0.75, 0.45)));
 			float turned = filteredWave(local.x * 26.0 + local.y * 19.0);
 			c = oxide * (0.04 + 0.34 * lit * lit + 0.02 * turned) + light * mix(vec3(0.62), oxide, 0.45) * 0.8 + ice * rimLight * 0.05;
 			c += vec3(1.0, 0.035 + 0.16 * heat, 0.004) * heat * ${HEAT} * (0.30 + 0.75 * lit);
 		}
+		// Copper in the shadows, pale gold where the lamp hits, and black between.
+		float level = max(c.r, max(c.g, c.b));
+		c *= mix(vec3(0.62, 0.13, 0.035), vec3(1.22, 1.10, 0.92), smoothstep(0.015, 0.42, level));
 		gl_FragColor = vec4(c, clamp(0.5 + 0.23 * p.z, 0.0, 1.0));
 	}
 `;

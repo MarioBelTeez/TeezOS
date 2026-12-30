@@ -1,8 +1,7 @@
-"""Overdrive: ignition, five red lights, three gears flat out, then nothing, then titanium. The engines are real ones, played along the revs."""
+"""Overdrive: ignition, five red lights, three gears flat out, a hairpin on burning tyres, then nothing, then titanium. The engines are real ones, played along the revs."""
 from desk import *
 from kit import ui
-L=7.8
-LOW=float(os.environ.get("OVERDRIVE_LOW","1"))  # the engine's pitch as a whole
+L=8.9
 T=lambda s:np.arange(int(s*SR))/SR
 hz=lambda n:440*2**((n-69)/12)
 def norm(x): return x/max(1e-9,np.abs(x).max())
@@ -37,7 +36,7 @@ def titanium(n,length,t60):
     """A struck bar of metal: its overtones are not in tune, its note is."""
     t=T(length); f=hz(n); x=sum(a*np.sin(2*np.pi*f*q*t+q)*10**(-3*t/(t60*d)) for q,a,d in [(1,1,1),(1.003,.7,1),(2.76,.4,.5),(5.4,.22,.28),(8.93,.12,.16)] if f*q<14000); return fade(norm(np.stack([x,np.roll(x,25)],1))*np.minimum(1,t/.002)[:,None],.05)
 def mix():
-    c=cues("overdrive"); on,mac,grid,lights,go,gears,wind,shape,quiet,hit,click=(c[k] for k in ("ignition","macros","grid","lights","launch","gears","wind","shape","silence","impact","click")); r=np.random.default_rng(6)
+    c=cues("overdrive"); on,mac,grid,lights,go,gears,track,bar0,bar1,stem0,stem1,quiet,hit,click=(c[k] for k in ("ignition","macros","grid","lights","launch","gears","track","barFrom","barTo","stemFrom","stemTo","silence","impact","click")); r=np.random.default_rng(6)
     d=Desk(L,"Large Wide Echo Hall",wet=.3,room_hp=180,room_lp=7000,pre=.015)
     # Ignition: the switch, the fuel pump, the turbine; each close view has its own sound.
     d.put(ui("mechanical","press",duration=.16,echo=0),on,-4,0,-12); d.put(rec("mechanical_clicks-05",-3),on+.012,-6,0,-10); d.put(low(90,45,.5,.5),on+.01,-14,0,None)
@@ -52,18 +51,18 @@ def mix():
     cobra=tape("0534.wav",9.2,11.4); cl=note(cobra,38,90); mm=tape("0675.wav",36.8,40.4); ml=note(mm,55,95); aston=tape("0600.wav",.6,2.75); al=note(aston,105,260)
     q=[(0,40)]
     for i,l in enumerate(lights): q+=[(l-grid,42+i*4),(l-grid+.07,60+i*5),(l-grid+.13,50+i*5)]
-    q+=[(1.60-grid,80),(1.64-grid,74),(1.69-grid,82),(1.74-grid,75),(go-grid,84)]; q=[(a,b*LOW) for a,b in q]; n=go-grid
+    q+=[(1.60-grid,80),(1.64-grid,74),(1.69-grid,82),(1.74-grid,75),(go-grid,84)]; n=go-grid
     v=[(0,0),(.12,.5)]+[z for i,l in enumerate(lights) for z in ((l-grid,.45+i*.07),(l-grid+.05,.8+i*.05),(l-grid+.13,.5+i*.07))]+[(n-.2,1),(n-.01,1),(n,0)]
     d.put(env(body(loud_evenly(driven(cobra,cl,q,n,.2)),c),v),grid,-9,-.15,-9,bed=True); d.put(env(body(loud_evenly(driven(mm,ml,[(a,b*1.25) for a,b in q],n,.4)),c),v),grid,-11,.15,-9,bed=True)
     # Away: an Aston Martin at full load, the Cobra's bass and a broken exhaust under it. All follow one line
     # of revs. At a change it slides down, and the next recording is blended in along the same line.
     from scipy.ndimage import gaussian_filter1d
-    slide=.17; tops=(212,232,300); feet=(112,150,170); line=[(0,feet[0]),(.3,feet[0]+58),(gears[0]-go,tops[0])]
-    for i,g in enumerate(gears): u=g-go; z=(gears[1] if i==0 else quiet)-go; line+=[(u+slide,feet[i+1]),(u+slide+(z-u-slide)*.45,feet[i+1]+(tops[i+1]-feet[i+1])*.6),(z,tops[i+1])]
-    grid_t=np.arange(int((quiet-go)*SR))/SR; curve=gaussian_filter1d(np.interp(grid_t,*zip(*line)),int(.022*SR))*LOW
-    edges=[0,*(g-go for g in gears),quiet-go]
+    brake=bar1; slide=.17; tops=(212,232,300); feet=(112,150,170); line=[(0,feet[0]),(.3,feet[0]+58),(gears[0]-go,tops[0])]
+    for i,g in enumerate(gears): u=g-go; z=(gears[1] if i==0 else brake)-go; line+=[(u+slide,feet[i+1]),(u+slide+(z-u-slide)*.45,feet[i+1]+(tops[i+1]-feet[i+1])*.6),(z,tops[i+1])]
+    grid_t=np.arange(int((brake-go)*SR))/SR; curve=gaussian_filter1d(np.interp(grid_t,*zip(*line)),int(.022*SR))
+    edges=[0,*(g-go for g in gears),brake-go]
     for i in range(3):
-        a0=edges[i]; b0=min(edges[i+1]+(slide+.05 if i<2 else 0),quiet-go); n=b0-a0; way=[(k/200*n,curve[min(int((a0+k/200*n)*SR),len(curve)-1)]) for k in range(201)]
+        a0=edges[i]; b0=min(edges[i+1]+(slide+.05 if i<2 else 0),brake-go); n=b0-a0; way=[(k/200*n,curve[min(int((a0+k/200*n)*SR),len(curve)-1)]) for k in range(201)]
         t=T(n); up=np.sin(np.clip((t-(.03 if i else 0))/(slide if i else .014),0,1)*np.pi/2); down=np.cos(np.clip((t-(edges[i+1]-a0))/(slide+.05),0,1)*np.pi/2) if i<2 else np.clip((n-t)/.004,0,1)
         # The foot comes off for a moment and goes down again: a dip, never a hole.
         lift=np.ones(len(t))
@@ -87,11 +86,32 @@ def mix():
     # What stands beside the track rushes past, faster and faster.
     at=go+.12; gap=.2
     k=0
-    while at<wind+.05:
+    while at<track-.1:
         x=norm(sweep(noise(.24,40+k),[(0,400),(.09,2100),(.24,250)],0)); d.put(turned(env(x,[(0,0),(.09,1),(.24,0)]),[(0,(-.2,.2)[k%2]),(.12,(-1,1)[k%2]),(.24,(-1,1)[k%2])]),at-.09,-25,0,-8); at+=gap; gap=max(.08,gap*.93); k+=1
-    # Wind tunnel: the engine turns into air.
-    n=quiet-wind; x=norm(noise(n+.3,60)); a=norm(sweep(x,[(0,250),(n,3200)],0)); a=fx(a,hp(110)); d.put(circling(env(a,[(0,0),(.3,.35),(n-.02,1),(n,0)]),[(0,1),(n,4)],.7),wind,-6.5,0,None)
-    x=rec("rocket_engine",-7,length=n+.1); d.put(env(x,[(0,0),(.4,.6),(n-.01,1),(n,0)]),wind,-10,0,None)
+    # From above: the car bursts in along the crossbar, still in the same pull.
+    d.put(low(105,38,.9,.7),track,-9,0,None); x=norm(sweep(noise(.7,60),[(0,700),(.24,3000),(.7,300)],0)); d.put(turned(env(x,[(0,0),(.24,1),(.7,0)]),[(0,-1),(.5,.8)]),track,-15,0,-6)
+    # Off the throttle, two gears down, then flat out down the stem and away: the note sinks as it leaves.
+    n=quiet-.02-bar1; a=stem0-.12-bar1; z=stem1-bar1
+    way=[(0,300),(.10,196),(.15,238),(.25,150),(.30,184),(.40,136),(a,142),(a+.10,176),(z,300),(z+.10,262),(n,214)]
+    k=np.arange(int(n*SR))/SR; curve=gaussian_filter1d(np.interp(k,*zip(*way)),int(.018*SR)); way=[(k[i],curve[i]) for i in range(0,len(k),240)]
+    v=[(0,0),(.03,.7),(.12,.42),(.16,.75),(.26,.40),(.31,.70),(.42,.42),(a,.62),(a+.12,1.05),(z,1.1),(z+.10,.6),(n-.06,.12),(n,0)]; side=[(0,.55),(.3,.6),(a,0),(n,0)]
+    for x,ln,q,db,st in ((aston,al,1,-6,.35),(mm,ml,.5,-7,1.1),(cobra,cl,.36,-8,.5)):
+        y=loud_evenly(driven(x,ln,[(i,j*q) for i,j in way],n,st)); y=body(y,c) if q>.4 else fx(y,lp(1200),drive(9)); d.put(turned(env(y,v),side),bar1-.03,db,0,-8,bed=True)
+    # Real tyres, tuned down: they give way at the end of the bar and bite again on the stem.
+    n=stem0+.24-bar1
+    for name,semi,db,st,seed in (("2369.wav",-5,-2.5,.12,1),("2368.wav",-8,-5,.2,2)):
+        x=tape(name,st,st+1.1); x=resample(x,int(len(x)*2**(-semi/12))); x=fx(x[:int(n*SR)],hp(220),bell(1100,-2,.8),lp(3600)); m=len(x)/SR
+        d.put(turned(env(x,[(0,0),(.05,.9),(m*.45,1),(m*.75,.7),(m,0)]),[(0,.5),(.35,.65),(m,0)]),bar1-.04,db,0,-9)
+    x=norm(fx(noise(n+.3,61),hp(250),lp(1500))); d.put(env(x,[(0,0),(.2,1),(n-.1,.8),(n+.3,0)]),bar1-.02,-21,.2,-8)
+    # The floor scrapes along the bar and down the stem; the embers crackle behind it.
+    for at,m,p0,p1 in ((bar0-.04,.3,-.7,.6),(stem0-.02,.42,0,0)):
+        x=norm(fx(noise(m,int(at*100)),hp(900),lp(5200)))*(.4+.6*np.abs(np.sin(2*np.pi*43*T(m)))[:,None]); d.put(turned(env(x,[(0,0),(.03,1),(m*.7,.6),(m,0)]),[(0,p0),(m,p1)]),at,-20,0,-8)
+    for k in range(16):
+        at=bar0+.12+(quiet-bar0-.2)*k/16; d.put(decay(rec("clink3",r.uniform(-14,-8),length=.1),.03),at,r.uniform(-31,-25),r.uniform(-.5,.5),-8)
+    d.put(low(92,40,.7,.55),stem0,-9,0,None)
+    # The rest of the logo lights up: a breath that climbs, and a relay for every other pixel.
+    t0,t1=c["traceFrom"],c["traceTo"]; x=norm(sweep(noise(t1-t0+.08,63),[(0,250),(t1-t0,2200)],0)); d.put(env(x,[(0,0),(t1-t0,1),(t1-t0+.05,0)]),t0,-17,0,-6)
+    for k in range(4): d.put(ui("mechanical","press",duration=.1,echo=0),t1-.12+k*.04,-17,.3+k*.1,-9)
     d.duck([(go,-5)],.12)
     d.cut(quiet,hit-.004,.012,.004)
     # Titanium. One blow, then metal cooling.
@@ -104,4 +124,4 @@ def mix():
     x=tape("0534.wav",14,15.6); x=resample(x,int(len(x)*1.18)); d.put(env(fx(x,lp(900),bell(60,4,.8)),[(0,0),(.3,1),(click-hit-.12,.9),(click-hit+.1,0)]),hit+.12,-7,0,-8)
     s0,s1=c["sweepFrom"],c["sweepTo"]; x=norm(sweep(noise(s1-s0+.1,80),[(0,1500),(.35,4500),(.6,2000)],0)); d.put(turned(env(fx(x,hp(1000)),[(0,0),(.3,1),(s1-s0,0)]),[(0,-.9),(s1-s0,.9)]),s0,-31,0,-2)
     d.put(ui("mechanical","lock",duration=.24,echo=0),click,-5,0,-6); d.put(rec("mechanical_clicks-05",-6),click,-8,0,-6); d.put(titanium(67,1.6,1.3),click,-18,0,0)
-    return d,dict(glue=-9,ratio=1.6,warm=.25,air=0,lufs=-16.5,fade_from=6.6)
+    return d,dict(glue=-9,ratio=1.6,warm=.25,air=0,lufs=-16.5,fade_from=7.7)

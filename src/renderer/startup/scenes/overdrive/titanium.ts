@@ -16,6 +16,8 @@ const EDGE_GAIN = 2.1;
 const RING_SPEED = 29;
 const SOFTBOX_TRAVEL = 13.8;
 const DARK = 0.004025;
+/** The T lands with the heat of the tyres still in it; this is how fast it cools. */
+const COOLING = 5.5;
 
 export function titaniumGeometry(): BufferGeometry {
 	const p: number[] = [], n: number[] = [], cut: number[] = [], paint: number[] = [], piece: number[] = [];
@@ -84,7 +86,7 @@ const bodyVertex = /* glsl */`
 
 const bodyFragment = /* glsl */`
 	${studio}
-	uniform float finish, sweep, edge, fade;
+	uniform float finish, sweep, edge, fade, phase;
 	varying vec3 p, n, paint;
 	varying vec2 id;
 	void main() {
@@ -113,6 +115,8 @@ const bodyFragment = /* glsl */`
 			} else if (id.x < 2.5) {
 				vec3 candy = vec3(0.75294, 0.00182, 0.00651);
 				c = candy * (0.24 + 0.51 * keyLight + 0.62 * env) + env * (0.075 + fresnel * 0.36);
+				float streak = 0.72 + 0.28 * filteredWave(p.y > 0.48 ? 23.0 * p.y : 23.0 * p.x);
+				c += vec3(1.5, 0.21, 0.02) * streak * exp(-${COOLING} * phase);
 			} else {
 				c = red * (0.12 + 0.28 * keyLight + 0.64 * env) * brush + 0.038 * env;
 			}
