@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { stopSpeaking } from "../voice/controller.ts";
 import { onVoiceButton } from "../voice/kokoro-intro.ts";
+import { isMac, isWindows } from "../platform.ts";
 
 /**
  * The mic button: record with MediaRecorder, hand the clip to the main
@@ -56,7 +57,7 @@ export function useDictation(onText: (text: string) => void): {
 			const denied = error instanceof DOMException && (error.name === "NotAllowedError" || error.name === "SecurityError");
 			setState({
 				kind: "error",
-				message: denied ? "The microphone is blocked. Allow it in Windows Settings → Privacy → Microphone." : "No microphone was found.",
+				message: denied ? `The microphone is blocked. Allow it in ${isWindows ? "Windows Settings → Privacy → Microphone" : isMac ? "System Settings → Privacy & Security → Microphone" : "your system's privacy settings"}.` : "No microphone was found.",
 			});
 			return;
 		}

@@ -6,6 +6,7 @@ import { useWorkspaceIcons } from "../../state/icons.ts";
 import { initials } from "../../shell/ActivityBar.tsx";
 import { closeDesksOf, openWorkspace } from "../../shell/dock-actions.ts";
 import { Button, Section } from "./controls.tsx";
+import { fileManager } from "../../platform.ts";
 
 /**
  * The pinned folders (projects): their order, their icon, and unpinning —
@@ -74,7 +75,7 @@ export function ProjectsPage(): React.JSX.Element | null {
 							<button type="button" title="Move down" aria-label={`Move ${workspace.name} down`} onClick={() => move(index, 1)} className={iconButton}>
 								<ArrowDown size={14} />
 							</button>
-							<button type="button" title="Open in File Explorer" aria-label={`Open ${workspace.name} in File Explorer`} onClick={() => void window.teez.workspaces.reveal(workspace.id, "")} className={iconButton}>
+							<button type="button" title={`Open in ${fileManager}`} aria-label={`Open ${workspace.name} in ${fileManager}`} onClick={() => void window.teez.workspaces.reveal(workspace.id, "")} className={iconButton}>
 								<FolderOpen size={14} />
 							</button>
 							<button type="button" title="Unpin" aria-label={`Unpin ${workspace.name}`} onClick={() => unpin(workspace)} className="text-muted hover:text-red">

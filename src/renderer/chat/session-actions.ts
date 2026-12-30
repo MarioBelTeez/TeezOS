@@ -6,6 +6,7 @@ import { useUi } from "../state/ui.ts";
 import { revealPanel } from "../shell/dock-actions.ts";
 import { foldHistory } from "./reduce.ts";
 import { sessionOwner, sessionOwners } from "./session-owners.ts";
+import { trash } from "../platform.ts";
 
 /** Past-session actions shared by the Past sessions panel and the chat tabs. */
 
@@ -63,7 +64,7 @@ export async function deletePastSession(
 		ui.toast("That session is still working in a chat tab. Stop it or wait, then delete it.", "error");
 		return false;
 	}
-	if (!confirmHere(`Delete “${title}”?\n\nIt goes to the Recycle Bin, so it can be restored from there.`)) return false;
+	if (!confirmHere(`Delete “${title}”?\n\nIt goes to the ${trash}, so it can be restored from there.`)) return false;
 	if (owners.idle.length > 0) {
 		for (const chatId of owners.idle) chats.close(chatId);
 		await new Promise((resolve) => setTimeout(resolve, RELEASE_MS));
@@ -80,7 +81,7 @@ export async function deletePastSession(
 		return false;
 	}
 	window.dispatchEvent(new CustomEvent(SESSIONS_CHANGED, { detail: { workspaceId, sessionId } }));
-	ui.toast("Session moved to the Recycle Bin.", "success");
+	ui.toast(`Session moved to the ${trash}.`, "success");
 	return true;
 }
 

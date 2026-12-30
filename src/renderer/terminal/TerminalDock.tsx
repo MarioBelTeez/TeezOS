@@ -16,6 +16,7 @@ import { IconButton } from "../shell/IconButton.tsx";
 import { terminalKeyHandler, type KeyClipboard } from "./keys.ts";
 import { clipboardHere } from "../shell/windows.ts";
 import { usePanelWindow } from "../shell/panel-window.ts";
+import { platform } from "../platform.ts";
 
 /**
  * The terminal dock: real shells in tabs, per workspace. A terminal keeps
@@ -138,8 +139,8 @@ function makeInstance(id: string): Instance {
 		window.teez.terminal.write(id, data);
 	});
 	term.onResize(({ cols, rows }) => window.teez.terminal.resize(id, cols, rows));
-	// Ctrl+C copies when there is a selection, Ctrl+V pastes — as Windows Terminal does.
-	term.attachCustomKeyEventHandler(terminalKeyHandler(term, KEY_CLIPBOARD));
+	// Ctrl+C copies when there is a selection, Ctrl+V pastes, as Windows Terminal does.
+	term.attachCustomKeyEventHandler(terminalKeyHandler(term, KEY_CLIPBOARD, platform));
 	term.open(element);
 	return { term, fit, element };
 }

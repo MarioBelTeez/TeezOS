@@ -9,6 +9,7 @@ import { buildCommands, type Command } from "./commands.ts";
 import { revealPanel } from "./dock-actions.ts";
 import { POP_IN } from "./motion.ts";
 import { inWindow } from "./Overlays.tsx";
+import { shortcuts } from "../platform.ts";
 
 /**
  * Ctrl+P finds a file, Ctrl+K runs a command. Typing ">" in the file box
@@ -137,8 +138,8 @@ export function Palette(): React.JSX.Element | React.ReactPortal | null {
 									onClick={() => choose(row)}
 									className={`flex w-full items-center justify-between px-3 py-1.5 text-left text-[13px] ${isSelected ? "bg-red/20 shadow-[inset_2px_0_0_var(--color-red-hot)]" : ""}`}
 								>
-									{row.command.label}
-									{row.command.keys ? <span className="font-mono text-[10px] text-muted">{row.command.keys}</span> : null}
+									{shortcuts(row.command.label)}
+									{row.command.keys ? <span className="font-mono text-[10px] text-muted">{shortcuts(row.command.keys)}</span> : null}
 								</button>
 							);
 						}

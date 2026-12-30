@@ -15,6 +15,7 @@ import { clipboardHere } from "../shell/windows.ts";
 import { useUi, type MenuItem } from "../state/ui.ts";
 import { FileIcon, GIT_COLORS } from "./FileIcon.tsx";
 import { IconButton } from "../shell/IconButton.tsx";
+import { fileManager } from "../platform.ts";
 
 /**
  * The workspace's files. Folders load when opened; a single click previews a
@@ -183,7 +184,7 @@ function Row({
 			{ label: "New folder here", onSelect: () => openParent(parent, "dir") },
 			{ label: "Rename", onSelect: () => setPending({ rename: entry.path }) },
 			{ label: "Copy path", onSelect: () => void clipboardHere().writeText(entry.path) },
-			{ label: "Reveal in File Explorer", onSelect: () => void window.teez.workspaces.reveal(workspace.id, entry.path) },
+			{ label: `Reveal in ${fileManager}`, onSelect: () => void window.teez.workspaces.reveal(workspace.id, entry.path) },
 			{ separator: true },
 			{
 				label: "Delete",

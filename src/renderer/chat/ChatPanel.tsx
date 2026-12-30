@@ -19,6 +19,7 @@ import { SCROLL_KEYS, isReaderScroll, stickAfterChatChange, stickAfterScroll } f
 import { ChatTabs } from "./ChatTabs.tsx";
 import { Composer, type QuickPrompt } from "./Composer.tsx";
 import { textSizeForKey } from "./text-size.ts";
+import { appKey } from "../platform.ts";
 
 /**
  * The chats of the active workspace: a tab per open chat, the conversation,
@@ -49,7 +50,7 @@ export function ChatPanel({
 	// Ctrl+= / Ctrl+- / Ctrl+0 resize the chat's text while focus is in the
 	// panel; the panel takes focus on click (tabIndex -1) so reading counts.
 	const onKeyDown = (event: React.KeyboardEvent): void => {
-		if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+		if (!appKey(event) || event.altKey) return;
 		const next = textSizeForKey(textSize, event.key);
 		if (next === null) return;
 		// Also keeps Electron's own zoom from scaling the whole window.

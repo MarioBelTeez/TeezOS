@@ -33,6 +33,8 @@ import { Desk } from "./shell/Desk.tsx";
 import { PanelHosts } from "./shell/PanelHosts.tsx";
 import { eachWindow, isTextBox } from "./shell/windows.ts";
 import { VIEW_IDS, VIEW_MODULE } from "../shared/views.ts";
+import { appKey, platform } from "./platform.ts";
+import { altDigit } from "../shared/platform.ts";
 
 const SettingsView = lazy(() => import("./views/SettingsView.tsx").then((m) => ({ default: m.SettingsView })));
 const OnboardingModal = lazy(() => import("./onboarding/OnboardingModal.tsx").then((m) => ({ default: m.OnboardingModal })));
@@ -310,7 +312,7 @@ function Shell(): React.JSX.Element {
 
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent): void => {
-			const ctrl = event.ctrlKey || event.metaKey;
+			const ctrl = appKey(event);
 			const key = event.key.toLowerCase();
 			const ui = useUi.getState();
 			if (ctrl && !event.shiftKey && key === "p") {
@@ -363,9 +365,11 @@ function Shell(): React.JSX.Element {
 			} else if (ctrl && key === "tab") {
 				event.preventDefault();
 				cycleDesk(event.shiftKey ? -1 : 1);
-			} else if (event.altKey && /^[1-9]$/.test(event.key)) {
+			} else {
+				const digit = altDigit({ key: event.key, code: event.code, alt: event.altKey }, platform);
+				if (!digit) return;
 				const desks = useSettings.getState().settings?.layout.desks;
-				const target = desks?.[Number(event.key) - 1];
+				const target = desks?.[Number(digit) - 1];
 				if (target) {
 					event.preventDefault();
 					switchDesk(target.id);

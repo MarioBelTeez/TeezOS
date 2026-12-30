@@ -65,3 +65,30 @@ describe("terminalKeyHandler", () => {
 		expect(handle(key({ key: "a" }))).toBe(true);
 	});
 });
+
+describe("terminalKeyHandler on a Mac", () => {
+	const board = clipboard("x");
+	const term = fakeTerm("hello");
+	const handle = terminalKeyHandler(term, board, "darwin");
+
+	it("leaves every Control key to the shell, whatever is selected", () => {
+		for (const name of ["c", "v", "a", "k", "1", ","]) expect(handle(key({ key: name, ctrlKey: true }))).toBe(true);
+		expect(board.writeText).not.toHaveBeenCalled();
+		expect(term.pasted).toEqual([]);
+	});
+
+	it("passes Command keys on without cancelling them, so the menu's copy and paste still run", () => {
+		const paste = key({ key: "v", metaKey: true });
+		expect(handle(paste)).toBe(false);
+		expect(paste.preventDefault).not.toHaveBeenCalled();
+		expect(handle(key({ key: "k", metaKey: true }))).toBe(false);
+		expect(handle(key({ key: "a", metaKey: true }))).toBe(true);
+	});
+
+	it("passes the desk and terminal shortcuts on", () => {
+		expect(handle(key({ key: "Tab", ctrlKey: true }))).toBe(false);
+		expect(handle(key({ key: "`", ctrlKey: true }))).toBe(false);
+		expect(handle(key({ key: "™", code: "Digit2", altKey: true }))).toBe(false);
+		expect(handle(key({ key: "∂", code: "KeyD", altKey: true }))).toBe(true);
+	});
+});

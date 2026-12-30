@@ -25,6 +25,7 @@ import {
 	joinBrainPath,
 	validateBrainFolderName,
 } from "../../shared/brain-folder.ts";
+import { shortcuts } from "../platform.ts";
 
 const USE_CASES = [
 	{
@@ -646,7 +647,7 @@ export function OnboardingModal({
 									WHAT EACH MODULE DOES
 								</h2>
 								<p className="mt-1 font-mono text-xs text-muted">
-									Every module can be toggled on or off anytime under <span className="text-text">Settings (Ctrl+,)</span>.
+									Every module can be toggled on or off anytime under <span className="text-text">{shortcuts("Settings (Ctrl+,)")}</span>.
 								</p>
 							</div>
 
@@ -667,11 +668,11 @@ export function OnboardingModal({
 														{m.name}
 													</p>
 													<span className="border border-border bg-bg px-1.5 py-0.5 font-mono text-[9.5px] text-muted">
-														{m.shortcut}
+														{shortcuts(m.shortcut)}
 													</span>
 												</div>
 												<p className="mt-1 font-mono text-[11px] leading-relaxed text-muted">
-													{m.desc}
+													{shortcuts(m.desc)}
 												</p>
 											</div>
 										</div>

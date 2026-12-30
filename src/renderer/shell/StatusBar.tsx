@@ -6,6 +6,7 @@ import { useActiveWorkspace } from "../state/settings.ts";
 import { useTree } from "../state/tree.ts";
 import { useChats } from "../state/chats.ts";
 import { revealPanel, togglePanel, useDesk } from "./dock-actions.ts";
+import { shortcuts } from "../platform.ts";
 
 /** One line of facts along the bottom: branch, changes, the agent and what it costs. */
 export function StatusBar(): React.JSX.Element {
@@ -51,7 +52,7 @@ export function StatusBar(): React.JSX.Element {
 					type="button"
 					onClick={() => togglePanel("terminal")}
 					className={`flex items-center gap-1 hover:text-text ${terminalOpen ? "text-text" : ""}`}
-					title="Toggle terminal (Ctrl+`)"
+					title={shortcuts("Toggle terminal (Ctrl+`)")}
 				>
 					<TerminalSquare size={11} />
 					Terminal

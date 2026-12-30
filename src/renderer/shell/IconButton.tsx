@@ -1,3 +1,5 @@
+import { shortcuts } from "../platform.ts";
+
 /** A square icon button with a tooltip, the unit of every toolbar. */
 export function IconButton({
 	label,
@@ -17,8 +19,8 @@ export function IconButton({
 	return (
 		<button
 			type="button"
-			title={label}
-			aria-label={label}
+			title={shortcuts(label)}
+			aria-label={shortcuts(label)}
 			disabled={disabled}
 			onClick={onClick}
 			className={`flex h-7 w-7 items-center justify-center transition-colors disabled:opacity-30 ${

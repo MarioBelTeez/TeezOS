@@ -22,6 +22,7 @@ import { useUi } from "../state/ui.ts";
 import { useTerminals } from "../terminal/TerminalDock.tsx";
 import { IconButton } from "../shell/IconButton.tsx";
 import { revealPanel } from "../shell/dock-actions.ts";
+import { isWindows } from "../platform.ts";
 
 /**
  * The Proxmox host at a glance, refreshed every few seconds while visible:
@@ -160,7 +161,7 @@ function Setup({ onDone }: { readonly onDone: () => void }): React.JSX.Element {
 				<p className="mt-3 text-[14px] leading-relaxed text-[#d8cdd2]">
 					TeezOS uses your existing SSH key to create a dedicated <span className="font-mono text-text">teezai@pve</span> user
 					with a limited role — status, guest power, backups and host reboot; no user, config or guest creation rights — and an API
-					token for it. The token is encrypted with Windows' keystore, and every connection is pinned to the server's own
+					token for it. The token is encrypted with {isWindows ? "Windows'" : "your system's"} keystore, and every connection is pinned to the server's own
 					certificate. Running this again replaces the token.
 				</p>
 				<div className="mt-6 flex items-center gap-2">

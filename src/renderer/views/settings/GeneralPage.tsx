@@ -14,8 +14,11 @@ import {
 import { Button, NumberField, Row, Section, Select, Toggle } from "./controls.tsx";
 import { StartupSection } from "./StartupSection.tsx";
 import { ThemePicker } from "./ThemePicker.tsx";
+import { isWindows } from "../../platform.ts";
 
-/** How TeezAI looks and behaves as an app: theme, sound, notifications, starting with Windows, and first-run setup/tutorial. */
+const START_LABEL = isWindows ? "Start with Windows" : "Start at login";
+
+/** How TeezAI looks and behaves as an app: theme, sound, notifications, starting at login, and first-run setup/tutorial. */
 export function GeneralPage(): React.JSX.Element | null {
 	const notify = useSettings((s) => s.settings?.agent.notify ?? true);
 	const setAgent = useSettings((s) => s.setAgent);
@@ -87,11 +90,11 @@ export function GeneralPage(): React.JSX.Element | null {
 			>
 				<Toggle value={notify} label="Notifications" onChange={(on) => setAgent({ notify: on })} />
 			</Row>
-			<Row label="Start with Windows" hint="Keeps run notifications from the server coming. Installed app only.">
+			<Row label={START_LABEL} hint="Keeps run notifications from the server coming. Installed app only.">
 				{atLogin === null ? (
 					<span className="font-mono text-[11px] text-muted">not available in a dev run</span>
 				) : (
-					<Toggle value={atLogin} label="Start with Windows" onChange={(on) => void window.teez.app.loginItem(on).then(setAtLogin)} />
+					<Toggle value={atLogin} label={START_LABEL} onChange={(on) => void window.teez.app.loginItem(on).then(setAtLogin)} />
 				)}
 			</Row>
 			<Row

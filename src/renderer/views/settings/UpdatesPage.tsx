@@ -3,6 +3,7 @@ import type { UpdateStatus } from "../../../main/update/updater.ts";
 import { Row, Section, Toggle } from "./controls.tsx";
 import { useSettings } from "../../state/settings.ts";
 import { openWhatsNew } from "../../shell/WhatsNew.tsx";
+import { releasePage } from "../../../shared/release-page.ts";
 
 /**
  * TeezOS releases are published on the public MarioBelTeez/TeezOS GitHub
@@ -35,6 +36,10 @@ export function UpdatesPage(): React.JSX.Element {
 					<button type="button" onClick={() => window.teez.updates.install()} className="cut-corner bg-red px-3 py-1 font-condensed text-[11px] uppercase tracking-wider">
 						Restart now
 					</button>
+				) : status?.state === "available" && status.manual ? (
+					<a href={releasePage(status.version)} target="_blank" rel="noreferrer" className="cut-corner bg-red px-3 py-1 font-condensed text-[11px] uppercase tracking-wider">
+						Download
+					</a>
 				) : status?.state === "failed" || status?.state === "current" ? (
 					<button type="button" onClick={() => window.teez.updates.check()} className="ml-3 font-mono text-[11px] text-muted hover:text-text">
 						check now
@@ -58,7 +63,7 @@ function describeUpdate(status: UpdateStatus | null): string {
 		case "current":
 			return `up to date (${status.version})`;
 		case "available":
-			return `${status.version} found, downloading…`;
+			return status.manual ? `${status.version} is out; this install cannot update itself` : `${status.version} found, downloading…`;
 		case "downloading":
 			return `downloading ${status.percent}%`;
 		case "ready":

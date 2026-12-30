@@ -8,6 +8,7 @@ import { Row, Section, Segmented, Select, Toggle, type Option } from "./controls
 import { ProviderSetupList } from "../../onboarding/ProviderSetupList.tsx";
 import { PhoneMirrorSection } from "./PhoneMirrorSection.tsx";
 import { VoiceSection } from "./VoiceSection.tsx";
+import { shortcuts } from "../../platform.ts";
 
 /** New chats: which agent, model, mode and effort; the chat's text size and the hand-over on switching agent. */
 export function ChatPage(): React.JSX.Element | null {
@@ -86,7 +87,7 @@ export function ChatPage(): React.JSX.Element | null {
 				</Row>
 			</Section>
 			<Section title="Chat">
-				<Row label="Text size" hint="Also Ctrl+= and Ctrl+- in a chat; Ctrl+0 back to medium.">
+				<Row label="Text size" hint={shortcuts("Also Ctrl+= and Ctrl+- in a chat; Ctrl+0 back to medium.")}>
 					<Segmented
 						value={chat.textSize}
 						options={[

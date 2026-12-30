@@ -6,6 +6,7 @@ import { useUi, type Toast } from "../state/ui.ts";
 import { usePlaces } from "./popout-store.ts";
 import { placeMenu } from "./place-menu.ts";
 import { POP_IN } from "./motion.ts";
+import { shortcuts } from "../platform.ts";
 
 /** Drawn in a panel's own window when it belongs there. */
 export function inWindow(win: Window | null, node: React.JSX.Element): React.JSX.Element | React.ReactPortal {
@@ -79,7 +80,7 @@ export function ContextMenu(): React.JSX.Element | React.ReactPortal | null {
 							}`}
 						>
 							{item.label}
-							{item.hint ? <span className="font-mono text-[10px] text-muted">{item.hint}</span> : null}
+							{item.hint ? <span className="font-mono text-[10px] text-muted">{shortcuts(item.hint)}</span> : null}
 						</button>
 					),
 				)}
