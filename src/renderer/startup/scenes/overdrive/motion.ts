@@ -41,7 +41,7 @@ function integral(t: number, start: number, end: number): number {
 }
 
 function drive(t: number, ramp: typeof smooth): number {
-	let v = 58 * ramp(t, C.launch, 2.18) + 39 * ramp(t, 2, C.track);
+	let v = 58 * ramp(t, C.launch, C.launch + 0.38) + 39 * ramp(t, C.launch + 0.2, C.track);
 	for (let i = 0; i < C.gears.length; i++) {
 		const g = C.gears[i]!, loss = 18 + 6 * i;
 		v += (loss + 28) * ramp(t, g + DROP, g + DROP + RECOVER) - loss * ramp(t, g, g + DROP);
@@ -53,7 +53,7 @@ export const speedAt = (t: number) => drive(t, smooth);
 export const distanceAt = (t: number) => drive(t, integral);
 export const travel = (t: number) => distanceAt(t) - PULLBACK * smooth(t, C.lights[4], C.launch);
 
-const ENTRY = travel(2.88), EXIT = travel(3.73);
+const ENTRY = travel(C.launch + 1.08), EXIT = travel(C.launch + 1.93);
 const RADIUS = (EXIT - ENTRY) / BEND;
 export const heading = (s: number) => BEND * span(s, ENTRY, EXIT);
 export const roadX = (s: number) => RADIUS * (1 - Math.cos(heading(s))) + Math.max(0, s - EXIT) * Math.sin(BEND);
@@ -110,10 +110,10 @@ export function cameraAt(camera: PerspectiveCamera, t: number): void {
 		const z = t < m[0] ? 9 : t < m[1] ? 5.2 : t < m[2] ? 8.6 : t < m[3] ? 7.4 : 9.1;
 		camera.position.set((u - 0.5) * 0.48, 0.13 - 0.19 * u, z - 0.38 * u);
 	} else if (t < C.track) {
-		const s = travel(t), turn = bank(s), go = smooth(t, C.launch, 2.28);
+		const s = travel(t), turn = bank(s), go = smooth(t, C.launch, C.launch + 0.48);
 		const lift = liftAt(t, C.gears[0]) + liftAt(t, C.gears[1]);
 		const swell = surge(t, C.gears[0]) + surge(t, C.gears[1]);
-		camera.fov = 38 + 28 * go + 5 * smooth(t, 2.4, 4.1) - 3.8 * lift + 3 * swell;
+		camera.fov = 38 + 28 * go + 5 * smooth(t, C.launch + 0.6, C.launch + 2.3) - 3.8 * lift + 3 * swell;
 		camera.zoom = mix(Math.min(1, aspect / 1.32), Math.min(1, aspect / 0.83), go);
 		camera.position.set(roadX(s), EYE + 0.0022 * Math.sin(249 * t) + 0.0015 * Math.sin(363 * t), roadZ(s));
 		// Look into the bend. Leave some roll relative to the banked track.

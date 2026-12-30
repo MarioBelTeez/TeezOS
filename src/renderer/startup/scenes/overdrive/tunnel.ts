@@ -64,7 +64,9 @@ function gantry(): BufferGeometry {
 }
 
 const signals = /* glsl */`
-	uniform float lamps[5];
+	uniform float lamps[5], signal;
+	// The eye finds green much brighter than red, so it gets less power.
+	const vec3 green = vec3(0.0, 0.62, 0.10);
 	const float spacing = ${SPACING}, gantry = ${GANTRY}, height = ${HEIGHT};
 `;
 
@@ -133,7 +135,7 @@ const trackFragment = /* glsl */`
 					float dx = q.x - (float(i) - 2.0) * spacing * ahead / max(z, 0.01) + ripple;
 					float glint = exp(-sq(dx / 0.23) - sq((ahead - mirrored) / 4.6));
 					float pool = 1.0 / (1.0 + sq((q.x - (float(i) - 2.0) * spacing) * 0.72) + sq((q.z - gantry) * 0.32));
-					base += red * lamps[i] * (0.39 * glint + 0.055 * pool);
+					base += mix(red, green, signal) * lamps[i] * (0.39 * glint + 0.055 * pool);
 				}
 			}
 		} else {
@@ -150,7 +152,7 @@ const trackFragment = /* glsl */`
 			lights += mainLight * (0.028 + 0.05 * sequence) * exp(-abs(y - 2.74) * 0.9) + rail * 0.05 * exp(-abs(y - 0.51) * 1.6);
 			if (drive.x < gantry) for (int i = 0; i < 5; i++) {
 				vec3 delta = vec3(q.x - (float(i) - 2.0) * spacing, y - height, (q.z - gantry) * 0.61);
-				base += red * lamps[i] * (0.05 + 2.2 * dark * abs(N.y) + 1.6 * seam) * 0.3 / (1.0 + 0.8 * dot(delta, delta));
+				base += mix(red, green, signal) * lamps[i] * (0.05 + 2.2 * dark * abs(N.y) + 1.6 * seam) * 0.3 / (1.0 + 0.8 * dot(delta, delta));
 			}
 			float mist = filteredWave(y * 36.0 + 0.09 * q.z - now * 2.5) * filteredWave(y * 17.0 - 0.2 * q.z);
 			base += ice * 0.021 * pow(max(0.0, mist), 4.0) * (1.0 - go);
@@ -193,15 +195,16 @@ const lampFragment = /* glsl */`
 			float die = mix(0.38, 1.0 - smoothstep(0.23, 0.45, dist), resolved);
 			float lens = 1.0 - smoothstep(0.56, 0.64, r);
 			c += vec3(0.034, 0.002, 0.004) * (0.28 + die) + 0.064 * spec;
-			c += red * on * lens * (0.2 + 1.5 * die) * (1.15 - 0.6 * r) + vec3(0.14, 0.019, 0.003) * on * die;
+			c += mix(red, green, signal) * on * lens * (0.2 + 1.5 * die) * (1.15 - 0.6 * r)
+				+ mix(vec3(0.14, 0.019, 0.003), vec3(0.05, 0.16, 0.04), signal) * on * die;
 			c += ice * 0.059 * stripe(r - 0.59, 0.009, 0.006);
 		} else if (id.x > 0.5) {
 			c += spec * 0.22 + ice * 0.068 * stripe(r - 0.70, 0.012, 0.007);
-			c += red * 0.25 * on * exp(-24.0 * abs(r - 0.635));
+			c += mix(red, green, signal) * 0.25 * on * exp(-24.0 * abs(r - 0.635));
 		} else {
 			for (int i = 0; i < 5; i++) {
 				float gap = length(p.xy - vec2((float(i) - 2.0) * spacing, height));
-				c += red * 0.075 * lamps[i] * exp(-5.0 * abs(gap - 0.72));
+				c += mix(red, green, signal) * 0.075 * lamps[i] * exp(-5.0 * abs(gap - 0.72));
 			}
 		}
 		gl_FragColor = vec4(c, 1.0);
@@ -217,12 +220,12 @@ export function buildTunnel(u: Uniforms) {
 
 export function tunnelAt(u: Uniforms, t: number): boolean {
 	const a = C.gears[0], b = C.gears[1], s = travel(t);
-	u.drive.value.set(s, speedAt(t), smooth(t, C.launch, 2.17), smooth(t, 4.01, C.track));
+	u.drive.value.set(s, speedAt(t), smooth(t, C.launch, C.launch + 0.37), smooth(t, C.track - 0.19, C.track));
 	u.shift.value.set(gearAt(t, a), gearAt(t, b), liftAt(t, a) + liftAt(t, b), surge(t, a) + surge(t, b));
 	u.key.value.set(-2.85 + 1.15 * span(t, C.grid, C.launch), 1.7, 5.5);
 	u.fill.value.set(0, 4.5, 1.5);
 	u.rim.value.set(5.1, 0, 0.6);
-	const off = t < C.launch ? 1 : 0.12 * (1 - smooth(t, C.launch, C.launch + 0.06));
-	for (let i = 0; i < 5; i++) u.lamps.value[i] = off * smooth(t, C.lights[i]!, C.lights[i]! + 0.017);
+	u.signal.value = t < C.launch ? 0 : 1;
+	for (let i = 0; i < 5; i++) u.lamps.value[i] = smooth(t, C.lights[i]!, C.lights[i]! + 0.017);
 	return s < GANTRY + 1.1;
 }

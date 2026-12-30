@@ -136,7 +136,7 @@ describe("Overdrive", () => {
 			camera.aspect = aspect;
 			let limit = 0;
 			for (let i = 0; i <= 1400; i++) {
-				const t = 4.28 + i / 1000, s = trackDistance(t), yaw = trackHeading(s) + driftAt(s);
+				const t = C.track + 0.08 + i / 1000, s = trackDistance(t), yaw = trackHeading(s) + driftAt(s);
 				cameraAt(camera, t);
 				camera.updateMatrixWorld();
 				for (const x of [-0.61, 2.55]) for (const y of [-0.67, 0.67]) {

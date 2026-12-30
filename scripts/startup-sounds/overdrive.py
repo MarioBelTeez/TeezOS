@@ -1,7 +1,7 @@
 """Overdrive: ignition, five red lights, three gears flat out, a hairpin on burning tyres, then nothing, then titanium. The engines are real ones, played along the revs."""
 from desk import *
 from kit import ui
-L=8.9
+L=9.5
 T=lambda s:np.arange(int(s*SR))/SR
 hz=lambda n:440*2**((n-69)/12)
 def norm(x): return x/max(1e-9,np.abs(x).max())
@@ -32,6 +32,10 @@ def loud_evenly(x,much=.6):
     e=np.sqrt(uniform_filter1d((x**2).mean(1),int(.12*SR)))+1e-3; return norm(x/e[:,None]**much)
 def body(x,c):
     return fx(x,hp(32),bell(75,4,.8),bell(180,2.5,.8),drive(7),bell(850,4,.7),bell(2400,6,.6),lp(9000))
+def beep(semi,length):
+    """The pip of a real time signal, tuned, and held for as long as needed by repeating whole waves of it."""
+    x=tape("1629.wav",0,.11); x=resample(x,int(len(x)*2**(-semi/12))); a=int(.03*SR); m=x[:,0]; k=np.arange(int(.018*SR),int(.034*SR)); w=int(.012*SR)
+    k=k[np.argmax([np.dot(m[a:a+w],m[a+j:a+j+w]) for j in k])]; y=np.concatenate([x[:a]]+[x[a:a+k]]*int(length*SR/k+1))[:int(length*SR)]; return fade(y,.012)
 def titanium(n,length,t60):
     """A struck bar of metal: its overtones are not in tune, its note is."""
     t=T(length); f=hz(n); x=sum(a*np.sin(2*np.pi*f*q*t+q)*10**(-3*t/(t60*d)) for q,a,d in [(1,1,1),(1.003,.7,1),(2.76,.4,.5),(5.4,.22,.28),(8.93,.12,.16)] if f*q<14000); return fade(norm(np.stack([x,np.roll(x,25)],1))*np.minimum(1,t/.002)[:,None],.05)
@@ -51,13 +55,13 @@ def mix():
     cobra=tape("0534.wav",9.2,11.4); cl=note(cobra,38,90); mm=tape("0675.wav",36.8,40.4); ml=note(mm,55,95); aston=tape("0600.wav",.6,2.75); al=note(aston,105,260)
     q=[(0,40)]
     for i,l in enumerate(lights): q+=[(l-grid,42+i*4),(l-grid+.07,60+i*5),(l-grid+.13,50+i*5)]
-    q+=[(1.60-grid,80),(1.64-grid,74),(1.69-grid,82),(1.74-grid,75),(go-grid,84)]; n=go-grid
+    q+=[(go-.28-grid,80),(go-.22-grid,73),(go-.16-grid,83),(go-.10-grid,75),(go-grid,88)]; n=go-grid
     v=[(0,0),(.12,.5)]+[z for i,l in enumerate(lights) for z in ((l-grid,.45+i*.07),(l-grid+.05,.8+i*.05),(l-grid+.13,.5+i*.07))]+[(n-.2,1),(n-.01,1),(n,0)]
     d.put(env(body(loud_evenly(driven(cobra,cl,q,n,.2)),c),v),grid,-9,-.15,-9,bed=True); d.put(env(body(loud_evenly(driven(mm,ml,[(a,b*1.25) for a,b in q],n,.4)),c),v),grid,-11,.15,-9,bed=True)
     # Away: an Aston Martin at full load, the Cobra's bass and a broken exhaust under it. All follow one line
     # of revs. At a change it slides down, and the next recording is blended in along the same line.
     from scipy.ndimage import gaussian_filter1d
-    brake=bar1; slide=.17; tops=(212,232,300); feet=(112,150,170); line=[(0,feet[0]),(.3,feet[0]+58),(gears[0]-go,tops[0])]
+    brake=bar1; slide=.17; tops=(212,232,300); feet=(112,150,170); line=[(0,feet[0]),(.10,feet[0]+92),(.17,feet[0]+70),(.24,feet[0]+84),(.42,feet[0]+56),(gears[0]-go,tops[0])]
     for i,g in enumerate(gears): u=g-go; z=(gears[1] if i==0 else brake)-go; line+=[(u+slide,feet[i+1]),(u+slide+(z-u-slide)*.45,feet[i+1]+(tops[i+1]-feet[i+1])*.6),(z,tops[i+1])]
     grid_t=np.arange(int((brake-go)*SR))/SR; curve=gaussian_filter1d(np.interp(grid_t,*zip(*line)),int(.022*SR))
     edges=[0,*(g-go for g in gears),brake-go]
@@ -75,8 +79,14 @@ def mix():
         for k in range(2): d.put(decay(tape("0534.wav",1.18+k*.05,1.5),.12),g+.05+k*.045,-16-k*2,(-.3,.3)[k],-6)
     # Five lights: a heavy relay each.
     for i,l in enumerate(lights): d.put(ui("mechanical","toggle-on",duration=.18,echo=0),l,-10,(-.5,-.25,0,.25,.5)[i],-9); d.put(low(120,55,.25,.22),l,-15,0,None); d.put(decay(rec("#7.wav",-8+i),.2),l,-22,(-.5,-.25,0,.25,.5)[i],-6)
-    x=norm(sweep(noise(.3,8),[(0,500),(.28,3000)],0)); d.put(env(x,[(0,0),(.26,1),(.28,0)]),go-.28,-27,0,-6)
-    # Lights out.
+    # The start signal: one low pip for each red light, a longer and higher one for green, as over a circuit's loudspeakers.
+    for i,l in enumerate(lights): d.put(fx(beep(-7,.13),hp(300),drive(3),lp(4200)),l,-9,(-.3,-.15,0,.15,.3)[i],-9)
+    d.put(env(fx(beep(0,.62),hp(300),drive(3),lp(4800)),[(0,1),(.42,.9),(.62,0)]),go,-9.5,0,-8)
+    # Green. The clutch bites, the rear tyres spin and scream, the exhaust cracks, and the car digs in.
+    x=tape("2371.wav",4.42,5.9); x=resample(x,int(len(x)*2**(5/12))); m=.95; x=fx(x[:int(m*SR)],hp(180),bell(900,-2,.8),lp(3200)); d.put(turned(env(x,[(0,0),(.02,1),(.30,.85),(.6,.35),(m,0)]),[(0,-.15),(m,.15)]),go+.01,-6.5,0,-9)
+    x=norm(fx(noise(1.0,31),hp(160),lp(1300))); d.put(env(x,[(0,0),(.04,1),(.35,.6),(1.0,0)]),go,-15,0,-8)
+    d.put(low(78,34,1.3,1.1,.09),go+.03,-6,0,None); x=rec("rocket_engine",-5,length=1.0); d.put(env(x,[(0,0),(.03,1),(.4,.5),(1.0,0)]),go,-9,0,-8)
+    for k,(at,g) in enumerate(((.0,-7),(.07,-11),(.16,-9),(.25,-13))): d.put(decay(tape("0534.wav",1.18+k*.04,1.6),.16),go+at,g,(-.35,.35,-.2,.25)[k],-7)
     d.put(low(130,41,1.0,.8),go,-8,0,None); d.put(blast(-2,.5,5000,260),go,-13,0,-8); d.put(env(norm(sweep(noise(.8,9),[(0,3800),(.8,400)],0)),[(0,0),(.02,1),(.8,0)]),go,-23,0,-4)
     for i,at in enumerate(gears):
         # The lever, a breath of the turbo, and the weight of the next gear leaning in.
@@ -124,4 +134,4 @@ def mix():
     x=tape("0534.wav",14,15.6); x=resample(x,int(len(x)*1.18)); d.put(env(fx(x,lp(900),bell(60,4,.8)),[(0,0),(.3,1),(click-hit-.12,.9),(click-hit+.1,0)]),hit+.12,-7,0,-8)
     s0,s1=c["sweepFrom"],c["sweepTo"]; x=norm(sweep(noise(s1-s0+.1,80),[(0,1500),(.35,4500),(.6,2000)],0)); d.put(turned(env(fx(x,hp(1000)),[(0,0),(.3,1),(s1-s0,0)]),[(0,-.9),(s1-s0,.9)]),s0,-31,0,-2)
     d.put(ui("mechanical","lock",duration=.24,echo=0),click,-5,0,-6); d.put(rec("mechanical_clicks-05",-6),click,-8,0,-6); d.put(titanium(67,1.6,1.3),click,-18,0,0)
-    return d,dict(glue=-9,ratio=1.6,warm=.25,air=0,lufs=-16.5,fade_from=7.7)
+    return d,dict(glue=-9,ratio=1.6,warm=.25,air=0,lufs=-16.5,fade_from=8.25)

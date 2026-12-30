@@ -24,7 +24,7 @@ export const STARTUP_ANIMATIONS: readonly StartupAnimationInfo[] = [
 	{ id: "singularity", name: "Singularity", description: "Thousands of specks fall into a single point, and burst out to become the logo.", duration: 4.5 },
 	{ id: "mochi", name: "Mochi", description: "Mochi, the cat-hooded girl who lives in TeezOS, knocks on the glass, drops the logo, and catches it.", duration: 7 },
 	{ id: "resonance", name: "Resonance", description: "An old screen warms up onto a dark world of glass. Four notes tune it, and the pieces become the logo.", duration: 5.2 },
-	{ id: "overdrive", name: "Overdrive", description: "Five red lights, three gears flat out, and a racing car seen from above that burns the T into the track.", duration: 7.44 },
+	{ id: "overdrive", name: "Overdrive", description: "Five red lights, green, three gears flat out, and a racing car seen from above that burns the T into the track.", duration: 7.98 },
 ];
 
 export type StartupSettings = {

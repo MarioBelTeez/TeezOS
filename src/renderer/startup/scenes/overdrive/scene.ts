@@ -23,7 +23,7 @@ export class OverdriveScene implements StartupScene {
 	readonly #blank = new Scene();
 	readonly #macros = buildMacros(this.#u);
 	readonly #tunnel = buildTunnel(this.#u);
-	readonly #track: Scene;
+	readonly #track: ReturnType<typeof buildTrack>;
 	readonly #metal = buildTitanium(this.#u);
 	readonly #shots: Scene[];
 	readonly #target: WebGLRenderTarget;
@@ -36,7 +36,7 @@ export class OverdriveScene implements StartupScene {
 		this.#renderer = new WebGLRenderer({ canvas, powerPreference: "high-performance" });
 		this.#theme = new Color(background).convertLinearToSRGB();
 		this.#track = buildTrack(this.#u, quality.tier);
-		this.#shots = [this.#blank, ...this.#macros, this.#tunnel.scene, this.#track, this.#metal.scene];
+		this.#shots = [this.#blank, ...this.#macros, this.#tunnel.scene, this.#track.scene, this.#metal.scene];
 		for (const shot of this.#shots) shot.background = this.#u.backdrop.value;
 
 		this.#target = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: quality.samples, resolveDepthBuffer: false });
@@ -105,7 +105,8 @@ export class OverdriveScene implements StartupScene {
 				return this.#tunnel.scene;
 			case "track":
 				trackAt(u, t, camera.position);
-				return this.#track;
+				this.#track.rest.visible = t >= C.traceFrom && t < C.silence;
+				return this.#track.scene;
 			case "metal":
 			case "art":
 				this.#metal.floor.visible = shot === "metal";

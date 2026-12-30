@@ -105,8 +105,6 @@ const groundFragment = /* glsl */`
 	${timing}
 	${noise}
 	${polygon("letter", shapes.find(s => s.part === "t")!)}
-	${polygon("leftFrame", frames[0]!)}
-	${polygon("rightFrame", frames[1]!)}
 	uniform vec4 axle;
 	uniform float phase, edge;
 	uniform vec2 viewSize, resolution;
@@ -115,28 +113,6 @@ const groundFragment = /* glsl */`
 	const vec3 fire = vec3(1.0, 0.139, 0.009);
 	float mask(float d, float px) {
 		return 1.0 - smoothstep(-0.62 * px, 0.62 * px, d);
-	}
-	float pixelLight(vec2 p, vec4 box, float progress, float start, float px) {
-		vec2 q = max(box.xy - p, p - box.zw);
-		return mask(max(q.x, q.y), px) * smoothstep(start, start + 0.04, progress);
-	}
-	vec3 trace(vec2 p, float px) {
-		float progress = clamp((phase - ${C.traceFrom}) / ${number(C.traceTo - C.traceFrom)}, 0.0, 1.0);
-		// An angular sweep is continuous through the mitres of both paths.
-		float left = leftFrame(p), right = rightFrame(p);
-		float angle = atan(p.x, -p.y + 0.000001);
-		float around = left < right ? mod(-angle + 6.283185, 6.283185) : angle;
-		float along = (around - 0.26) / (left < right ? 3.26 : 1.56);
-		float front = progress / 0.63 - along;
-		float line = exp(-abs(front) * 83.0) * smoothstep(0.0, 0.02, progress);
-		// White-hot at first, then only the rim keeps glowing, like a tube of gas.
-		float inside = max(0.0, -min(left, right));
-		float heat = exp(-3.4 * max(0.0, front));
-		vec3 light = vec3(1.0, 0.86, 0.72) * ${FRAME_GAIN} * smoothstep(-0.01, 0.01, front)
-			* (0.10 + 1.25 * exp(-11.0 * inside) + 1.5 * heat) + vec3(3.9, 3.3, 2.5) * line;
-		float dots = 0.0;
-		${pixelLights}
-		return light * mask(min(left, right), px) + 0.95 * red * min(1.0, dots);
 	}
 	float tyre(float lateral, float px) {
 		return mask(abs(abs(lateral) - 0.46) - 0.116, px);
@@ -212,8 +188,45 @@ const groundFragment = /* glsl */`
 		road += red * exp(-7.5 * abs(d)) * 0.063 * spill * wet;
 		road += mix(red, fire, marks.y) * (0.55 + wet) * marks.y * marks.y * mask(-d, px);
 		vec3 c = (road * stone + brand) * shade;
-		if (phase >= ${C.traceFrom}) c += trace(p, px);
 		gl_FragColor = vec4(c, 1.0);
+	}
+`;
+
+// The rest of the logo, on its own so that the driver can compile it beside the ground instead of after it.
+const traceFragment = /* glsl */`
+	${polygon("leftFrame", frames[0]!)}
+	${polygon("rightFrame", frames[1]!)}
+	uniform float phase;
+	uniform vec2 viewSize, resolution;
+	varying vec2 world;
+	const vec3 red = vec3(1.0, 0.002, 0.006);
+	float mask(float d, float px) {
+		return 1.0 - smoothstep(-0.62 * px, 0.62 * px, d);
+	}
+	float pixelLight(vec2 p, vec4 box, float progress, float start, float px) {
+		vec2 q = max(box.xy - p, p - box.zw);
+		return mask(max(q.x, q.y), px) * smoothstep(start, start + 0.04, progress);
+	}
+	vec3 trace(vec2 p, float px) {
+		float progress = clamp((phase - ${C.traceFrom}) / ${number(C.traceTo - C.traceFrom)}, 0.0, 1.0);
+		// An angular sweep is continuous through the mitres of both paths.
+		float left = leftFrame(p), right = rightFrame(p);
+		float angle = atan(p.x, -p.y + 0.000001);
+		float around = left < right ? mod(-angle + 6.283185, 6.283185) : angle;
+		float along = (around - 0.26) / (left < right ? 3.26 : 1.56);
+		float front = progress / 0.63 - along;
+		float line = exp(-abs(front) * 83.0) * smoothstep(0.0, 0.02, progress);
+		// White-hot at first, then only the rim keeps glowing, like a tube of gas.
+		float inside = max(0.0, -min(left, right));
+		float heat = exp(-3.4 * max(0.0, front));
+		vec3 light = vec3(1.0, 0.86, 0.72) * ${FRAME_GAIN} * smoothstep(-0.01, 0.01, front)
+			* (0.10 + 1.25 * exp(-11.0 * inside) + 1.5 * heat) + vec3(3.9, 3.3, 2.5) * line;
+		float dots = 0.0;
+		${pixelLights}
+		return light * mask(min(left, right), px) + 0.95 * red * min(1.0, dots);
+	}
+	void main() {
+		gl_FragColor = vec4(trace(world, viewSize.y / resolution.y), 1.0);
 	}
 `;
 
@@ -302,9 +315,13 @@ function quads(count: number): InstancedBufferGeometry {
 	return g;
 }
 
-export function buildTrack(u: Uniforms, tier: QualityTier): Scene {
+export function buildTrack(u: Uniforms, tier: QualityTier) {
 	const scene = new Scene();
 	mesh(scene, new PlaneGeometry(2, 2), u, groundVertex, groundFragment);
+	const rest = mesh(scene, new PlaneGeometry(2, 2), u, groundVertex, traceFragment, {
+		transparent: true, depthWrite: false, depthTest: false, blending: AdditiveBlending,
+	});
+	rest.renderOrder = -1;
 	addCar(scene, u);
 	mesh(scene, quads(SPARKS[tier]), u, particleVertex, sparkFragment, {
 		transparent: true, depthWrite: false, blending: AdditiveBlending,
@@ -312,7 +329,7 @@ export function buildTrack(u: Uniforms, tier: QualityTier): Scene {
 	mesh(scene, quads(SMOKE[tier]), u, particleVertex, smokeFragment, {
 		transparent: true, depthWrite: false, defines: { PUFF: 1 },
 	}).renderOrder = 1;
-	return scene;
+	return { scene, rest };
 }
 
 export function trackAt(u: Uniforms, t: number, eye: Vector3): void {

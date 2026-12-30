@@ -11,7 +11,7 @@ export function uniforms() {
 		backdrop: { value: new Color() }, resolution: { value: new Vector2() }, viewSize: { value: new Vector2() },
 		field: { value: makeField() }, axle: { value: new Vector4() },
 		shutter: { value: new Vector3() },
-		drive: { value: new Vector4() }, shift: { value: new Vector4() }, lamps: { value: new Float32Array(5) },
+		drive: { value: new Vector4() }, shift: { value: new Vector4() }, lamps: { value: new Float32Array(5) }, signal: { value: 0 },
 		macro: { value: -1 }, focus: { value: new Vector3() }, sweep: { value: 0 }, edge: { value: 0 },
 		key: { value: new Vector3() }, fill: { value: new Vector3() }, rim: { value: new Vector3() },
 	};
