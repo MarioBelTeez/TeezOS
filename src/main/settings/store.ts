@@ -9,6 +9,7 @@ import { isBag, str, pick, clamp, bool, type Bag } from "../../shared/normalize.
 import { DEFAULT_MODULES, normalizeModules, type Modules } from "../../shared/modules.ts";
 import { normalizePresets, type Preset } from "../../shared/presets.ts";
 import { VIEW_MODULE } from "../../shared/views.ts";
+import { DEFAULT_STARTUP, normalizeStartup, type StartupSettings } from "../../shared/startup-experience.ts";
 import { DEFAULT_THEME_ID, THEME_IDS, type ThemeId } from "../../shared/themes.ts";
 import {
 	BOOT_SOUND_IDS,
@@ -133,6 +134,8 @@ export type Settings = {
 	readonly modules: Modules;
 	readonly presets: readonly Preset[];
 	readonly updates: UpdateSettings;
+	/** The animation TeezOS opens with. */
+	readonly startup: StartupSettings;
 	readonly proxmox: ProxmoxSettings | null;
 	readonly runner: RunnerSettings | null;
 };
@@ -178,6 +181,7 @@ export const DEFAULT_SETTINGS: Settings = {
 	modules: DEFAULT_MODULES,
 	presets: [],
 	updates: { prereleases: false },
+	startup: DEFAULT_STARTUP,
 	proxmox: null,
 	runner: null,
 };
@@ -285,6 +289,7 @@ export function normalizeSettings(raw: unknown): Settings {
 		modules: normalizeModules(raw["modules"], views.hidden),
 		presets: normalizePresets(raw["presets"]),
 		updates: { prereleases: bool(isBag(raw["updates"]) ? raw["updates"]["prereleases"] : undefined, d.updates.prereleases) },
+		startup: normalizeStartup(raw["startup"]),
 		proxmox: normalizeProxmox(raw["proxmox"]),
 		runner,
 	};

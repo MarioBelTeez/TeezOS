@@ -151,6 +151,16 @@ function Shell(): React.JSX.Element {
 	const onboardingCompleted = useSettings((s) => s.settings?.onboardingCompleted);
 	const theme = useSettings((s) => s.settings?.layout.theme);
 	const [claude, setClaude] = useState<ClaudeStatus | null>(null);
+	const loaded = useSettings((s) => s.settings !== null);
+
+	// The desk is drawn two frames after the settings are there: the startup animation may give way.
+	useEffect(() => {
+		if (!loaded) return;
+		let frame = requestAnimationFrame(() => {
+			frame = requestAnimationFrame(() => window.teez.startup.appReady());
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [loaded]);
 
 	// Before settings load the index.css defaults (BelTeez Crimson) show, which is also the default theme.
 	useEffect(() => {

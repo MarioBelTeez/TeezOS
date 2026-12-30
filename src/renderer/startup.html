@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8" />
+		<meta
+			http-equiv="Content-Security-Policy"
+			content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:"
+		/>
+		<title>TeezOS</title>
+		<style>
+			html,
+			body {
+				height: 100%;
+				margin: 0;
+				overflow: hidden;
+				cursor: none;
+				user-select: none;
+			}
+			#scene,
+			#still {
+				position: fixed;
+				inset: 0;
+				width: 100%;
+				height: 100%;
+				display: block;
+			}
+			#still {
+				display: grid;
+				place-items: center;
+				pointer-events: none;
+			}
+			/* The same size and place as the logo at the end of every animation: 44 % of the height. */
+			#still svg {
+				height: min(47.4vh, 60vw);
+				aspect-ratio: 1;
+			}
+		</style>
+	</head>
+	<body>
+		<canvas id="scene"></canvas>
+		<div id="still"></div>
+		<script type="module" src="./startup/main.ts"></script>
+	</body>
+</html>

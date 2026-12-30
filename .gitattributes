@@ -4,3 +4,6 @@
 
 # eSpeak NG dictionaries for the Kokoro voice: compiled data, never line-converted.
 resources/espeak-ng/* binary
+
+# Startup sounds: never line-converted.
+*.ogg binary
