@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { AgentSettings, LayoutSettings, Settings, UpdateSettings } from "../../main/settings/store.ts";
 import { mergeModules, type ModulesPatch } from "../../shared/modules.ts";
+import type { StartupSettings } from "../../shared/startup-experience.ts";
 import type { Preset } from "../../shared/presets.ts";
 
 /**
@@ -17,6 +18,7 @@ type SettingsState = {
 	readonly setModules: (patch: ModulesPatch) => void;
 	readonly setPresets: (presets: readonly Preset[]) => void;
 	readonly setUpdates: (patch: Partial<UpdateSettings>) => void;
+	readonly setStartup: (patch: Partial<StartupSettings>) => void;
 	readonly setOnboardingCompleted: (onboardingCompleted: boolean) => void;
 };
 
@@ -74,6 +76,13 @@ export const useSettings = create<SettingsState>((set, get) => ({
 		if (!current) return;
 		set({ settings: { ...current, updates: { ...current.updates, ...patch } } });
 		void window.teez.settings.update({ updates: patch });
+	},
+
+	setStartup: (patch) => {
+		const current = get().settings;
+		if (!current) return;
+		set({ settings: { ...current, startup: { ...current.startup, ...patch } } });
+		void window.teez.settings.update({ startup: patch });
 	},
 
 	setOnboardingCompleted: (onboardingCompleted) => {

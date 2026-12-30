@@ -12,6 +12,7 @@ import {
 	type SoundPackId,
 } from "../../../shared/sound.ts";
 import { Button, NumberField, Row, Section, Select, Toggle } from "./controls.tsx";
+import { StartupSection } from "./StartupSection.tsx";
 import { ThemePicker } from "./ThemePicker.tsx";
 
 /** How TeezAI looks and behaves as an app: theme, sound, notifications, starting with Windows, and first-run setup/tutorial. */
@@ -37,6 +38,7 @@ export function GeneralPage(): React.JSX.Element | null {
 		<Section title="Appearance">
 			<ThemePicker value={theme} onChange={(id) => setLayout({ theme: id })} />
 		</Section>
+		<StartupSection />
 		<Section title="Sound">
 			<Row label="Interface sounds" hint={packHint}>
 				<Select

@@ -33,6 +33,7 @@ export class PopoutManager {
 	private ticket: (PopoutTicket & { readonly restoring: boolean }) | null = null;
 	private readonly windows = new Map<PanelKind, BrowserWindow>();
 	private state: PopoutState;
+	private covered = false;
 	private readonly main: BrowserWindow;
 	private readonly deps: PopoutDeps;
 
@@ -172,7 +173,13 @@ export class PopoutManager {
 
 	private throttle(): void {
 		if (this.deps.hidden || this.main.isDestroyed()) return;
-		this.main.webContents.setBackgroundThrottling(this.windows.size === 0);
+		this.main.webContents.setBackgroundThrottling(this.windows.size === 0 && !this.covered);
+	}
+
+	/** The startup animation covers the main window: it keeps drawing behind it, so it is all there when the cover fades. */
+	setCovered(covered: boolean): void {
+		this.covered = covered;
+		this.throttle();
 	}
 
 	/** After a theme change: the window buttons follow. */
