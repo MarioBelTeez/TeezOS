@@ -10,6 +10,19 @@ export type ChangelogEntry = { readonly version: string; readonly date: string; 
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
 	{
+		version: "1.5.2",
+		date: "2026-12-30",
+		sections: [
+			{
+				title: "Sound & surface textures",
+				items: [
+					"Settings → General → Sound: pick a tactile sound personality (Mechanical, Cinematic, Studio, Sci-Fi, Arcade, Minimal, or Off), a multi-layered startup foley signature (BelTeez Slash, Hardware Relay, Pixel Deck, or Off), and master volume, with instant Preview buttons.",
+					"Added shared sound (`src/renderer/audio/sfx.ts` on UI SFX) and theme-aware halftone, Bayer pixel-dither, and simplex-grain texture libraries (`src/renderer/textures/`) for animations and panels.",
+				],
+			},
+		],
+	},
+	{
 		version: "1.5.1",
 		date: "2026-12-30",
 		sections: [

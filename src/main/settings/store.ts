@@ -10,6 +10,15 @@ import { DEFAULT_MODULES, normalizeModules, type Modules } from "../../shared/mo
 import { normalizePresets, type Preset } from "../../shared/presets.ts";
 import { VIEW_MODULE } from "../../shared/views.ts";
 import { DEFAULT_THEME_ID, THEME_IDS, type ThemeId } from "../../shared/themes.ts";
+import {
+	BOOT_SOUND_IDS,
+	DEFAULT_BOOT_SOUND,
+	DEFAULT_SOUND_PACK,
+	DEFAULT_SOUND_VOLUME,
+	SOUND_PACK_IDS,
+	type BootSoundId,
+	type SoundPackId,
+} from "../../shared/sound.ts";
 
 /**
  * Everything TeezAI remembers between runs, in one JSON file in `userData`.
@@ -81,6 +90,12 @@ export type LayoutSettings = {
 	readonly locked: boolean;
 	/** The colour theme (src/shared/themes.ts); BelTeez Crimson unless picked. */
 	readonly theme: ThemeId;
+	/** Interface sound personality (src/shared/sound.ts); "off" mutes UI cues. */
+	readonly soundPack: SoundPackId;
+	/** Multi-layered startup foley signature (src/shared/sound.ts); "off" mutes startup audio. */
+	readonly bootSound: BootSoundId;
+	/** Master sound volume from 0 to 100. */
+	readonly soundVolume: number;
 };
 
 export type ProxmoxSettings = {
@@ -156,6 +171,9 @@ export const DEFAULT_SETTINGS: Settings = {
 		activeDeskId: "desk-1",
 		locked: false,
 		theme: DEFAULT_THEME_ID,
+		soundPack: DEFAULT_SOUND_PACK,
+		bootSound: DEFAULT_BOOT_SOUND,
+		soundVolume: DEFAULT_SOUND_VOLUME,
 	},
 	modules: DEFAULT_MODULES,
 	presets: [],
@@ -260,6 +278,9 @@ export function normalizeSettings(raw: unknown): Settings {
 			...normalizeDesks(layout["desks"], layout["activeDeskId"], workspaces.map((w) => w.id), activeWorkspaceId),
 			locked: bool(layout["locked"], d.layout.locked),
 			theme: pick(layout["theme"], THEME_IDS, d.layout.theme),
+			soundPack: pick(layout["soundPack"], SOUND_PACK_IDS, d.layout.soundPack),
+			bootSound: pick(layout["bootSound"], BOOT_SOUND_IDS, d.layout.bootSound),
+			soundVolume: clamp(layout["soundVolume"], 0, 100, d.layout.soundVolume),
 		},
 		modules: normalizeModules(raw["modules"], views.hidden),
 		presets: normalizePresets(raw["presets"]),

@@ -49,4 +49,7 @@ export const CREDITS: readonly { readonly name: string; readonly what: string; r
 	{ name: "Kokoro", what: "Local voice, Apache-2.0", url: "https://huggingface.co/hexgrad/Kokoro-82M" },
 	{ name: "eSpeak NG", what: "Kokoro pronunciation, GPL-3.0", url: "https://github.com/espeak-ng/espeak-ng" },
 	{ name: "ONNX Runtime", what: "Runs the voice model", url: "https://onnxruntime.ai" },
+	{ name: "UI SFX", what: "Interface sound engine, MIT / CC0", url: "https://github.com/romainsimon/uisfx" },
+	{ name: "Paper Shaders", what: "Halftone & dither shaders, Apache-2.0", url: "https://github.com/paper-design/shaders" },
+	{ name: "simplex-noise", what: "Procedural surface grain, MIT", url: "https://github.com/jwagner/simplex-noise.js" },
 ];
