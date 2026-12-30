@@ -6,6 +6,7 @@ const LOADERS: Readonly<Record<StartupAnimationId, () => Promise<StartupAnimatio
 	genesis: () => import("./scenes/genesis/index.ts").then((m) => m.genesis),
 	reactor: () => import("./scenes/reactor/index.ts").then((m) => m.reactor),
 	singularity: () => import("./scenes/singularity/index.ts").then((m) => m.singularity),
+	resonance: () => import("./scenes/resonance/index.ts").then((m) => m.resonance),
 	mochi: () => import("./scenes/mochi/index.ts").then((m) => m.mochi),
 };
 

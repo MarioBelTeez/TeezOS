@@ -1,6 +1,6 @@
 # Startup sounds
 
-Development only. Each startup animation's sound is mixed from real recordings and a few synthesizer notes, by one recipe per animation (`genesis.py`, `reactor.py`, `singularity.py`, `mochi.py`). The recipes read their moments from the animation's own `cues.ts`. The app ships only the result, `src/renderer/startup/scenes/<name>/sound.ogg`.
+Development only. Each startup animation's sound is mixed from real recordings and a few synthesizer notes, by one recipe per animation (`genesis.py`, `reactor.py`, `singularity.py`, `mochi.py`, `resonance.py`). The recipes read their moments from the animation's own `cues.ts`. The app ships only the result, `src/renderer/startup/scenes/<name>/sound.ogg`.
 
 After changing a recipe, `desk.py` or a `cues.ts`, make the sound again, or `sounds.test.ts` fails:
 
@@ -13,6 +13,7 @@ Run it from a folder outside the repo that holds `raw/`, with one subfolder for 
 
 - Python 3.12 with `numpy scipy soundfile pedalboard dawdreamer`, and `ffmpeg`
 - [Surge XT](https://surge-synthesizer.github.io) in its usual Windows place, for the notes and the rooms (its Voxengo impulses, free for any use)
+- Node and TeezOS's own interface sounds, for the recipes that import `kit.py`: `npm i uisfx@0.4.0 --prefix uisfx`
 
 Surge XT starts its notes a little differently every time, so a sound made on another computer is very close, not identical.
 
