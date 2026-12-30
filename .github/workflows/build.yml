@@ -1,0 +1,75 @@
+# Tests and builds TeezOS on Windows, macOS and Linux. It publishes nothing and
+# uses no secrets: the installers are attached to the run, for trying them out.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            files: release/*.exe
+          - name: macOS
+            os: macos-latest
+            files: |
+              release/*.dmg
+              release/*.zip
+          - name: Linux
+            os: ubuntu-latest
+            files: |
+              release/*.AppImage
+              release/*.deb
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      # Some tests make commits in temporary repositories.
+      - name: Git identity for the tests
+        run: |
+          git config --global user.name "TeezOS CI"
+          git config --global user.email "ci@example.invalid"
+          git config --global init.defaultBranch main
+
+      - run: npm ci
+
+      - name: Tests
+        run: npx vitest run
+
+      # Type check, bundle, then the installers of this system, never published.
+      # macOS signs ad hoc here (scripts/build-plan.mjs), also on pull requests.
+      - name: Installers
+        run: npm run package
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          CSC_FOR_PULL_REQUEST: "true"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TeezOS-${{ matrix.name }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+          retention-days: 7

@@ -2,15 +2,17 @@
   "name": "teezai",
   "version": "1.6.0",
   "private": true,
+  "homepage": "https://github.com/MarioBelTeez/TeezOS",
+  "desktopName": "teezos.desktop",
   "description": "Desktop app where Claude Code runs: folder workspaces, chat with approvals, built-in terminal.",
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {
-    "postinstall": "node scripts/ensure-electron.mjs",
+    "postinstall": "node scripts/ensure-electron.mjs && node scripts/ensure-pty.cjs",
     "dev": "electron-vite dev",
     "build": "npm run typecheck && electron-vite build",
     "preview": "electron-vite preview",
-    "package": "npm run build && electron-builder --win",
+    "package": "npm run build && node scripts/package.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
@@ -62,12 +64,65 @@
       "createStartMenuShortcut": true,
       "shortcutName": "TeezOS"
     },
+    "mac": {
+      "icon": "build/icon.icns",
+      "category": "public.app-category.developer-tools",
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "TeezOS uses the microphone for dictation, and for pages in the built-in browser that you allow.",
+        "NSCameraUsageDescription": "Pages in the built-in browser can use the camera when you allow it."
+      },
+      "files": [
+        "!node_modules/@anthropic-ai/claude-agent-sdk-*/**"
+      ],
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ]
+    },
     "linux": {
       "icon": "build/icon.png",
       "category": "Development",
+      "executableName": "teezos",
+      "syncDesktopName": true,
+      "maintainer": "MarioBelTeez <120665552+MarioBelTeez@users.noreply.github.com>",
+      "artifactName": "${productName}-${version}-linux-${arch}.${ext}",
+      "files": [
+        "!node_modules/@anthropic-ai/claude-agent-sdk-*/**"
+      ],
       "target": [
-        "AppImage"
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
       ]
+    },
+    "deb": {
+      "packageName": "teezos"
     },
     "publish": {
       "provider": "github",
