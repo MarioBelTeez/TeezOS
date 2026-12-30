@@ -205,10 +205,27 @@ function Shell(): React.JSX.Element {
 		// A chat closed mid-turn sends nothing more: end what it was running. Closing changes the tab order,
 		// which streaming does not, so this does no work per token. A worker's chat opening does too.
 		const offChats = useChats.subscribe((state, previous) => {
-			if (state.orderByWorkspace === previous.orderByWorkspace) return;
-			useAgentLeads.getState().update(state.chats);
-			for (const chatId of Object.keys(previous.chats)) {
-				if (!state.chats[chatId]) useAgentTree.getState().endChat(chatId);
+			if (state.orderByWorkspace !== previous.orderByWorkspace) {
+				useAgentLeads.getState().update(state.chats);
+				for (const chatId of Object.keys(previous.chats)) {
+					if (!state.chats[chatId]) useAgentTree.getState().endChat(chatId);
+				}
+			}
+			// Show newly started turns and spawned workers on the Live Map & Tree immediately, even while thinking.
+			if (state.chats !== previous.chats) {
+				for (const [chatId, chat] of Object.entries(state.chats)) {
+					if (chat === previous.chats[chatId]) continue;
+					if (chat.running && !previous.chats[chatId]?.running) {
+						if (chat.leadChatId) useAgentLeads.getState().update(state.chats);
+						useAgentTree.getState().startTurn({
+							chatId: chat.chatId,
+							title: chat.byLead ? `TeezAI › ${chat.title}` : chat.title,
+							agent: chat.agent,
+							model: chat.model || chat.sessionModel || (chat.agent === "claude" ? "opus" : ""),
+							effort: effortInUse(chat),
+						});
+					}
+				}
 			}
 		});
 		// Which chats wait for the user. Runs per token, and then only compares references (agent-asks.ts).

@@ -3,7 +3,7 @@ import { agentDefaults } from "../../shared/agent-defaults.ts";
 import { create } from "zustand";
 import type { AgentKind } from "../../main/agents/registry.ts";
 import type { ChatApproval, ChatEvent, ChatPause, ChatRemote } from "../../preload/index.ts";
-import type { ChatSpawned } from "../../shared/orchestrator.ts";
+import type { ChatSpawned, WorkerWorktree } from "../../shared/orchestrator.ts";
 import { splitDataUrl } from "../../shared/images.ts";
 import { confirmHere } from "../shell/windows.ts";
 import { useUi } from "./ui.ts";
@@ -44,6 +44,8 @@ export type Chat = ChatView & {
 	readonly leadChatId?: string;
 	/** A Teez Orchestrator chat: it can start workers with the `teezos` command. */
 	readonly lead?: boolean;
+	/** Isolated git worktree checkout if this chat runs inside one. */
+	readonly worktree?: WorkerWorktree;
 	/** Brought back after a restart; its conversation is read when the tab is first shown. */
 	readonly unread?: boolean;
 };
@@ -65,6 +67,10 @@ export type OpenChatOptions = {
 	readonly inheritLead?: string;
 	/** The TeezAI Helper's chat: no tab, it lives in the Helper drawer or panel. */
 	readonly helper?: boolean;
+	/** True or a slug string to spin up an isolated git worktree for this chat. */
+	readonly worktree?: boolean | string;
+	/** Attach the new chat directly to an existing managed git worktree. */
+	readonly existingWorktree?: WorkerWorktree;
 };
 
 type ChatsState = {
@@ -91,6 +97,10 @@ type ChatsState = {
 	readonly reorder: (workspaceId: string, moved: string, target: string, after: boolean) => void;
 	/** `images` were pasted into the composer; the chat keeps only their thumbnails. */
 	readonly send: (chatId: string, text: string, images?: readonly PastedImage[]) => void;
+	/** Re-sends the last user message (including any attached images) after an interrupted or failed turn. */
+	readonly retryLast: (chatId: string) => void;
+	/** Appends an informational notice card to a chat (used by local `/checkpoint`, `/doctor` commands). */
+	readonly postNotice: (chatId: string, text: string) => void;
 	readonly stop: (chatId: string) => void;
 	readonly approve: (chatId: string, requestId: string, decision: "allow" | "deny", updatedInput?: Record<string, unknown>) => void;
 	readonly setModel: (chatId: string, model: string) => void;
@@ -113,6 +123,8 @@ const restoring = new Map<string, Promise<void>>();
 const restored = new Set<string>();
 /** Chats closed here: a late event from their dying session must not revive them. */
 const closed = new Set<string>();
+/** Last outgoing user turn per chat (with full pasted images), so Retry preserves screenshots. */
+const lastPayloadByChat = new Map<string, { readonly text: string; readonly images: readonly PastedImage[] }>();
 /**
  * Open chats per workspace before opening another asks to close the oldest
  * idle one; each holds a live agent process. Every open chat has a tab, so
@@ -138,8 +150,26 @@ export const useChats = create<ChatsState>((set, get) => {
 			if (!alive[i]) continue;
 			const { agent, model, permission, effort, title, sessionId } = tab;
 			// No AI starts here: that happens with the first message.
-			const chatId = await window.teez.chat.create({ workspaceId, agent, model, permission, effort, ...(sessionId ? { resume: sessionId } : {}), ...(tab.lead ? { role: "lead" as const } : {}) });
+			const chatId = await window.teez.chat.create({
+				workspaceId,
+				agent,
+				model,
+				permission,
+				effort,
+				...(sessionId ? { resume: sessionId } : {}),
+				...(tab.lead ? { role: "lead" as const } : {}),
+				...(tab.worktree ? { existingWorktree: tab.worktree } : {}),
+			});
 			if (!chatId) continue;
+			let restoredWt: WorkerWorktree | undefined;
+			if (tab.worktree) {
+				restoredWt = (await window.teez.chat.worktree?.(chatId).catch(() => null)) ?? undefined;
+				// If the worktree was deleted while TeezOS was closed, never silently drop the tab onto the main branch.
+				if (!restoredWt) {
+					window.teez.chat.close(chatId);
+					continue;
+				}
+			}
 			made[chatId] = {
 				...(get().chats[chatId] ?? EMPTY_CHAT),
 				sessionId,
@@ -153,6 +183,7 @@ export const useChats = create<ChatsState>((set, get) => {
 				createdAt: Date.now(),
 				...(tab.lead ? { lead: true } : {}),
 				...(tab.worker ? { byLead: true } : {}),
+				...(restoredWt ? { worktree: restoredWt } : {}),
 				...(sessionId ? { unread: true } : {}),
 			};
 			if (i === saved.active) front = chatId;
@@ -198,8 +229,25 @@ export const useChats = create<ChatsState>((set, get) => {
 				...(options.resume ? { resume: options.resume } : {}),
 				...(options.lead ? { role: "lead" as const } : options.helper ? { role: "helper" as const } : {}),
 				...(options.inheritLead ? { inheritLead: options.inheritLead } : {}),
+				...(options.worktree !== undefined ? { worktree: options.worktree } : {}),
+				...(options.existingWorktree ? { existingWorktree: options.existingWorktree } : {}),
 			});
-			if (!chatId) return null;
+			const wantsWt = Boolean(options.worktree || options.existingWorktree);
+			if (!chatId) {
+				if (wantsWt) useUi.getState().toast("Could not open an isolated git worktree in this folder.", "error");
+				return null;
+			}
+			let resolvedWt: WorkerWorktree | undefined;
+			if (wantsWt) {
+				resolvedWt = window.teez.chat.worktree
+					? ((await window.teez.chat.worktree(chatId).catch(() => null)) ?? undefined)
+					: options.existingWorktree;
+				if (!resolvedWt) {
+					window.teez.chat.close(chatId);
+					useUi.getState().toast("That isolated git worktree is no longer available.", "error");
+					return null;
+				}
+			}
 
 			const history = options.history ?? [];
 			const base: ChatView = {
@@ -211,6 +259,7 @@ export const useChats = create<ChatsState>((set, get) => {
 			// Events can arrive before this line runs (a failed start is reported
 			// immediately); keep whatever got folded in already.
 			const early = get().chats[chatId];
+			const defaultTitle = resolvedWt ? `Worktree: ${resolvedWt.branch.replace(/^teezos\//, "")}` : "New chat";
 			const chat: Chat = {
 				...(early ?? base),
 				chatId,
@@ -219,9 +268,10 @@ export const useChats = create<ChatsState>((set, get) => {
 				model,
 				permission,
 				effort,
-				title: options.title ?? early?.title ?? "New chat",
+				title: options.title ?? (early?.title && early.title !== "New chat" ? early.title : defaultTitle),
 				createdAt: Date.now(),
 				...(options.lead ? { lead: true } : {}),
+				...(resolvedWt ? { worktree: resolvedWt } : {}),
 			};
 			if (options.helper) {
 				const old = get().helperChatId;
@@ -313,6 +363,7 @@ export const useChats = create<ChatsState>((set, get) => {
 		send: (chatId, text, images = []) => {
 			const trimmed = text.trim();
 			if (!trimmed && images.length === 0) return;
+			lastPayloadByChat.set(chatId, { text: trimmed, images });
 			const title = trimmed || "Image";
 			update(chatId, (chat) => ({
 				...chat,
@@ -320,6 +371,21 @@ export const useChats = create<ChatsState>((set, get) => {
 				title: chat.title === "New chat" ? title.replace(/\s+/g, " ").slice(0, 60) : chat.title,
 			}));
 			window.teez.chat.send(chatId, trimmed, images.map((image) => splitDataUrl(image.url)));
+		},
+
+		retryLast: (chatId) => {
+			const cached = lastPayloadByChat.get(chatId);
+			if (cached) {
+				get().send(chatId, cached.text, cached.images);
+				return;
+			}
+			const cards = get().chats[chatId]?.cards ?? [];
+			const last = [...cards].reverse().find((c) => c.kind === "user");
+			if (last && last.kind === "user") get().send(chatId, last.text);
+		},
+
+		postNotice: (chatId, text) => {
+			update(chatId, (chat) => ({ ...chat, ...addNotice(chat, text) }));
 		},
 
 		stop: (chatId) => window.teez.chat.stop(chatId),
@@ -369,6 +435,7 @@ export const useChats = create<ChatsState>((set, get) => {
 		close: (chatId) => {
 			const chat = get().chats[chatId];
 			closed.add(chatId);
+			lastPayloadByChat.delete(chatId);
 			window.teez.chat.close(chatId);
 			const chats = { ...get().chats };
 			delete chats[chatId];
@@ -394,6 +461,7 @@ export const useChats = create<ChatsState>((set, get) => {
 		handleClosed: (chatId) => {
 			const chat = get().chats[chatId];
 			closed.add(chatId);
+			lastPayloadByChat.delete(chatId);
 			if (!chat) return;
 			const chats = { ...get().chats };
 			delete chats[chatId];
@@ -460,6 +528,7 @@ export const useChats = create<ChatsState>((set, get) => {
 				createdAt: Date.now(),
 				byLead: true,
 				...(spawned.leadChatId ? { leadChatId: spawned.leadChatId } : {}),
+				...(spawned.worktree ? { worktree: spawned.worktree } : {}),
 			};
 			const order = get().orderByWorkspace[spawned.workspaceId] ?? [];
 			set({

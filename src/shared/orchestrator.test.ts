@@ -11,6 +11,16 @@ describe("parseSpawn", () => {
 			title: "Docs check",
 			workspace: "TeezMind",
 		});
+		expect(parseSpawn({ agent: "claude", task: "refactor auth", worktree: true })).toEqual({
+			agent: "claude",
+			task: "refactor auth",
+			worktree: true,
+		});
+		expect(parseSpawn({ agent: "claude", task: "refactor auth", worktree: "auth-branch" })).toEqual({
+			agent: "claude",
+			task: "refactor auth",
+			worktree: "auth-branch",
+		});
 	});
 
 	it("refuses anything else", () => {
@@ -82,6 +92,11 @@ describe("argsToCall", () => {
 		const { argsToCall } = await import("./orchestrator.ts");
 		expect(argsToCall(["status"])).toEqual({ method: "GET", path: "/status" });
 		expect(argsToCall(["spawn", "--agent", "codex", "--title=Review", "Review", "src/"])).toEqual({ method: "POST", path: "/workers", body: { agent: "codex", task: "Review src/", title: "Review" } });
+		expect(argsToCall(["spawn", "--agent", "claude", "--worktree", "Isolate", "edits"])).toEqual({ method: "POST", path: "/workers", body: { agent: "claude", task: "Isolate edits", worktree: true } });
+		expect(argsToCall(["spawn", "--agent", "claude", "--worktree=feat-x", "Isolate", "edits"])).toEqual({ method: "POST", path: "/workers", body: { agent: "claude", task: "Isolate edits", worktree: "feat-x" } });
+		expect(argsToCall(["worktrees"])).toEqual({ method: "GET", path: "/worktrees" });
+		expect(argsToCall(["diff", "w1"])).toEqual({ method: "GET", path: "/workers/w1/diff" });
+		expect(argsToCall(["merge", "w1", "--message", "feat: done"])).toEqual({ method: "POST", path: "/workers/w1/merge", body: { message: "feat: done" } });
 		expect(argsToCall(["wait", "w1", "w2", "--timeout", "30"])).toEqual({ method: "POST", path: "/wait", body: { ids: ["w1", "w2"], timeout: 30 } });
 		expect(argsToCall(["send", "w1", "go", "on"])).toEqual({ method: "POST", path: "/workers/w1/message", body: { text: "go on" } });
 		expect(argsToCall(["read", "w1/../x"])).toEqual({ method: "GET", path: "/workers/w1%2F..%2Fx" });

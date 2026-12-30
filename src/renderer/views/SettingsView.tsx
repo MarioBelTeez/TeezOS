@@ -5,6 +5,7 @@ import { GeneralPage } from "./settings/GeneralPage.tsx";
 import { ChatPage } from "./settings/ChatPage.tsx";
 import { ModelsPage } from "./settings/ModelsPage.tsx";
 import { ConnectionsPage } from "./settings/ConnectionsPage.tsx";
+import { SkillsPage } from "./settings/SkillsPage.tsx";
 import { EditorPage } from "./settings/EditorPage.tsx";
 import { TerminalPage } from "./settings/TerminalPage.tsx";
 import { BrainPage } from "./settings/BrainPage.tsx";
@@ -21,6 +22,7 @@ const PAGES: Readonly<Record<SettingsPageId, () => React.JSX.Element | null>> = 
 	chat: ChatPage,
 	models: ModelsPage,
 	connections: ConnectionsPage,
+	skills: SkillsPage,
 	editor: EditorPage,
 	terminal: TerminalPage,
 	brain: BrainPage,

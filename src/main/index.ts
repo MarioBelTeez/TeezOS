@@ -9,6 +9,7 @@ import { registerSettingsIpc } from "./ipc/settings.ts";
 import { registerWorkspaceIpc } from "./ipc/workspace.ts";
 import { registerChatIpc } from "./ipc/chat.ts";
 import { registerAgentsIpc } from "./ipc/agents.ts";
+import { registerSkillsIpc } from "./ipc/skills.ts";
 import { ghStatus } from "./github/gh.ts";
 import { findTool } from "./connections/tools.ts";
 import { connectionSecrets, registerConnectionsIpc } from "./ipc/connections.ts";
@@ -489,6 +490,7 @@ if (gotSingleInstanceLock) void app.whenReady().then(() => {
 	const stopUpdates = registerUpdateIpc(currentWindow, secrets, store);
 	registerVoiceIpc({ secrets, kokoro: new KokoroModel(app.getPath("userData")), getWindow: currentWindow });
 	registerAgentsIpc();
+	const stopSkills = registerSkillsIpc(store, currentWindow, connections);
 	// Ask gh who it is signed in as once startup has settled, so the first chat's context already knows.
 	setTimeout(() => void ghStatus.read(), 4_000).unref();
 	const stopMirror = registerMirrorIpc(store, secrets, mirror, currentWindow);
@@ -504,6 +506,7 @@ if (gotSingleInstanceLock) void app.whenReady().then(() => {
 		if (!settings.modules.browser.enabled) browser.disposeAll();
 	});
 	app.on("will-quit", () => {
+		stopSkills();
 		stopMirror();
 		stopUpdates();
 		stopWorkspaces();

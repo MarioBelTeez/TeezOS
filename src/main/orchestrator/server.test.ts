@@ -38,7 +38,12 @@ beforeAll(async () => {
 	});
 	token = orchestrator.newLead();
 	orchestrator.bindLead(token, "lead");
-	server = await startOrchestratorServer(orchestrator);
+	server = await startOrchestratorServer(orchestrator, undefined, undefined, {
+		recall: async (_chatId, rest) => ({ text: `recalled: ${rest.join(" ")}` }),
+		skills: async (_chatId, rest) => ({ text: `skills: ${rest.join(" ") || "list"}` }),
+		checkpoints: async (_chatId, rest) => ({ text: `checkpoints: ${rest.join(" ") || "list"}` }),
+		doctor: async (_chatId, rest) => ({ text: `doctor: ${rest.includes("--fix") ? "fixed" : "checked"}` }),
+	});
 	home = await mkdtemp(join(tmpdir(), "teezos-cli-"));
 	cli = await installCli(home, process.execPath);
 });
@@ -160,6 +165,21 @@ describe("teezos command against the orchestrator server", () => {
 		await req;
 		// Server stays healthy and responsive after the aborted wait.
 		expect((await teezos(["close", id])).out).toContain(`Closed ${id}`);
+	});
+
+	it("allows plain (non-Lead) chats to run harness commands (recall, skills, checkpoints, doctor) while blocking worker spawn", async () => {
+		const plainToken = orchestrator.newToken(false);
+		orchestrator.bindLead(plainToken, "plain-chat-1");
+		const plainEnv = { TEEZOS_URL: server.url, TEEZOS_TOKEN: plainToken };
+
+		expect((await teezos(["recall", "updater", "fix"], plainEnv)).out).toContain("recalled: updater fix");
+		expect((await teezos(["skills", "draft", "my-skill", "-"], plainEnv, "# Skill body")).out).toContain("skills: draft my-skill # Skill body");
+		expect((await teezos(["checkpoints", "list"], plainEnv)).out).toContain("checkpoints: list");
+		expect((await teezos(["doctor", "--fix"], plainEnv)).out).toContain("doctor: fixed");
+
+		const deniedSpawn = await teezos(["spawn", "--agent", "claude", "nope"], plainEnv);
+		expect(deniedSpawn.code).toBe(1);
+		expect(deniedSpawn.err).toContain("Teez Orchestrator");
 	});
 });
 

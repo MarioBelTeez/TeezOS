@@ -3,7 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import { chatRootId } from "../agents/tree.ts";
 import { modelLabelOf } from "../../shared/models.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { Pause } from "lucide-react";
+import { GitBranch, Pause } from "lucide-react";
 import type { Workspace } from "../../main/settings/store.ts";
 import { useChats, type Chat } from "../state/chats.ts";
 import { useSettings } from "../state/settings.ts";
@@ -60,11 +60,33 @@ export function ChatPanel({
 	return (
 		<section data-chat-size={textSize} tabIndex={-1} onKeyDown={onKeyDown} className="flex h-full min-w-0 flex-col outline-none">
 			<ChatTabs workspace={workspace} activeChatId={chatId ?? null} />
+			{chat?.worktree ? <WorktreeStrip branch={chat.worktree.branch} path={chat.worktree.path} /> : null}
 			{chat ? <ChatBody chat={chat} workspace={workspace} /> : <div className="flex-1" />}
 			{chat?.pause ? <PauseBanner chatId={chat.chatId} pause={chat.pause} /> : null}
 			{chat ? <AgentActivity chatId={chat.chatId} /> : null}
 			<Composer workspace={workspace} chat={chat ?? null} quickPrompts={quickPrompts} />
 		</section>
+	);
+}
+
+/** This chat edits its own checkout; a click shows it in Source Control. */
+function WorktreeStrip({ branch, path }: { readonly branch: string; readonly path: string }): React.JSX.Element {
+	const open = (): void => {
+		void import("../panels/GitPanel.tsx").then(() => {
+			window.dispatchEvent(new CustomEvent("teezos:git-tab", { detail: "worktrees" }));
+			revealPanel("git");
+		});
+	};
+	return (
+		<button
+			type="button"
+			onClick={open}
+			title={`${path}\nOpen Source Control worktrees`}
+			className="flex shrink-0 items-center gap-1.5 border-b border-border bg-inset/20 px-4 py-1 text-left font-mono text-[11px] text-muted hover:text-text"
+		>
+			<GitBranch size={11} className="shrink-0 text-red/90" />
+			<span className="truncate">Isolated git worktree: {branch}</span>
+		</button>
 	);
 }
 
@@ -242,9 +264,7 @@ export function ChatBody({ chat, workspace }: { readonly chat: Chat; readonly wo
 				revealPanel("editor");
 			},
 			onRetry: () => {
-				const cards = useChats.getState().chats[chat.chatId]?.cards ?? [];
-				const last = [...cards].reverse().find((c) => c.kind === "user");
-				if (last && last.kind === "user") useChats.getState().send(chat.chatId, last.text);
+				useChats.getState().retryLast(chat.chatId);
 			},
 			onSetup: () => useUi.getState().openSettings("chat"),
 			...(chat.model.startsWith("api:") ? { loginLabel: "Model settings" } : {}),

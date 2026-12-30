@@ -5,6 +5,7 @@ import { useChats, type Chat } from "../state/chats.ts";
 import { useUi, type ComposerMenu } from "../state/ui.ts";
 import { MAX_IMAGES } from "../../shared/images.ts";
 import { councilPrompt } from "../../shared/council.ts";
+import { learnPrompt } from "../../shared/learn.ts";
 import { IMAGE_TYPES, prepareImage, type PastedImage } from "./pasted-images.ts";
 import { agentName } from "./agent-options.ts";
 import { ComposerBar, useOrchestrate } from "./ComposerBar.tsx";
@@ -166,6 +167,54 @@ export function Composer({
 			case "resume":
 				setMenu(null);
 				revealPanel("sessions");
+				return;
+			case "checkpoint": {
+				setMenu(null);
+				const target = chat.chatId;
+				void window.teez.checkpoints.create(workspace.id, argument || "Chat checkpoint").then(
+					(res) => {
+						if (!res.ok) {
+							useUi.getState().toast(res.reason, "error");
+							return;
+						}
+						useChats.getState().postNotice(target, `Checkpoint saved: ${res.value.label} (${res.value.id})`);
+						useUi.getState().toast("Checkpoint saved.", "success");
+					},
+					() => useUi.getState().toast("Could not save a checkpoint.", "error"),
+				);
+				return;
+			}
+			case "doctor": {
+				setMenu(null);
+				const target = chat.chatId;
+				void window.teez.doctor.run(argument.trim() === "--fix").then(
+					(report) => {
+						const { ok, warn, error } = report.summary;
+						const issues = report.checks.filter((c) => c.status !== "ok" && !c.fixed).map((c) => `${c.label}: ${c.detail}`);
+						const fixed = report.fixedCount > 0 ? `, ${report.fixedCount} fixed` : "";
+						const list = issues.length > 0 ? `\n${issues.join("\n")}` : "";
+						const counts = `Doctor: ${ok} ok, ${warn} warnings, ${error} errors${fixed}`;
+						useChats.getState().postNotice(target, `${counts}${list}`);
+						useUi.getState().toast(counts, report.ok ? "success" : "error");
+					},
+					() => useUi.getState().toast("The doctor check could not run.", "error"),
+				);
+				return;
+			}
+			case "learn":
+				setMenu(null);
+				send(chat.chatId, learnPrompt(argument));
+				return;
+			case "rollback":
+				setMenu(null);
+				void import("../panels/GitPanel.tsx").then(() => {
+					window.dispatchEvent(new CustomEvent("teezos:git-tab", { detail: "checkpoints" }));
+					revealPanel("git");
+				});
+				return;
+			case "worktree":
+				setMenu(null);
+				void useChats.getState().openChat(workspace.id, { agent: chat.agent, model: chat.model, permission: chat.permission, effort: chat.effort, worktree: argument || true });
 				return;
 			case "council":
 				setMenu(null);

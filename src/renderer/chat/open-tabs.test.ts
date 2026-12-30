@@ -22,6 +22,13 @@ async function start(): Promise<Store> {
 					created.push(r);
 					return `chat-${created.length}`;
 				},
+				worktree: async (chatId: string) => {
+					const idx = Number(chatId.replace("chat-", "")) - 1;
+					const req = created[idx];
+					const wt = req?.["existingWorktree"] as { id: string; branch: string; path: string } | undefined;
+					if (!wt || gone.has(wt.id)) return null;
+					return wt;
+				},
 				close: () => {},
 				send: () => {},
 			},
@@ -111,4 +118,23 @@ test("with nothing saved, or something unreadable, there is one new chat", async
 	await s.getState().ensureChat("w");
 	expect(titles(s)).toEqual(["New chat"]);
 	expect(parseSavedTabs({ tabs: [{ agent: "gpt" }, 3], active: 0 })).toBeNull();
+});
+
+test("reattaches an isolated worktree tab on restart, and drops it if its worktree was deleted", async () => {
+	const wt = { id: "feat-1a2b3c", branch: "teezos/feat-1a2b3c", path: "C:\\worktrees\\feat-1a2b3c" };
+	const first = await start();
+	await first.getState().openChat("w", { agent: "claude", resume: "s-wt", title: "Isolated task", existingWorktree: wt });
+	await first.getState().openChat("w", { agent: "claude", resume: "s-main", title: "Main task" });
+
+	const second = await start();
+	await second.getState().ensureChat("w");
+	expect(titles(second)).toEqual(["Isolated task", "Main task"]);
+	const wtChat = Object.values(second.getState().chats).find((c) => c.title === "Isolated task");
+	expect(wtChat?.worktree).toEqual(wt);
+
+	// If the worktree folder was deleted while TeezOS was closed, the tab is skipped instead of running on main.
+	gone.add("feat-1a2b3c");
+	const third = await start();
+	await third.getState().ensureChat("w");
+	expect(titles(third)).toEqual(["Main task"]);
 });

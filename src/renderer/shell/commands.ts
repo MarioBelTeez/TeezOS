@@ -79,7 +79,17 @@ export function buildCommands(): Command[] {
 				useUi.getState().setDialog("onboarding");
 			},
 		},
-		{ id: "help.whats-new", label: "What's new in TeezOS", run: () => void import("./WhatsNew.tsx").then((m) => m.openWhatsNew()) },
+		{ id: "settings.skills", label: "Settings: Procedural Skills (sync Claude, Codex & Antigravity)", run: () => useUi.getState().openSettings("skills") },
+		{
+			id: "system.doctor",
+			label: "System: Run TeezOS Doctor",
+			run: () => {
+				void window.teez.doctor
+					.run(false)
+					.then((r) => useUi.getState().toast(`Doctor: ${r.summary.ok} ok, ${r.summary.warn} warnings, ${r.summary.error} errors`, r.ok ? "success" : "error"));
+			},
+		},
+		{ id: "help.whats-new",label: "What's new in TeezOS", run: () => void import("./WhatsNew.tsx").then((m) => m.openWhatsNew()) },
 		{ id: "layout.terminal", label: "Toggle terminal", keys: "Ctrl+`", run: () => togglePanel("terminal") },
 		{ id: "layout.chat", label: "Toggle chat", keys: "Ctrl+J", run: () => togglePanel("chat") },
 		{ id: "layout.explorer", label: "Toggle explorer", keys: "Ctrl+B", run: () => togglePanel("explorer") },
@@ -133,6 +143,30 @@ export function buildCommands(): Command[] {
 				id: "chat.new.agy",
 				label: "New chat with Antigravity",
 				run: () => void useChats.getState().openChat(workspaceId, { agent: "agy" }),
+			},
+			{
+				id: "chat.new.worktree",
+				label: "New chat in isolated git worktree",
+				run: () => void useChats.getState().openChat(workspaceId, { worktree: true }),
+			},
+			{
+				id: "workspace.checkpoint",
+				label: "Workspace: Save checkpoint",
+				run: () => {
+					void window.teez.checkpoints
+						.create(workspaceId, "Manual checkpoint")
+						.then((r) => useUi.getState().toast(r.ok ? `Checkpoint saved (${r.value.id})` : r.reason, r.ok ? "success" : "error"));
+				},
+			},
+			{
+				id: "workspace.checkpoints.show",
+				label: "Workspace: Show checkpoints & rollback",
+				run: () => {
+					void import("../panels/GitPanel.tsx").then(() => {
+						window.dispatchEvent(new CustomEvent("teezos:git-tab", { detail: "checkpoints" }));
+						revealPanel("git");
+					});
+				},
 			},
 			{
 				id: "explorer.collapse",

@@ -269,6 +269,15 @@ function ensureRunning(tree: AgentTree, meta: ChatMeta, now: number): AgentTree 
 	return put(tree, { ...root, durationMs: undefined, title: meta.title, model: meta.model, effort, status: "running", startedAt: now, endedAt: null, current: "" });
 }
 
+/**
+ * Marks a chat or Orchestrator worker running as soon as its turn is sent or
+ * spawned, so extended-thinking models appear on the Live Map and Tree
+ * immediately instead of staying invisible until their first tool call or text delta.
+ */
+export function startChat(tree: AgentTree, meta: ChatMeta, now: number): AgentTree {
+	return ensureRunning(tree, meta, now);
+}
+
 /** A subagent's own messages say which model it runs on. The same tree when that is known. */
 function withModel(tree: AgentTree, parentToolUseId: string | null, model: string | undefined): AgentTree {
 	const node = parentToolUseId && model ? tree.nodes[toolId(parentToolUseId)] : undefined;

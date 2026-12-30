@@ -16,18 +16,25 @@ export const CLI_SOURCE = `// TeezOS: the Lead's command. Written by the app; ch
 const HELP = \`teezos: TeezOS's command for AIs.
   teezos tools                      connected services (any chat)
   teezos NAME [TOOL [--help | key=value ... | --json '{...}']]   use one
+  teezos recall "<query>" [--all] [--limit N]   search past Claude, Codex & Antigravity sessions
+  teezos skills [list | view NAME | draft NAME --description "..." "BODY"]   procedural skills ("-" reads stdin)
+  teezos checkpoints [list | save "LABEL"]      shadow-git workspace checkpoints
+  teezos doctor [--fix]             diagnose AI sign-ins, git/node/gh, vault, skills & temp folders
 From the TeezAI Helper or an Orchestrator chat:
   teezos chat                       the chat the user has in front, its latest messages
 From a Teez Orchestrator chat only:
   teezos status                     who is ready, models, plan left, your workers
   teezos spawn --agent claude|codex|agy [--model ID] [--effort LEVEL]
-               [--workspace NAME] [--title "name"] "task"   (task "-" reads stdin)
+               [--workspace NAME] [--worktree[=SLUG]] [--title "name"] "task"   (task "-" reads stdin)
   teezos wait [ID ...] [--timeout SECONDS]   until a worker replies or needs the user
   teezos read ID                    a worker's full reply
   teezos send ID "message"          a follow-up (message "-" reads stdin)
   teezos stop ID                    stop its current turn (tab stays open)
   teezos close ID                   close its tab and free a worker slot
-  teezos list                       your workers\`;
+  teezos list                       your workers
+  teezos worktrees                  active git worktrees in your workspace
+  teezos diff ID                    inspect changes in a worktree worker
+  teezos merge ID [--message "..."] merge a worktree worker's branch into the base repo\`;
 
 const url = process.env.TEEZOS_URL;
 const token = process.env.TEEZOS_TOKEN;
@@ -49,8 +56,8 @@ async function main() {
     console.error("teezos: this only works inside a chat in TeezOS.");
     process.exit(2);
   }
-  // A task or message of "-" is read from stdin; everything else is parsed by TeezOS.
-  if ((command === "spawn" || command === "send") && args.at(-1) === "-") args[args.length - 1] = await stdin();
+  // A task, message, or skill draft body of "-" is read from stdin; everything else is parsed by TeezOS.
+  if ((command === "spawn" || command === "send" || command === "skills") && args.at(-1) === "-") args[args.length - 1] = await stdin();
   let res;
   try {
     res = await fetch(url + "/run", {

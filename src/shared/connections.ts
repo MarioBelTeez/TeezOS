@@ -56,7 +56,27 @@ export const MAX_CONNECTIONS = 30;
 const ID = /^[a-z][a-z0-9-]{0,31}$/;
 const SECRET_KEY = /^[A-Z][A-Z0-9_]{0,63}$/;
 /** Commands of `teezos` itself: a connection cannot take these names. */
-export const RESERVED_IDS: readonly string[] = ["status", "list", "spawn", "wait", "read", "send", "stop", "tools", "help", "run"];
+export const RESERVED_IDS: readonly string[] = [
+	"status",
+	"list",
+	"spawn",
+	"wait",
+	"read",
+	"send",
+	"stop",
+	"close",
+	"chat",
+	"tools",
+	"help",
+	"run",
+	"recall",
+	"skills",
+	"doctor",
+	"worktrees",
+	"checkpoints",
+	"diff",
+	"merge",
+];
 
 const isText = (v: unknown): v is string => typeof v === "string";
 
@@ -201,4 +221,23 @@ export function connectionsContext(names: readonly string[], how: { readonly cli
 		`Use them with ${call}: \`teezos tools\` lists them; \`teezos NAME\` lists a service's tools; \`teezos NAME TOOL --help\` shows a tool's arguments; \`teezos NAME TOOL key=value …\` (or \`--json '{…}'\`) calls it. Prefer these over guessing. Keys are held by TeezOS; never ask the user for them.`,
 		...("cli" in how ? [`If \`teezos\` is not found, run it by its full path: ${how.cli}`] : [how.powershell, "For example ARGS = 'tools', or 'context7','resolve-library-id','libraryName=react'."]),
 	].join("\n");
+}
+
+/** Built-in TeezOS harness tools available to every chat via `teezos`. */
+export function harnessToolsContext(how: { readonly cli: string } | { readonly powershell: string }, includeAccessLine: boolean): string {
+	const lines = [
+		"## TeezOS harness commands",
+		'- `teezos recall "<query>" [--all] [--limit N]`: full-text search across past Claude, Codex and Antigravity sessions.',
+		'- `teezos skills [list | view NAME | draft NAME --description "..." "MARKDOWN"]`: list or read procedural skills, or propose a reusable SKILL.md draft for the user to review in Settings -> Skills.',
+		'- `teezos checkpoints [list | save "LABEL"]`: list or save shadow-git workspace checkpoints (user can roll back with `/rollback` or Source Control -> Checkpoints).',
+		"- `teezos doctor [--fix]`: diagnose AI sign-ins, git/node/gh toolchain, vault sync, skill sync and stale temp folders.",
+	];
+	if (includeAccessLine) {
+		if ("cli" in how) {
+			lines.push(`If \`teezos\` is not found, run it by its full path: ${how.cli}`);
+		} else {
+			lines.push("Run any `teezos` command through this PowerShell line (arguments as an array in place of ARGS):", how.powershell);
+		}
+	}
+	return lines.join("\n");
 }

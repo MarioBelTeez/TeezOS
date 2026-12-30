@@ -213,6 +213,48 @@ describe("AgySession", () => {
 		await waitFor(() => !existsSync(imgDir));
 		expect(existsSync(imgDir)).toBe(false);
 	});
+
+	test("retains attached temp images across crashed or stopped turns so a retry still has --add-dir, then cleans up", async () => {
+		const children: FakeChild[] = [];
+		const calls: string[][] = [];
+		const session = new AgySession({
+			agyPath: "agy.exe",
+			cwd: "C:\\ws",
+			model: "gemini-3.8-flash-medium",
+			permission: "plan",
+			effort: "low",
+			onEvent: () => undefined,
+			spawn: (_file, args) => {
+				calls.push([...args]);
+				const c = fakeChild();
+				children.push(c);
+				return c;
+			},
+		});
+		const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+		session.send("what are those", [{ mediaType: "image/png", data: png }]);
+		await waitFor(() => children[0]?.input.length !== 0);
+		const firstArgs = calls[0] ?? [];
+		const addDirIndices = firstArgs.map((v, i) => (v === "--add-dir" ? i : -1)).filter((i) => i >= 0);
+		const imgDir = firstArgs[addDirIndices[1]! + 1]!;
+		expect(existsSync(join(imgDir, "image-1.png"))).toBe(true);
+
+		// Simulate unexpected crash before result: temp dir must survive for the retry turn.
+		children[0]?.finish("", 1);
+		await waitFor(() => children.length === 1);
+		await new Promise((r) => setTimeout(r, 20));
+		expect(existsSync(join(imgDir, "image-1.png"))).toBe(true);
+
+		// Retry turn without re-pasting still gets --add-dir for the retained image folder.
+		session.send("what are those");
+		await waitFor(() => calls.length === 2);
+		expect(calls[1]).toEqual(expect.arrayContaining(["--add-dir", imgDir]));
+
+		// Once the retry completes cleanly, the retained folder is removed.
+		children[1]?.finish(fixture("read-file.ndjson"));
+		await waitFor(() => !existsSync(imgDir));
+		expect(existsSync(imgDir)).toBe(false);
+	});
 });
 
 describe("AgySession — slash commands", () => {

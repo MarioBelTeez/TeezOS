@@ -7,7 +7,7 @@ import { fuzzyScore } from "../../shared/fuzzy.ts";
  * ones. Pure, so the merge and the filter are tested without a window.
  */
 
-export type CommandAction = "insert" | "clear" | "model" | "mode" | "effort" | "context" | "cost" | "resume" | "btw" | "orchestrator" | "plain" | "council";
+export type CommandAction = "insert" | "clear" | "model" | "mode" | "effort" | "context" | "cost" | "resume" | "btw" | "orchestrator" | "plain" | "council" | "checkpoint" | "doctor" | "learn" | "rollback" | "worktree";
 
 export type CommandItem = {
 	readonly name: string;
@@ -22,16 +22,21 @@ type TeezCommand = CommandItem & { readonly claudeOnly: boolean };
 /** Sorted by name; the menu lists them in this order, ahead of the CLI's. */
 const TEEZ_COMMANDS: readonly TeezCommand[] = [
 	{ name: "btw", description: "Ask a side question without touching the chat", action: "btw", argumentHint: "<question>", claudeOnly: false },
+	{ name: "checkpoint", description: "Save a workspace checkpoint you can roll back to", action: "checkpoint", argumentHint: "[label]", claudeOnly: false },
 	{ name: "clear", description: "New chat tab with the same agent, model, mode and effort", action: "clear", claudeOnly: false },
 	{ name: "context", description: "How full the context is, and the cost so far", action: "context", claudeOnly: true },
 	{ name: "cost", description: "Session cost and turns", action: "cost", claudeOnly: true },
 	{ name: "council", description: "Five advisors on any AI judge a decision (turns the chat into an Orchestrator)", action: "council", argumentHint: "<question>", claudeOnly: false },
+	{ name: "doctor", description: "Check AI sign-ins, git/node/gh, vault, skills and temp hygiene", action: "doctor", claudeOnly: false },
 	{ name: "effort", description: "Pick how hard the agent thinks", action: "effort", claudeOnly: false },
+	{ name: "learn", description: "Distill this conversation into a reusable procedural skill draft", action: "learn", argumentHint: "[topic]", claudeOnly: false },
 	{ name: "mode", description: "Pick what the agent may do on its own", action: "mode", claudeOnly: false },
 	{ name: "model", description: "Pick the model", action: "model", claudeOnly: false },
 	{ name: "orchestrator", description: "Make this chat a Teez Orchestrator (keeps the conversation; can start workers on any AI)", action: "orchestrator", claudeOnly: false },
 	{ name: "plain", description: "Back to a plain chat (keeps the conversation)", action: "plain", claudeOnly: false },
 	{ name: "resume", description: "Open Past sessions", action: "resume", claudeOnly: true },
+	{ name: "rollback", description: "Open workspace checkpoints to preview diffs or roll back files", action: "rollback", claudeOnly: false },
+	{ name: "worktree", description: "Open a new chat in an isolated git worktree branch", action: "worktree", argumentHint: "[name]", claudeOnly: false },
 ];
 
 /**

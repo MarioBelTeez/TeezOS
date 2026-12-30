@@ -83,6 +83,7 @@ function frontmatterAllowed(lines: readonly string[]): boolean {
 export function draftRefusal(files: readonly string[], skillMd: string): string | null {
 	const other = files.find((file) => !/\.md$/i.test(file));
 	if (other !== undefined) return `The draft holds ${other.replace(/\\/g, "/")}, which is not markdown; a feed draft installs only markdown files.`;
+	if (/\r(?!\n)|[\u0085\u2028\u2029]/.test(skillMd)) return FRONTMATTER_ONLY;
 	return frontmatterAllowed(frontmatterLines(skillMd)) ? null : FRONTMATTER_ONLY;
 }
 

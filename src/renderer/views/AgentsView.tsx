@@ -109,6 +109,15 @@ export function AgentsView(): React.JSX.Element {
 						{running > 0 ? `${running} running` : "idle"}
 						{layout === "tree" && roots.length > 0 ? ` · ${roots.length} shown` : ""}
 					</span>
+					{layout === "map" && running === 0 && roots.length > 0 ? (
+						<button
+							type="button"
+							onClick={() => useSettings.getState().setModules({ agents: { layout: "tree" } })}
+							className="cursor-pointer font-mono text-[10.5px] text-red/90 underline-offset-2 hover:text-text hover:underline"
+						>
+							{roots.length} recent in Tree
+						</button>
+					) : null}
 					{runsError ? (
 						<span className="min-w-0 flex-1 truncate text-right font-mono text-[10.5px] text-muted" title={runsError}>
 							Automations unreachable: {runsError}
@@ -122,7 +131,7 @@ export function AgentsView(): React.JSX.Element {
 				{roots.length === 0 ? (
 					<div className="flex h-full items-center justify-center">
 						<p className="max-w-sm text-center font-mono text-[11px] leading-relaxed text-muted">
-							No agents running. Subagents, Codex and Antigravity runs show up here live.
+							No agents running. Orchestrator workers, subagents, Codex and Antigravity runs show up here live.
 						</p>
 					</div>
 				) : layout === "map" ? (

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { History, Pause, Plus, X } from "lucide-react";
+import { GitBranch, History, Pause, Plus, X } from "lucide-react";
 import type { Workspace } from "../../main/settings/store.ts";
 import { useChats, type Chat } from "../state/chats.ts";
 import { activeWindow, confirmHere } from "../shell/windows.ts";
@@ -112,6 +112,10 @@ export function ChatTabs({
 				label: "New chat like this",
 				onSelect: () => void useChats.getState().openChat(workspace.id, { agent: chat.agent, model: chat.model, permission: chat.permission, effort: chat.effort }),
 			},
+			{
+				label: "New chat in isolated worktree",
+				onSelect: () => void useChats.getState().openChat(workspace.id, { agent: chat.agent, model: chat.model, permission: chat.permission, effort: chat.effort, worktree: true }),
+			},
 			...(saved
 				? [
 						{ label: "Copy session ID", onSelect: () => copyText(chat.sessionId, "Session ID") },
@@ -176,6 +180,16 @@ export function ChatTabs({
 					<History size={15} />
 				</IconButton>
 				<IconButton
+					label="New chat in isolated git worktree"
+					onClick={() =>
+						void useChats
+							.getState()
+							.openChat(workspace.id, { ...(active ? { agent: active.agent, model: active.model, permission: active.permission, effort: active.effort } : {}), worktree: true })
+					}
+				>
+					<GitBranch size={14} />
+				</IconButton>
+				<IconButton
 					label="New chat"
 					onClick={() =>
 						void useChats
@@ -222,7 +236,7 @@ function ChatTab({
 			draggable
 			{...drag}
 			aria-selected={selected}
-			title={`${chat.title} · ${agentName(chat.agent)}`}
+			title={`${chat.title} · ${agentName(chat.agent)}${chat.worktree ? `\nWorktree: ${chat.worktree.branch}\n${chat.worktree.path}` : ""}`}
 			onClick={onSelect}
 			onContextMenu={onContextMenu}
 			onKeyDown={(event) => {
@@ -254,6 +268,12 @@ function ChatTab({
 				}`}
 			/>
 			<span className="truncate">{tabTitle(chat.title)}</span>
+			{chat.worktree ? (
+				<span className="flex shrink-0 items-center gap-0.5 font-mono text-[10px] text-red/90">
+					<GitBranch size={11} />
+					<span className="max-w-20 truncate">{chat.worktree.branch.replace(/^teezos\//, "")}</span>
+				</span>
+			) : null}
 			{chat.pause ? <Pause size={10} aria-label="Waiting for the usage limit to reset" className="shrink-0 text-amber" /> : null}
 			<button
 				type="button"

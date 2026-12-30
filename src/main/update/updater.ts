@@ -182,7 +182,13 @@ function startWithToken(token: string, report: (status: UpdateStatus) => void, p
 	};
 }
 
-/** Restart into the downloaded version, when the user says so. */
-export function installUpdateNow(): void {
-	electronUpdater.autoUpdater.quitAndInstall();
+/**
+ * Restart silently into the downloaded version (`isSilent = true`,
+ * `isForceRunAfter = true`) so NSIS never pops up the interactive "All users
+ * vs Only for me" / directory wizard on an update.
+ */
+export function installUpdateNow(
+	updater: { quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void } = electronUpdater.autoUpdater,
+): void {
+	updater.quitAndInstall(true, true);
 }

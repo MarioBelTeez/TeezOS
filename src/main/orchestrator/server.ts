@@ -71,6 +71,7 @@ export async function route(
 		return reply.status === 200 ? reply : { status: 200, body: { text: `teezos: ${reply.body.error ?? "failed"}`, failed: true } };
 	}
 	if (method === "GET" && path === "/status") return text(formatManifest(await orchestrator.status(lead)));
+	if (method === "GET" && path === "/worktrees") return fromResult(await orchestrator.worktrees(lead), (v) => v);
 	if (method === "GET" && path === "/workers") {
 		const workers = orchestrator.list(lead);
 		return text(workers.length > 0 ? formatWorkers(workers) : "Workers: none open.");
@@ -86,11 +87,16 @@ export async function route(
 		const result = await orchestrator.wait(lead, ids, seconds * 1000, signal);
 		return fromResult(result, (workers) => (workers.length > 0 ? formatWorkers(workers) : "Workers: none open."));
 	}
-	const match = /^\/workers\/([\w-]{1,80})(?:\/(message|stop|close))?$/.exec(path);
+	const match = /^\/workers\/([\w-]{1,80})(?:\/(message|stop|close|diff|merge))?$/.exec(path);
 	if (match) {
 		const id = match[1] as string;
 		const action = match[2];
 		if (method === "GET" && !action) return fromResult(orchestrator.read(lead, id), (w) => formatWorker(w, true));
+		if (method === "GET" && action === "diff") return fromResult(await orchestrator.diff(lead, id), (v) => v);
+		if (method === "POST" && action === "merge") {
+			const msg = typeof b["message"] === "string" && b["message"].trim() ? b["message"].trim() : undefined;
+			return fromResult(await orchestrator.merge(lead, id, msg), (v) => v);
+		}
 		if (method === "POST" && action === "message") {
 			const message = b["text"];
 			if (typeof message !== "string" || !message.trim() || message.length > 20_000) return error(400, 'send needs a message: teezos send ID "message"');
@@ -126,13 +132,41 @@ async function routeConnections(connections: ConnectionsApi | undefined, body: u
 /** `teezos chat`: the chat in front of the user, as text, for the asking chat (which is left out). */
 export type PeekApi = (askingChatId: string) => string;
 
+/** Built-in TeezOS harness commands (`recall`, `skills`, `checkpoints`, `doctor`) callable from any chat. */
+export type HarnessApi = {
+	readonly recall: (chatId: string, rest: readonly string[]) => Promise<{ readonly text: string; readonly failed?: boolean }>;
+	readonly skills: (chatId: string, rest: readonly string[]) => Promise<{ readonly text: string; readonly failed?: boolean }>;
+	readonly checkpoints: (chatId: string, rest: readonly string[]) => Promise<{ readonly text: string; readonly failed?: boolean }>;
+	readonly doctor: (chatId: string, rest: readonly string[]) => Promise<{ readonly text: string; readonly failed?: boolean }>;
+};
+
+async function routeHarness(harness: HarnessApi | undefined, chatId: string, body: unknown): Promise<Reply | null> {
+	if (!harness) return null;
+	const args = runArgs(body);
+	const first = args?.[0];
+	if (!args || !first) return null;
+	const rest = args.slice(1);
+	let out: { readonly text: string; readonly failed?: boolean } | null = null;
+	if (first === "recall") out = await harness.recall(chatId, rest);
+	else if (first === "skills") out = await harness.skills(chatId, rest);
+	else if (first === "checkpoints") out = await harness.checkpoints(chatId, rest);
+	else if (first === "doctor") out = await harness.doctor(chatId, rest);
+	if (!out) return null;
+	return { status: 200, body: out.failed ? { text: `teezos: ${out.text}`, failed: true } : { text: out.text } };
+}
+
 /** The arguments of a /run body, or null when there are none. */
 function runArgs(body: unknown): string[] | null {
 	const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
 	return Array.isArray(b["args"]) && b["args"].every((x) => typeof x === "string") ? (b["args"] as string[]) : typeof b["args"] === "string" ? [b["args"]] : null;
 }
 
-export function startOrchestratorServer(orchestrator: Orchestrator, connections?: ConnectionsApi, peek?: PeekApi): Promise<OrchestratorServer> {
+export function startOrchestratorServer(
+	orchestrator: Orchestrator,
+	connections?: ConnectionsApi,
+	peek?: PeekApi,
+	harness?: HarnessApi,
+): Promise<OrchestratorServer> {
 	let port = 0;
 	const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
 		const ac = new AbortController();
@@ -167,6 +201,8 @@ export function startOrchestratorServer(orchestrator: Orchestrator, connections?
 					if (!peek || !orchestrator.canPeek(token)) return send({ status: 200, body: { text: "teezos: Only the TeezAI Helper and Teez Orchestrator chats can read the chat in front of the user.", failed: true } });
 					return send(text(peek(chat)));
 				}
+				const answeredHarness = await routeHarness(harness, chat, body);
+				if (answeredHarness) return send(answeredHarness);
 				const answered = await routeConnections(connections, body);
 				if (answered) return send(answered);
 			}

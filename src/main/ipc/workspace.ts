@@ -1,4 +1,5 @@
-import { dialog, ipcMain, shell, type BrowserWindow } from "electron";
+import { join } from "node:path";
+import { app, dialog, ipcMain, shell, type BrowserWindow } from "electron";
 import type { SettingsStore, Workspace } from "../settings/store.ts";
 import { resolveInsideReal } from "../workspace/guard.ts";
 import {
@@ -17,6 +18,8 @@ import { listAllFiles } from "../workspace/index.ts";
 import { invalidateVault } from "../brain/vault.ts";
 import { searchWorkspace } from "../workspace/search.ts";
 import { commitPaths, pull, push } from "../workspace/git-write.ts";
+import { createWorktree, diffWorktree, listWorktrees, mergeWorktree, removeWorktree } from "../workspace/worktree.ts";
+import { createCheckpoint, deleteCheckpoint, diffCheckpoint, listCheckpoints, restoreCheckpoint } from "../workspace/checkpoints.ts";
 
 /**
  * Workspaces, files and git over IPC.
@@ -225,6 +228,114 @@ export function registerWorkspaceIpc(
 	ipcMain.handle("git:log", (_event, id: unknown) => {
 		const workspace = find(id);
 		return workspace ? readLog(workspace.path) : [];
+	});
+
+	const worktreesRoot = join(app.getPath("userData"), "worktrees");
+	const checkpointsRoot = join(app.getPath("userData"), "checkpoints");
+
+	ipcMain.handle("worktrees:list", (_event, id: unknown) => {
+		const workspace = find(id);
+		if (!workspace) return [];
+		return listWorktrees({ repoRoot: workspace.path, worktreesRoot, workspaceId: workspace.id }).catch(() => []);
+	});
+
+	ipcMain.handle("worktrees:create", (_event, id: unknown, name?: unknown, baseBranch?: unknown) => {
+		const workspace = find(id);
+		if (!workspace) return { ok: false as const, reason: "That workspace is not pinned." };
+		return createWorktree({
+			repoRoot: workspace.path,
+			worktreesRoot,
+			workspaceId: workspace.id,
+			...(isText(name) && name.trim() ? { name: name.trim() } : {}),
+			...(isText(baseBranch) && baseBranch.trim() ? { baseBranch: baseBranch.trim() } : {}),
+		});
+	});
+
+	ipcMain.handle("worktrees:diff", (_event, id: unknown, worktreeId: unknown) => {
+		const workspace = find(id);
+		if (!workspace || !isText(worktreeId)) return { ok: false as const, reason: "Bad worktree diff request." };
+		return diffWorktree({ repoRoot: workspace.path, worktreesRoot, workspaceId: workspace.id, worktreeId });
+	});
+
+	ipcMain.handle("worktrees:merge", (_event, id: unknown, worktreeId: unknown, autoCommitMessage?: unknown) => {
+		const workspace = find(id);
+		if (!workspace || !isText(worktreeId)) return { ok: false as const, reason: "Bad worktree merge request." };
+		return mergeWorktree({
+			repoRoot: workspace.path,
+			worktreesRoot,
+			workspaceId: workspace.id,
+			worktreeId,
+			...(isText(autoCommitMessage) && autoCommitMessage.trim() ? { autoCommitMessage: autoCommitMessage.trim() } : {}),
+		});
+	});
+
+	ipcMain.handle("worktrees:remove", async (_event, id: unknown, worktreeId: unknown, force?: unknown) => {
+		const workspace = find(id);
+		if (!workspace || !isText(worktreeId)) return { ok: false as const, reason: "Bad worktree remove request." };
+		if (force === true) {
+			const window = getWindow();
+			const options = {
+				type: "warning" as const,
+				buttons: ["Force remove", "Cancel"],
+				defaultId: 1,
+				cancelId: 1,
+				title: "Remove worktree",
+				message: `Force remove worktree "${worktreeId}"?`,
+				detail: "Any uncommitted edits or unmerged commits on its temporary branch will be discarded.",
+			};
+			const answer = window ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
+			if (answer.response !== 0) return { ok: false as const, reason: "cancelled" };
+		}
+		return removeWorktree({ repoRoot: workspace.path, worktreesRoot, workspaceId: workspace.id, worktreeId, force: force === true });
+	});
+
+	ipcMain.handle("checkpoints:list", (_event, id: unknown) => {
+		const workspace = find(id);
+		if (!workspace) return [];
+		return listCheckpoints({ checkpointsRoot, workspaceId: workspace.id, workspacePath: workspace.path });
+	});
+
+	ipcMain.handle("checkpoints:create", (_event, id: unknown, label: unknown) => {
+		const workspace = find(id);
+		if (!workspace) return { ok: false as const, reason: "That workspace is not pinned." };
+		const clean = isText(label) && label.trim() ? label.trim() : "Manual checkpoint";
+		return createCheckpoint({
+			checkpointsRoot,
+			workspaceId: workspace.id,
+			workspacePath: workspace.path,
+			label: clean,
+			kind: "manual",
+		});
+	});
+
+	ipcMain.handle("checkpoints:diff", (_event, id: unknown, checkpointId: unknown) => {
+		const workspace = find(id);
+		if (!workspace || !isText(checkpointId)) return { ok: false as const, reason: "Bad checkpoint diff request." };
+		return diffCheckpoint({ checkpointsRoot, workspaceId: workspace.id, workspacePath: workspace.path, checkpointId });
+	});
+
+	ipcMain.handle("checkpoints:restore", async (_event, id: unknown, checkpointId: unknown) => {
+		const workspace = find(id);
+		if (!workspace || !isText(checkpointId)) return { ok: false as const, reason: "Bad checkpoint restore request." };
+		const window = getWindow();
+		const options = {
+			type: "warning" as const,
+			buttons: ["Restore checkpoint", "Cancel"],
+			defaultId: 1,
+			cancelId: 1,
+			title: "Restore checkpoint",
+			message: `Restore ${workspace.name} to checkpoint ${checkpointId}?`,
+			detail: "A safety checkpoint of your current working files will be saved first so you can undo this rollback.",
+		};
+		const answer = window ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
+		if (answer.response !== 0) return { ok: false as const, reason: "cancelled" };
+		return restoreCheckpoint({ checkpointsRoot, workspaceId: workspace.id, workspacePath: workspace.path, checkpointId });
+	});
+
+	ipcMain.handle("checkpoints:delete", (_event, id: unknown, checkpointId: unknown) => {
+		const workspace = find(id);
+		if (!workspace || !isText(checkpointId)) return { ok: false as const, reason: "Bad checkpoint delete request." };
+		return deleteCheckpoint({ checkpointsRoot, workspaceId: workspace.id, checkpointId });
 	});
 
 	return () => {

@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { UiEvent } from "../../main/claude/events.ts";
 import type { Run } from "../../../runner/src/types.ts";
-import { EMPTY_TREE, applyChatEvent, applyRuns, chatRootId, endChat, prune, type AgentTree, type ChatMeta } from "../agents/tree.ts";
+import { EMPTY_TREE, applyChatEvent, applyRuns, chatRootId, endChat, prune, startChat, type AgentTree, type ChatMeta } from "../agents/tree.ts";
 
 /**
  * The Agents view's tree, fed by App.tsx from every chat event and by the
@@ -13,6 +13,8 @@ type AgentTreeState = {
 	/** The node whose log the drawer shows. */
 	readonly selected: string | null;
 	readonly apply: (meta: ChatMeta, event: UiEvent) => void;
+	/** Marks a chat or worker running at send/spawn time, before its first streamed event arrives. */
+	readonly startTurn: (meta: ChatMeta) => void;
 	readonly applyRuns: (runs: readonly Run[]) => void;
 	/** A chat closed (its process gone): whatever still ran under it is cancelled. */
 	readonly endChat: (chatId: string) => void;
@@ -42,6 +44,11 @@ export const useAgentTree = create<AgentTreeState>((set, get) => {
 			const now = Date.now();
 			const next = applyChatEvent(get().tree, meta, event, now);
 			// A no-op event (most deltas never get here) does not trigger the periodic prune either.
+			if (next !== get().tree) commit(next, now);
+		},
+		startTurn: (meta) => {
+			const now = Date.now();
+			const next = startChat(get().tree, meta, now);
 			if (next !== get().tree) commit(next, now);
 		},
 		applyRuns: (runs) => {

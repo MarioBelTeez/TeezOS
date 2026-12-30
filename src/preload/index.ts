@@ -22,14 +22,19 @@ import type { SpeakResult, VoicesResult } from "../main/voice/elevenlabs.ts";
 import type { KokoroProgress } from "../main/voice/kokoro-model.ts";
 import type { ModelChoices } from "../main/ipc/feed.ts";
 import type { AgyUsage, ClaudeUsage } from "../shared/usage.ts";
-import type { ChatSpawned } from "../shared/orchestrator.ts";
+import type { ChatSpawned, WorkerWorktree } from "../shared/orchestrator.ts";
 import type { ConnectionsState, RegistryResult } from "../main/ipc/connections.ts";
 import type { ProvidersState } from "../main/ipc/providers.ts";
 import type { ProviderTest } from "../main/providers/manager.ts";
 import type { ExtrasStatus, InstallResult, LoginResult, ProviderId, ProviderState } from "../main/agents/setup.ts";
 import type { DraftPreview, SkillResult } from "../main/feed/skills.ts";
 import type { HistoryItem, SessionSummary } from "../main/sessions/history.ts";
+import type { SessionSearchHit } from "../main/sessions/search.ts";
 import type { SessionDeleteResult } from "../main/ipc/chat.ts";
+import type { WorktreeDiff, WorktreeInfo, WorktreeResult } from "../main/workspace/worktree.ts";
+import type { CheckpointDiff, CheckpointInfo, CheckpointResult } from "../main/workspace/checkpoints.ts";
+import type { SkillDetail, SkillScope, SkillTarget, SkillsOverview } from "../main/skills/manager.ts";
+import type { DoctorReport } from "../main/system/doctor.ts";
 import type { TerminalInfo, TerminalProfile } from "../main/terminal/service.ts";
 import type { GhStatus } from "../shared/github-cli.ts";
 import type { NoteView, VaultIndex } from "../main/brain/vault.ts";
@@ -86,6 +91,10 @@ export type CreateChatRequest = {
 	readonly role?: "lead" | "helper";
 	/** When continuing a Lead chat (AI switch / resume), adopt its existing workers. */
 	readonly inheritLead?: string;
+	/** True or a slug name to create and run inside an isolated git worktree. */
+	readonly worktree?: boolean | string;
+	/** Open a chat attached to an already-created managed git worktree. */
+	readonly existingWorktree?: WorkerWorktree;
 };
 
 /** Subscribe to a channel; returns the unsubscribe function React needs. */
@@ -203,9 +212,39 @@ const teez = {
 		push: (id: string): Promise<GitResult> => ipcRenderer.invoke("git:push", id),
 		pull: (id: string): Promise<GitResult> => ipcRenderer.invoke("git:pull", id),
 	},
+	worktrees: {
+		list: (workspaceId: string): Promise<WorktreeInfo[]> => ipcRenderer.invoke("worktrees:list", workspaceId),
+		create: (workspaceId: string, name?: string, baseBranch?: string): Promise<WorktreeResult<WorktreeInfo>> =>
+			ipcRenderer.invoke("worktrees:create", workspaceId, name, baseBranch),
+		diff: (workspaceId: string, worktreeId: string): Promise<WorktreeResult<WorktreeDiff>> =>
+			ipcRenderer.invoke("worktrees:diff", workspaceId, worktreeId),
+		merge: (
+			workspaceId: string,
+			worktreeId: string,
+			autoCommitMessage?: string,
+		): Promise<WorktreeResult<{ mergedBranch: string; commit: string; summary: string }>> =>
+			ipcRenderer.invoke("worktrees:merge", workspaceId, worktreeId, autoCommitMessage),
+		remove: (workspaceId: string, worktreeId: string, force?: boolean): Promise<WorktreeResult<void>> =>
+			ipcRenderer.invoke("worktrees:remove", workspaceId, worktreeId, force === true),
+	},
+	checkpoints: {
+		list: (workspaceId: string): Promise<CheckpointInfo[]> => ipcRenderer.invoke("checkpoints:list", workspaceId),
+		create: (workspaceId: string, label: string): Promise<CheckpointResult<CheckpointInfo>> =>
+			ipcRenderer.invoke("checkpoints:create", workspaceId, label),
+		diff: (workspaceId: string, checkpointId: string): Promise<CheckpointResult<CheckpointDiff>> =>
+			ipcRenderer.invoke("checkpoints:diff", workspaceId, checkpointId),
+		restore: (
+			workspaceId: string,
+			checkpointId: string,
+		): Promise<CheckpointResult<{ safetyCheckpoint: CheckpointInfo | null; restoredFiles: number; removedFiles: number }>> =>
+			ipcRenderer.invoke("checkpoints:restore", workspaceId, checkpointId),
+		remove: (workspaceId: string, checkpointId: string): Promise<CheckpointResult<void>> =>
+			ipcRenderer.invoke("checkpoints:delete", workspaceId, checkpointId),
+	},
 	chat: {
 		claudeStatus: (): Promise<ClaudeStatus> => ipcRenderer.invoke("claude:status"),
 		create: (request: CreateChatRequest): Promise<string | null> => ipcRenderer.invoke("chat:create", request),
+		worktree: (chatId: string): Promise<WorkerWorktree | null> => ipcRenderer.invoke("chat:worktree", chatId),
 		send: (chatId: string, text: string, images?: readonly { mediaType: string; data: string }[]): void =>
 			ipcRenderer.send("chat:send", chatId, text, images ?? []),
 		approve: (chatId: string, id: string, decision: "allow" | "deny", updatedInput?: Record<string, unknown>): void =>
@@ -474,6 +513,8 @@ const teez = {
 	},
 	sessions: {
 		list: (workspaceId: string): Promise<SessionSummary[]> => ipcRenderer.invoke("sessions:list", workspaceId),
+		search: (workspaceId: string, query: string, allWorkspaces = false): Promise<SessionSearchHit[]> =>
+			ipcRenderer.invoke("sessions:search", workspaceId, query, allWorkspaces),
 		transcript: (workspaceId: string, sessionId: string, agent?: AgentKind): Promise<HistoryItem[]> =>
 			ipcRenderer.invoke("sessions:transcript", workspaceId, sessionId, agent),
 		/** The transcript file itself, for a chat with another AI to pick up from; null when not found. */
@@ -482,6 +523,53 @@ const teez = {
 		/** Moves the session to the Recycle Bin. */
 		remove: (workspaceId: string, sessionId: string, agent?: SessionSummary["agent"]): Promise<SessionDeleteResult> =>
 			ipcRenderer.invoke("sessions:delete", workspaceId, sessionId, agent),
+	},
+	skills: {
+		list: (workspaceId?: string): Promise<SkillsOverview> => ipcRenderer.invoke("skills:list", workspaceId),
+		read: (scope: SkillScope, name: string, workspaceId?: string): Promise<SkillDetail> =>
+			ipcRenderer.invoke("skills:read", scope, name, workspaceId),
+		createDraft: (
+			input: {
+				readonly name: string;
+				readonly description: string;
+				readonly body: string;
+				readonly overwrite?: boolean;
+				readonly preferVaultDrafts?: boolean;
+			},
+			workspaceId?: string,
+		): Promise<{ readonly ok: true; readonly name: string; readonly digest: string; readonly skillMd: string } | { readonly ok: false; readonly reason: string }> =>
+			ipcRenderer.invoke("skills:create-draft", input, workspaceId),
+		previewDraft: (name: string, workspaceId?: string): Promise<DraftPreview & { readonly source?: "vault" | "local" }> =>
+			ipcRenderer.invoke("skills:preview-draft", name, workspaceId),
+		installDraft: (
+			request: {
+				readonly name: string;
+				readonly digest: string;
+				readonly scope?: SkillScope;
+				readonly targets?: readonly SkillTarget[];
+			},
+			workspaceId?: string,
+		): Promise<SkillResult> => ipcRenderer.invoke("skills:install-draft", request, workspaceId),
+		discardDraft: (name: string, workspaceId?: string): Promise<SkillResult> =>
+			ipcRenderer.invoke("skills:discard-draft", name, workspaceId),
+		sync: (scope: SkillScope, name: string, workspaceId?: string): Promise<SkillResult> =>
+			ipcRenderer.invoke("skills:sync", scope, name, workspaceId),
+		save: (
+			request: {
+				readonly scope: SkillScope;
+				readonly name: string;
+				readonly description: string;
+				readonly body: string;
+				readonly targets?: readonly SkillTarget[];
+				readonly overwrite?: boolean;
+			},
+			workspaceId?: string,
+		): Promise<SkillResult> => ipcRenderer.invoke("skills:save", request, workspaceId),
+		remove: (scope: SkillScope, name: string, workspaceId?: string): Promise<SkillResult> =>
+			ipcRenderer.invoke("skills:remove", scope, name, workspaceId),
+	},
+	doctor: {
+		run: (fix = false): Promise<DoctorReport> => ipcRenderer.invoke("doctor:run", fix),
 	},
 	updates: {
 		status: (): Promise<UpdateStatus> => ipcRenderer.invoke("update:status"),

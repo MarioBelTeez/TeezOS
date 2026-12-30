@@ -13,6 +13,7 @@ import {
 	type Manifest,
 	type SpawnRequest,
 	type WorkerInfo,
+	type WorkerWorktree,
 } from "../../shared/orchestrator.ts";
 
 /**
@@ -36,6 +37,10 @@ export type WorkerCreate = {
 	readonly effort?: string;
 	/** The Lead chat spawning this worker, used to cap worker permissions. */
 	readonly lead?: string;
+	/** When set, isolate the worker inside a new git worktree checkout. */
+	readonly worktree?: boolean | string;
+	/** Suggested name/title for worktree slug derivation. */
+	readonly title?: string;
 };
 
 type MaybePromise<T> = T | Promise<T>;
@@ -44,7 +49,16 @@ export type OrchestratorDeps = {
 	/** Opens a worker chat with the user's defaults for anything not given. */
 	readonly create: (
 		options: WorkerCreate,
-	) => MaybePromise<{ readonly chatId: string; readonly model: string; readonly permission: string; readonly effort: string } | { readonly error: string }>;
+	) => MaybePromise<
+		| {
+				readonly chatId: string;
+				readonly model: string;
+				readonly permission: string;
+				readonly effort: string;
+				readonly worktree?: WorkerWorktree;
+		  }
+		| { readonly error: string }
+	>;
 	readonly send: (chatId: string, text: string) => boolean;
 	readonly stop: (chatId: string) => void;
 	/** Closes a worker chat and its tab, freeing a worker slot. */
@@ -62,6 +76,11 @@ export type OrchestratorDeps = {
 	readonly usage: () => Promise<Pick<Manifest, "claudeUsage" | "agyUsage" | "codexUsage">>;
 	/** Tells the window a worker opened, so it gets a tab. */
 	readonly announce: (spawned: ChatSpawned) => void;
+	/** Optional git worktree operations for `--worktree` workers. */
+	readonly listWorktrees?: (workspaceId: string) => Promise<string>;
+	readonly diffWorktree?: (workspaceId: string, worktreeId: string) => Promise<Result<string>>;
+	readonly mergeWorktree?: (workspaceId: string, worktreeId: string, message?: string) => Promise<Result<string>>;
+	readonly cleanupWorktree?: (workspaceId: string, worktreeId: string) => Promise<void>;
 	readonly newToken?: () => string;
 	readonly setTimer?: (fn: () => void, ms: number) => unknown;
 	readonly clearTimer?: (handle: unknown) => void;
@@ -74,8 +93,10 @@ type Worker = {
 	lead: string;
 	readonly agent: AgentKind;
 	readonly model: string;
+	readonly workspaceId: string;
 	readonly workspace: string;
 	readonly title: string;
+	readonly worktree?: WorkerWorktree;
 	view: ChatView;
 	closed: boolean;
 	/** Incremented on every state/reply change so we only send full previews when fresh. */
@@ -229,15 +250,20 @@ export class Orchestrator {
 			workspace = all.find((w) => w.id === id);
 			if (!workspace) return fail(409, "Your workspace is gone; name one with --workspace.");
 		}
+		const title = request.title ?? request.task.replace(/\s+/g, " ").slice(0, 60);
 		this.#spawning.set(lead, inFlight + 1);
-		let made: { readonly chatId: string; readonly model: string; readonly permission: string; readonly effort: string } | { readonly error: string };
+		let made:
+			| { readonly chatId: string; readonly model: string; readonly permission: string; readonly effort: string; readonly worktree?: WorkerWorktree }
+			| { readonly error: string };
 		try {
 			made = await this.#deps.create({
 				workspaceId: workspace.id,
 				agent: request.agent,
 				lead,
+				title,
 				...(request.model ? { model: request.model } : {}),
 				...(request.effort ? { effort: request.effort } : {}),
+				...(request.worktree !== undefined ? { worktree: request.worktree } : {}),
 			});
 		} finally {
 			const rem = (this.#spawning.get(lead) ?? 1) - 1;
@@ -245,7 +271,6 @@ export class Orchestrator {
 			else this.#spawning.set(lead, rem);
 		}
 		if ("error" in made) return fail(502, made.error);
-		const title = request.title ?? request.task.replace(/\s+/g, " ").slice(0, 60);
 		this.#spawned += 1;
 		const worker: Worker = {
 			id: made.chatId,
@@ -253,8 +278,10 @@ export class Orchestrator {
 			lead,
 			agent: request.agent,
 			model: made.model,
+			workspaceId: workspace.id,
 			workspace: workspace.name,
 			title,
+			...(made.worktree ? { worktree: made.worktree } : {}),
 			view: EMPTY_CHAT,
 			closed: false,
 			version: 1,
@@ -272,6 +299,7 @@ export class Orchestrator {
 			title,
 			task: request.task,
 			leadChatId: lead,
+			...(made.worktree ? { worktree: made.worktree } : {}),
 		});
 		this.#sendTo(worker, request.task);
 		return ok(this.#info(worker));
@@ -312,10 +340,36 @@ export class Orchestrator {
 			worker.value.closed = true;
 			worker.value.version += 1;
 			this.#deps.close?.(worker.value.id);
+			if (worker.value.worktree) {
+				void this.#deps.cleanupWorktree?.(worker.value.workspaceId, worker.value.worktree.id);
+			}
 			this.#wake();
 		}
 		worker.value.closedReported = true;
 		return ok(this.#info(worker.value));
+	}
+
+	async worktrees(lead: string): Promise<Result<string>> {
+		const workspaceId = this.#deps.workspaceOf(lead);
+		if (!workspaceId) return fail(409, "Your workspace is gone.");
+		if (!this.#deps.listWorktrees) return ok("No worktrees.");
+		return ok(await this.#deps.listWorktrees(workspaceId));
+	}
+
+	async diff(lead: string, id: string): Promise<Result<string>> {
+		const worker = this.#own(lead, id);
+		if (!worker.ok) return worker;
+		if (!worker.value.worktree) return fail(400, `${worker.value.alias} is not running in an isolated worktree (spawn with --worktree).`);
+		if (!this.#deps.diffWorktree) return fail(501, "Worktree diffs are not configured.");
+		return this.#deps.diffWorktree(worker.value.workspaceId, worker.value.worktree.id);
+	}
+
+	async merge(lead: string, id: string, message?: string): Promise<Result<string>> {
+		const worker = this.#own(lead, id);
+		if (!worker.ok) return worker;
+		if (!worker.value.worktree) return fail(400, `${worker.value.alias} is not running in an isolated worktree (spawn with --worktree).`);
+		if (!this.#deps.mergeWorktree) return fail(501, "Worktree merges are not configured.");
+		return this.#deps.mergeWorktree(worker.value.workspaceId, worker.value.worktree.id, message);
 	}
 
 	/**
@@ -421,6 +475,7 @@ export class Orchestrator {
 			title: w.title,
 			state,
 			reply: lastReply(w.view.cards),
+			...(w.worktree ? { worktree: w.worktree } : {}),
 			...(error ? { error } : {}),
 			...(waitingOn.length > 0 ? { asking: waitingOn } : {}),
 		};

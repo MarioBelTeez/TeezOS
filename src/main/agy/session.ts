@@ -129,6 +129,8 @@ export class AgySession implements AgentSession {
 	#disposed = false;
 	readonly #pendingSubagents = new Set<string>();
 	readonly #watchers = new Map<string, SubagentWatcherLike>();
+	/** Temp image dirs kept alive across auto-continues or failed turns so retries still find them. */
+	readonly #retainedImages: { readonly dir: string; cleanup(): void }[] = [];
 
 	constructor(deps: AgySessionDeps) {
 		this.#deps = deps;
@@ -188,6 +190,13 @@ export class AgySession implements AgentSession {
 	dispose(): void {
 		this.#disposed = true;
 		void this.stop();
+		this.#cleanupRetainedImages();
+	}
+
+	#cleanupRetainedImages(): void {
+		while (this.#retainedImages.length > 0) {
+			this.#retainedImages.pop()?.cleanup();
+		}
 	}
 
 	args(extraDirs: readonly string[] = []): string[] {
@@ -223,10 +232,11 @@ export class AgySession implements AgentSession {
 		const written = writeTurnImages(images);
 		const asked = written ? appendAttachedImages(text, written.paths) : text;
 		const prompt = this.#deps.context && !this.#conversationId ? wrapForAgy(asked, this.#deps.context) : asked;
+		const extraDirs = [...this.#retainedImages.map((w) => w.dir), ...(written ? [written.dir] : [])];
 
 		let child: ChildLike;
 		try {
-			child = (this.#deps.spawn ?? defaultSpawn)(this.#deps.agyPath, this.args(written ? [written.dir] : []), { cwd: this.#deps.cwd, ...(this.#deps.env ? { env: this.#deps.env } : {}) });
+			child = (this.#deps.spawn ?? defaultSpawn)(this.#deps.agyPath, this.args(extraDirs), { cwd: this.#deps.cwd, ...(this.#deps.env ? { env: this.#deps.env } : {}) });
 		} catch (error) {
 			written?.cleanup();
 			this.#emit({ kind: "run-error", sessionId: this.#conversationId, reason: "agy-not-found", message: String(error) });
@@ -279,7 +289,14 @@ export class AgySession implements AgentSession {
 			finished = true;
 			lines.close();
 			this.#child = null;
-			written?.cleanup();
+			const completedCleanly = sawResult && goOn === null && !this.#stopped && !this.#disposed;
+			if (completedCleanly) {
+				written?.cleanup();
+				this.#cleanupRetainedImages();
+			} else if (written) {
+				if (this.#disposed) written.cleanup();
+				else this.#retainedImages.push(written);
+			}
 			if (this.#stopped) {
 				this.#emit({ kind: "turn-cancelled", sessionId: this.#conversationId, durationMs: now() - this.#startedAt });
 			} else if (!sawResult) {

@@ -68,7 +68,18 @@ export function AgentMap({
 			{/* A panel that is not laid out yet has no width: nowhere to stand. */}
 			{width > 0 ? (
 				<AnimatePresence initial={false} mode="popLayout">
-					{scenes.length === 0 ? <p key="empty" className="text-center font-mono text-[11px] text-muted">No agents running. See Tree for recent activity.</p> : null}
+					{scenes.length === 0 ? (
+						<div key="empty" className="flex flex-col items-center gap-2 text-center font-mono text-[11px] text-muted">
+							<p>No agents running right now.</p>
+							<button
+								type="button"
+								onClick={() => import("../state/settings.ts").then((m) => m.useSettings.getState().setModules({ agents: { layout: "tree" } }))}
+								className="cut-corner cursor-pointer border border-border bg-surface px-3 py-1 font-condensed text-xs uppercase tracking-wider text-text hover:border-red/60"
+							>
+								View recent runs in Tree
+							</button>
+						</div>
+					) : null}
 					{teams.map(({ members, hidden }) => {
 						const [root] = members;
 						if (!root) return null;

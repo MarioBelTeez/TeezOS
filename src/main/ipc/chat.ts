@@ -43,10 +43,16 @@ import { formatPeek } from "../../shared/peek.ts";
 import { installCli, leadEnv, type CliPaths } from "../orchestrator/cli.ts";
 import { CLAUDE_CHOICES, claudeChoicesFrom, type ModelChoice } from "../../shared/models.ts";
 import { listClaudeModels, type ModelsQueryFn } from "../claude/models.ts";
-import { AGY_CALL, capWorkerPermission, helperContext, leadContext, workerModel, type Manifest } from "../../shared/orchestrator.ts";
-import { connectionsContext } from "../../shared/connections.ts";
+import { AGY_CALL, capWorkerPermission, helperContext, leadContext, workerModel, type Manifest, type WorkerWorktree } from "../../shared/orchestrator.ts";
+import { connectionsContext, harnessToolsContext } from "../../shared/connections.ts";
 import type { ConnectionManager } from "../connections/manager.ts";
 import { checkClaude } from "../agents/setup.ts";
+import { SessionSearchIndex, formatRecallResults } from "../sessions/search.ts";
+import { createWorktree, diffWorktree, formatWorktreeDiff, formatWorktreesReport, listWorktrees, mergeWorktree, removeWorktree } from "../workspace/worktree.ts";
+import { createCheckpoint, formatCheckpointsReport, listCheckpoints } from "../workspace/checkpoints.ts";
+import { createSkillDraft, formatSkillsReport, listAllSkills, readInstalledSkill, type SkillScope } from "../skills/manager.ts";
+import { formatDoctorReport } from "../system/doctor.ts";
+import { buildDoctorReport } from "./skills.ts";
 
 /** Lets the Discord status follow the chats; `changed` is called when it should be redrawn. */
 export type ChatPresence = { readonly tracker: PresenceTracker; readonly changed: () => void };
@@ -151,13 +157,22 @@ export function registerChatIpc(
 	};
 
 	/** Where the AI is running, read fresh per chat so a newly set Brain is picked up. */
-	const contextFor = (agent: ContextAgent, role?: "lead" | "helper" | "worker", hasToken = false): string => {
+	const contextFor = (agent: ContextAgent, role?: "lead" | "helper" | "worker", hasToken = false, worktree?: WorkerWorktree): string => {
 		// gh's login from the short cache: never waits on gh, and refreshes behind it when stale.
 		const plain = teezosContext({ agent, vaultPath: store.get().vaultPath ?? null, github: ghStatus.peek() });
+		const wtNote = worktree
+			? `\n\n## Isolated Git worktree\nThis chat runs in its own git worktree checkout on branch \`${worktree.branch}\` at \`${worktree.path}\` so your edits do not collide with other chats.`
+			: "";
 		// Services the chat can call, by name only: their tools are listed when an AI asks.
 		const names = hasToken && cli ? (connections?.enabled().map((c) => c.id) ?? []) : [];
 		const how = agent === "agy" ? { powershell: AGY_CALL } : { cli: agent === "claude" || process.platform !== "win32" ? (cli?.sh ?? "") : (cli?.cmd ?? "") };
-		const base = names.length > 0 ? [plain, connectionsContext(names, how)].join("\n\n") : plain;
+		const parts = [plain + wtNote];
+		if (names.length > 0) parts.push(connectionsContext(names, how));
+		if (hasToken && cli) {
+			const needsAccessLine = names.length === 0 && role !== "lead" && role !== "helper";
+			parts.push(harnessToolsContext(how, needsAccessLine));
+		}
+		const base = parts.join("\n\n");
 		if (role === "helper") return [base, helperContext(cli ? how : null)].join("\n\n");
 		if (role !== "lead" || !cli) return base;
 		// Claude's Bash tool is Git Bash on Windows: the sh shim. Codex uses cmd/PowerShell: the .cmd.
@@ -179,7 +194,7 @@ export function registerChatIpc(
 			effort: options.effort,
 			permissionMode: options.permission,
 			...(options.resume ? { resume: options.resume } : {}),
-			context: contextFor("claude", options.role, Boolean(options.env)),
+			context: contextFor("claude", options.role, Boolean(options.env), activeWorktreeSetup),
 			...(options.env ? { env: options.env } : {}),
 			onEvent: callbacks.onEvent,
 			onApproval: callbacks.onApproval,
@@ -196,7 +211,7 @@ export function registerChatIpc(
 			permission: options.permission,
 			effort: options.effort,
 			...(options.resume ? { resume: options.resume } : {}),
-			context: contextFor("agy", options.role, Boolean(options.env)),
+			context: contextFor("agy", options.role, Boolean(options.env), activeWorktreeSetup),
 			...(options.env ? { env: options.env } : {}),
 			onEvent: callbacks.onEvent,
 		});
@@ -221,14 +236,21 @@ export function registerChatIpc(
 			onEvent: callbacks.onEvent,
 			onApproval: callbacks.onApproval,
 			clientVersion: app.getVersion(),
-			context: contextFor("codex", options.role, Boolean(options.env)),
+			context: contextFor("codex", options.role, Boolean(options.env), activeWorktreeSetup),
 			...(Object.keys(env).length > 0 ? { env } : {}),
 			...(launch ? { providerArgs: launch.args } : {}),
 		});
 	};
 
+	let activeWorktreeSetup: WorkerWorktree | undefined;
+	const chatWorktrees = new Map<string, WorkerWorktree>();
+	const worktreesRoot = join(app.getPath("userData"), "worktrees");
+	const checkpointsRoot = join(app.getPath("userData"), "checkpoints");
+
 	const factories: Partial<Record<AgentKind, SessionFactory>> = { claude: claudeFactory, agy: agyFactory, codex: codexFactory, ...extra };
 	const sessionRoles = new SessionRoles(join(app.getPath("userData"), "session-roles.json"));
+	const sessionSearch = new SessionSearchIndex(join(app.getPath("userData"), "session-search.db"));
+	app.on("will-quit", () => sessionSearch.close());
 
 	// One for all chats: a log followed for one is never taken for another's.
 	const execRuns = new ExecTracker({ sessionsRoot: join(process.env["CODEX_HOME"] || join(homedir(), ".codex"), "sessions") });
@@ -328,6 +350,7 @@ export function registerChatIpc(
 		autoContinue.close(chatId);
 		mirror?.closed(chatId);
 		orchestrator.closed(chatId);
+		chatWorktrees.delete(chatId);
 	});
 	app.on("will-quit", () => autoContinue.disposeAll());
 	store.onChange(() => autoContinue.settingsChanged());
@@ -406,6 +429,19 @@ export function registerChatIpc(
 		return withRoles([...claude, ...agy, ...codex], (id) => sessionRoles.get(id)).sort((a, b) => b.modified - a.modified);
 	});
 
+	ipcMain.handle("sessions:search", async (_event, workspaceId: unknown, queryText: unknown, allWorkspaces?: unknown) => {
+		const workspace = store.get().workspaces.find((w) => w.id === workspaceId);
+		if (!workspace || !isText(queryText) || !queryText.trim()) return [];
+		return sessionSearch.search({
+			cwd: workspace.path,
+			query: queryText,
+			allWorkspaces: allWorkspaces === true,
+			roots: transcriptRoots,
+			roleOf: (id) => sessionRoles.get(id),
+			modelOf: (provider, model) => providers?.modelOf(provider, model) ?? model,
+		});
+	});
+
 	// Where a chat's transcript is, for "picking up from" in a chat with another AI.
 	ipcMain.handle("sessions:transcript-file", async (_event, workspaceId: unknown, sessionId: unknown, agent: unknown): Promise<string | null> => {
 		const workspace = store.get().workspaces.find((w) => w.id === workspaceId);
@@ -466,8 +502,22 @@ export function registerChatIpc(
 	/** Opens a chat from checked input; anything missing or invalid takes the user's defaults. */
 	const openChat = (
 		r: Record<string, unknown>,
-		extra: { readonly role?: "lead" | "helper" | "worker"; readonly env?: Readonly<Record<string, string>>; readonly allowPermission?: boolean } = {},
-	): { readonly chatId: string; readonly agent: AgentKind; readonly model: string; readonly permission: string; readonly effort: string; readonly workspace: string } | null => {
+		extra: {
+			readonly role?: "lead" | "helper" | "worker";
+			readonly env?: Readonly<Record<string, string>>;
+			readonly allowPermission?: boolean;
+			readonly cwdOverride?: string;
+			readonly worktree?: WorkerWorktree;
+		} = {},
+	): {
+		readonly chatId: string;
+		readonly agent: AgentKind;
+		readonly model: string;
+		readonly permission: string;
+		readonly effort: string;
+		readonly workspace: string;
+		readonly worktree?: WorkerWorktree;
+	} | null => {
 		const workspace = store.get().workspaces.find((w) => w.id === r["workspaceId"]);
 		if (!workspace) return null;
 		const defaults = store.get().agent;
@@ -478,17 +528,24 @@ export function registerChatIpc(
 		const permission = allowPermission && isText(r["permission"]) && PERMISSIONS[agent].includes(r["permission"]) ? r["permission"] : fallback.permission;
 		const effort = isEffort(agent, r["effort"]) ? r["effort"] : fallback.effort;
 
-		const chatId = registry.create({
-			workspaceId: workspace.id,
-			cwd: workspace.path,
-			agent,
-			model,
-			permission,
-			effort,
-			...(isText(r["resume"]) && SESSION.test(r["resume"]) ? { resume: r["resume"] } : {}),
-			...(extra.role ? { role: extra.role } : {}),
-			...(extra.env ? { env: extra.env } : {}),
-		});
+		activeWorktreeSetup = extra.worktree;
+		let chatId: string;
+		try {
+			chatId = registry.create({
+				workspaceId: workspace.id,
+				cwd: extra.cwdOverride ?? workspace.path,
+				agent,
+				model,
+				permission,
+				effort,
+				...(isText(r["resume"]) && SESSION.test(r["resume"]) ? { resume: r["resume"] } : {}),
+				...(extra.role ? { role: extra.role } : {}),
+				...(extra.env ? { env: extra.env } : {}),
+			});
+		} finally {
+			activeWorktreeSetup = undefined;
+		}
+		if (extra.worktree) chatWorktrees.set(chatId, extra.worktree);
 		if (registry.has(chatId)) {
 			const role = extra.role;
 			mirror?.opened(chatId, {
@@ -499,7 +556,15 @@ export function registerChatIpc(
 				links: () => ({ ...(role ? { role } : {}), leadId: role === "worker" ? orchestrator.leadOfWorker(chatId) : null }),
 			});
 		}
-		return { chatId, agent, model, permission, effort, workspace: workspace.name };
+		return {
+			chatId,
+			agent,
+			model,
+			permission,
+			effort,
+			workspace: workspace.name,
+			...(extra.worktree ? { worktree: extra.worktree } : {}),
+		};
 	};
 
 	// The TeezAI Lead's helpers. Who is ready changes rarely and asking spawns three CLIs: kept a minute.
@@ -599,15 +664,49 @@ export function registerChatIpc(
 			const permission = leadOpts
 				? capWorkerPermission(leadOpts.agent, leadOpts.permission, options.agent, fallback.permission)
 				: fallback.permission;
-			// A worker can use the connections too (the server is running: its Lead opened it).
-			const token = serverUrl && cli && (connections?.enabled().length ?? 0) > 0 ? orchestrator.newToken(false) : null;
+			// Every worker gets a token so it can use connections and TeezOS harness tools (`recall`, `skills`, etc.).
+			const token = serverUrl && cli ? orchestrator.newToken(false) : null;
 			const env = token && serverUrl && cli ? leadEnv(process.env, serverUrl, token, cli.dir, delimiter) : undefined;
-			const made = openChat({ ...options, ...(effectiveModel ? { model: effectiveModel } : {}), permission }, { role: "worker", allowPermission: true, ...(env ? { env } : {}) });
+			let wt: WorkerWorktree | undefined;
+			if (options.worktree) {
+				const workspace = store.get().workspaces.find((w) => w.id === options.workspaceId);
+				if (!workspace) return { error: "That workspace is gone." };
+				const wtName = typeof options.worktree === "string" ? options.worktree : options.title;
+				const createdWt = await createWorktree({
+					repoRoot: workspace.path,
+					worktreesRoot,
+					workspaceId: workspace.id,
+					...(wtName ? { name: wtName } : {}),
+				});
+				if (!createdWt.ok) return { error: `Could not create isolated worktree: ${createdWt.reason}` };
+				wt = { id: createdWt.value.id, branch: createdWt.value.branch, path: createdWt.value.path };
+			}
+			const made = openChat(
+				{ ...options, ...(effectiveModel ? { model: effectiveModel } : {}), permission },
+				{
+					role: "worker",
+					allowPermission: true,
+					...(env ? { env } : {}),
+					...(wt ? { cwdOverride: wt.path, worktree: wt } : {}),
+				},
+			);
 			if (made && token) orchestrator.bindLead(token, made.chatId);
 			// The Orchestrator registers the worker once this returns: tell the phone its Lead right after.
 			if (made) setTimeout(() => mirror?.refresh(made.chatId), 0);
-			if (!made) return { error: "That workspace is gone." };
-			if (!registry.has(made.chatId)) return { error: `The ${options.agent} worker could not start. Is it installed and signed in? (teezos status)` };
+			if (!made) {
+				if (wt) {
+					const ws = store.get().workspaces.find((w) => w.id === options.workspaceId);
+					if (ws) void removeWorktree({ repoRoot: ws.path, worktreesRoot, workspaceId: ws.id, worktreeId: wt.id }).catch(() => undefined);
+				}
+				return { error: "That workspace is gone." };
+			}
+			if (!registry.has(made.chatId)) {
+				if (wt) {
+					const ws = store.get().workspaces.find((w) => w.id === options.workspaceId);
+					if (ws) void removeWorktree({ repoRoot: ws.path, worktreesRoot, workspaceId: ws.id, worktreeId: wt.id }).catch(() => undefined);
+				}
+				return { error: `The ${options.agent} worker could not start. Is it installed and signed in? (teezos status)` };
+			}
 			return made;
 		},
 		checkCap: (agent, model) => checkWorkerCap(agent, model || agentDefaults(agent, store.get().agent).model),
@@ -635,6 +734,42 @@ export function registerChatIpc(
 			return u;
 		},
 		announce: (spawned) => send("chat:spawned", spawned),
+		listWorktrees: async (workspaceId) => {
+			const ws = store.get().workspaces.find((w) => w.id === workspaceId);
+			if (!ws) return "No worktrees.";
+			const list = await listWorktrees({ repoRoot: ws.path, worktreesRoot, workspaceId: ws.id }).catch(() => []);
+			return formatWorktreesReport(list);
+		},
+		diffWorktree: async (workspaceId, worktreeId) => {
+			const ws = store.get().workspaces.find((w) => w.id === workspaceId);
+			if (!ws) return { ok: false, status: 404, error: "Workspace not found." };
+			const diff = await diffWorktree({ repoRoot: ws.path, worktreesRoot, workspaceId: ws.id, worktreeId });
+			return diff.ok ? { ok: true, value: formatWorktreeDiff(diff.value) } : { ok: false, status: 400, error: diff.reason };
+		},
+		mergeWorktree: async (workspaceId, worktreeId, message) => {
+			const ws = store.get().workspaces.find((w) => w.id === workspaceId);
+			if (!ws) return { ok: false, status: 404, error: "Workspace not found." };
+			const merged = await mergeWorktree({
+				repoRoot: ws.path,
+				worktreesRoot,
+				workspaceId: ws.id,
+				worktreeId,
+				...(message ? { autoCommitMessage: message } : {}),
+			});
+			return merged.ok
+				? { ok: true, value: `Merged ${merged.value.mergedBranch} (${merged.value.commit.slice(0, 7)}).\n${merged.value.summary}` }
+				: { ok: false, status: 409, error: merged.reason };
+		},
+		cleanupWorktree: async (workspaceId, worktreeId) => {
+			const ws = store.get().workspaces.find((w) => w.id === workspaceId);
+			if (!ws) return;
+			const list = await listWorktrees({ repoRoot: ws.path, worktreesRoot, workspaceId: ws.id }).catch(() => []);
+			const info = list.find((item) => item.id === worktreeId);
+			// Only auto-remove untouched sandboxes; keep any worktree with commits or uncommitted edits.
+			if (info && info.dirtyCount === 0 && info.ahead === 0) {
+				await removeWorktree({ repoRoot: ws.path, worktreesRoot, workspaceId: ws.id, worktreeId }).catch(() => undefined);
+			}
+		},
 	});
 
 	// The phone's Agents tab shows every plan limit; it reads the same cached figures as the Lead's usage notes.
@@ -654,7 +789,29 @@ export function registerChatIpc(
 		return formatPeek(snapshot ? { ...snapshot, agent: AGENT_NAME[snapshot.agent] ?? snapshot.agent } : null);
 	};
 
-	/** The `teezos` command and its server, started with the first Lead. */
+	const workspaceOfChat = (chatId: string) => {
+		const wsId = registry.options(chatId)?.workspaceId;
+		return store.get().workspaces.find((w) => w.id === wsId) ?? store.get().workspaces.find((w) => w.id === store.get().activeWorkspaceId) ?? store.get().workspaces[0];
+	};
+
+	const parseSimpleFlags = (items: readonly string[]): { readonly flags: Record<string, string>; readonly rest: string[] } => {
+		const flags: Record<string, string> = {};
+		const rest: string[] = [];
+		const bools = new Set(["all", "fix", "overwrite", "vault"]);
+		for (let i = 0; i < items.length; i += 1) {
+			const a = items[i] ?? "";
+			if (a.startsWith("--") && a.length > 2) {
+				const eq = a.indexOf("=");
+				if (eq > 0) flags[a.slice(2, eq)] = a.slice(eq + 1);
+				else if (bools.has(a.slice(2))) flags[a.slice(2)] = "true";
+				else if (i + 1 < items.length) flags[a.slice(2)] = items[++i] ?? "";
+				else flags[a.slice(2)] = "true";
+			} else rest.push(a);
+		}
+		return { flags, rest };
+	};
+
+	/** The `teezos` command and its server, started with the first chat. */
 	let cli: CliPaths | null = null;
 	let serverUrl: string | null = null;
 	let orchestratorUrl: Promise<string> | null = null;
@@ -671,6 +828,107 @@ export function registerChatIpc(
 						}
 					: undefined,
 				peek,
+				{
+					recall: async (chatId, args) => {
+						const { flags, rest } = parseSimpleFlags(args);
+						const q = rest.join(" ").trim();
+						if (!q) return { text: 'recall needs a query: teezos recall "<query>" [--all] [--limit N]', failed: true };
+						const ws = workspaceOfChat(chatId);
+						if (!ws) return { text: "No workspace is open.", failed: true };
+						const limit = flags["limit"] ? Number(flags["limit"]) : 12;
+						const hits = await sessionSearch.search({
+							cwd: ws.path,
+							query: q,
+							allWorkspaces: flags["all"] === "true",
+							...(Number.isFinite(limit) ? { limit } : { limit: 12 }),
+							roots: transcriptRoots,
+							roleOf: (id) => sessionRoles.get(id),
+							modelOf: (provider, model) => providers?.modelOf(provider, model) ?? model,
+						});
+						return { text: formatRecallResults(q, hits) };
+					},
+					skills: async (chatId, args) => {
+						const ws = workspaceOfChat(chatId);
+						const roots = {
+							home: homedir(),
+							userData: app.getPath("userData"),
+							vaultPath: store.get().vaultPath ?? null,
+							workspacePath: ws?.path ?? null,
+						};
+						const sub = args[0] ?? "list";
+						if (sub === "list") {
+							return { text: formatSkillsReport(await listAllSkills(roots)) };
+						}
+						if (sub === "view" || sub === "inspect") {
+							const { flags, rest } = parseSimpleFlags(args.slice(1));
+							const name = rest[0] ?? "";
+							if (!name) return { text: "skills view needs a skill name: teezos skills view <name> [--scope user|vault|workspace]", failed: true };
+							const scopes: readonly SkillScope[] =
+								flags["scope"] === "user" || flags["scope"] === "vault" || flags["scope"] === "workspace"
+									? [flags["scope"]]
+									: ["workspace", "vault", "user"];
+							for (const scope of scopes) {
+								const detail = await readInstalledSkill(roots, scope, name);
+								if (detail.ok) return { text: `# ${detail.name} (${detail.scope}, ${detail.targets.join("+")})\n\n${detail.skillMd}` };
+							}
+							return { text: `No installed skill named "${name}".`, failed: true };
+						}
+						if (sub === "draft") {
+							const { flags, rest } = parseSimpleFlags(args.slice(1));
+							const name = rest[0] ?? "";
+							const body = rest.slice(1).join(" ").trim();
+							const description = (flags["description"] ?? "").trim();
+							if (!name || !description || !body) {
+								return {
+									text: 'skills draft needs a name, --description "...", and markdown body: teezos skills draft <name> --description "When to use" "# Procedure..."',
+									failed: true,
+								};
+							}
+							const drafted = await createSkillDraft(roots, {
+								name,
+								description,
+								body,
+								overwrite: flags["overwrite"] === "true",
+								preferVaultDrafts: flags["vault"] === "true",
+							});
+							if (!drafted.ok) return { text: drafted.reason, failed: true };
+							return {
+								text: `Saved skill draft "${drafted.name}". Open Settings -> Skills in TeezOS to review and install it across Claude, Codex, and Antigravity.`,
+							};
+						}
+						return { text: 'Unknown skills action. Use: teezos skills [list | view NAME | draft NAME --description "..." "BODY"]', failed: true };
+					},
+					checkpoints: async (chatId, args) => {
+						const ws = workspaceOfChat(chatId);
+						if (!ws) return { text: "No workspace is open.", failed: true };
+						const sub = args[0] ?? "list";
+						if (sub === "list") {
+							const list = await listCheckpoints({ checkpointsRoot, workspaceId: ws.id, workspacePath: ws.path });
+							return { text: formatCheckpointsReport(list) };
+						}
+						if (sub === "save" || sub === "create") {
+							const label = args.slice(1).join(" ").trim() || "Agent checkpoint";
+							const opts = registry.options(chatId);
+							const created = await createCheckpoint({
+								checkpointsRoot,
+								workspaceId: ws.id,
+								workspacePath: ws.path,
+								label,
+								kind: "manual",
+								...(opts?.agent ? { agent: opts.agent } : {}),
+								chatId,
+							});
+							if (!created.ok) return { text: created.reason, failed: true };
+							return { text: `Saved checkpoint ${created.value.id}: ${created.value.label}` };
+						}
+						return { text: 'Unknown checkpoints action. Use: teezos checkpoints [list | save "LABEL"]', failed: true };
+					},
+					doctor: async (_chatId, args) => {
+						const { flags } = parseSimpleFlags(args);
+						const report = await buildDoctorReport(store, connections, flags["fix"] === "true");
+						return { text: formatDoctorReport(report) };
+					},
+				},
 			);
 			app.on("will-quit", () => server.close());
 			serverUrl = server.url;
@@ -682,25 +940,63 @@ export function registerChatIpc(
 		return orchestratorUrl;
 	};
 
+	ipcMain.handle("chat:worktree", (_event, chatId: unknown) => (isText(chatId) ? (chatWorktrees.get(chatId) ?? null) : null));
+
 	ipcMain.handle("chat:create", async (_event, request: unknown) => {
 		if (typeof request !== "object" || request === null) return null;
 		const r = request as Record<string, unknown>;
 		const lead = r["role"] === "lead";
 		const helper = r["role"] === "helper";
-		// A token for the Lead (workers, connections, the chat in front), the Helper (the chat in front, connections) or any chat while a connection is on.
-		const wantsToken = lead || helper || (connections?.enabled().length ?? 0) > 0;
+		// Every chat gets a token so it can use built-in harness commands (`recall`, `skills`, `checkpoints`, `doctor`) and connections.
 		let env: Record<string, string> | undefined;
 		let token: string | null = null;
-		if (wantsToken) {
-			try {
-				const url = await ensureOrchestrator();
-				token = orchestrator.newToken(lead, helper);
-				env = leadEnv(process.env, url, token, cli?.dir ?? "", delimiter);
-			} catch {
-				// No `teezos` command this time (the folder could not be written): the chat still runs.
-			}
+		try {
+			const url = await ensureOrchestrator();
+			token = orchestrator.newToken(lead, helper);
+			env = leadEnv(process.env, url, token, cli?.dir ?? "", delimiter);
+		} catch {
+			// No `teezos` command this time (the folder could not be written): the chat still runs.
 		}
-		const made = openChat(r, { ...(lead ? { role: "lead" as const } : helper ? { role: "helper" as const } : {}), ...(env ? { env } : {}) });
+		let wt: WorkerWorktree | undefined;
+		const existingWt = r["existingWorktree"];
+		const wantsWorktree =
+			existingWt !== undefined ||
+			r["worktree"] === true ||
+			(isText(r["worktree"]) && r["worktree"].trim() !== "");
+		if (existingWt !== undefined) {
+			if (
+				typeof existingWt === "object" &&
+				existingWt !== null &&
+				isText((existingWt as Record<string, unknown>)["id"]) &&
+				isText((existingWt as Record<string, unknown>)["branch"]) &&
+				isText((existingWt as Record<string, unknown>)["path"])
+			) {
+				const workspace = store.get().workspaces.find((w) => w.id === r["workspaceId"]);
+				if (workspace) {
+					const list = await listWorktrees({ repoRoot: workspace.path, worktreesRoot, workspaceId: workspace.id }).catch(() => []);
+					const match = list.find((item) => item.id === (existingWt as Record<string, unknown>)["id"]);
+					if (match) wt = { id: match.id, branch: match.branch, path: match.path };
+				}
+			}
+			if (!wt) return null;
+		} else if (wantsWorktree) {
+			const workspace = store.get().workspaces.find((w) => w.id === r["workspaceId"]);
+			if (!workspace) return null;
+			const wtName = isText(r["worktree"]) ? r["worktree"].trim() : undefined;
+			const createdWt = await createWorktree({
+				repoRoot: workspace.path,
+				worktreesRoot,
+				workspaceId: workspace.id,
+				...(wtName ? { name: wtName } : {}),
+			});
+			if (!createdWt.ok) return null;
+			wt = { id: createdWt.value.id, branch: createdWt.value.branch, path: createdWt.value.path };
+		}
+		const made = openChat(r, {
+			...(lead ? { role: "lead" as const } : helper ? { role: "helper" as const } : {}),
+			...(env ? { env } : {}),
+			...(wt ? { cwdOverride: wt.path, worktree: wt } : {}),
+		});
 		if (made && token) orchestrator.bindLead(token, made.chatId);
 		if (made && lead && isText(r["inheritLead"]) && r["inheritLead"]) {
 			if (orchestrator.adopt(r["inheritLead"], made.chatId) > 0) mirror?.refreshAll();
@@ -709,6 +1005,8 @@ export function registerChatIpc(
 		}
 		return made?.chatId ?? null;
 	});
+
+	const sendQueues = new Map<string, Promise<void>>();
 
 	ipcMain.on("chat:send", (_event, chatId: unknown, text: unknown, images: unknown) => {
 		if (!isText(chatId) || !isText(text)) return;
@@ -719,31 +1017,56 @@ export function registerChatIpc(
 			return;
 		}
 		if (!text.trim() && pictures.length === 0) return;
-		// Tracked before sending: an agent that fails to start reports run-error
-		// synchronously, inside send, and that must find the chat to clear it.
+
+		// Tracked before sending so UI/presence/mirror stay synchronous and ordered.
 		const context = contextOf(chatId);
 		if (context) track(presence?.tracker.sent(chatId, context.agent, context.workspace));
 		autoContinue.userSent(chatId);
-		// Before the send: an agent that fails to start reports it inside send, after the message.
 		mirror?.event(chatId, { kind: "mirror-user", text: text.trim() || "Image" });
 		orchestrator.event(chatId, { kind: "mirror-user", text: text.trim() || "Image" });
-		// A Lead hears about a plan running low with its next message, so it doesn't have to ask.
-		let outgoing = text.trim();
-		if (registry.options(chatId)?.role === "lead") {
-			refreshPlan();
-			if (planSnapshot) {
-				const announced = announcedBands.get(chatId) ?? new Map<string, number>();
-				announcedBands.set(chatId, announced);
-				const note = usageNotice(planWindows(planSnapshot), announced, store.get().modules.chat.planKeep || null);
-				if (note) outgoing = outgoing ? `${note}\n\n${outgoing}` : note;
+
+		const runSend = async (): Promise<void> => {
+			// Finish pre-turn shadow-git checkpoint before handing the prompt to the agent so it never races the agent's first edit.
+			const chatOpts = registry.options(chatId);
+			if (chatOpts && chatOpts.role !== "helper") {
+				const ws = store.get().workspaces.find((w) => w.id === chatOpts.workspaceId);
+				if (ws && chatOpts.cwd === ws.path) {
+					const labelText = (text.trim() || "Image prompt").replace(/\s+/g, " ").slice(0, 72);
+					await createCheckpoint({
+						checkpointsRoot,
+						workspaceId: ws.id,
+						workspacePath: ws.path,
+						label: `Before: ${labelText}`,
+						kind: "auto",
+						agent: chatOpts.agent,
+						chatId,
+						skipIfUnchanged: true,
+					}).catch(() => undefined);
+				}
 			}
-		}
-		if (registry.send(chatId, outgoing, pictures)) return;
-		track(presence?.tracker.closed(chatId));
-		// The window thinks this chat is alive; say otherwise, or it waits forever.
-		send("chat:event", {
-			chatId,
-			event: { kind: "run-error", sessionId: "", reason: "chat-closed", message: "This chat is no longer running. Start a new one with +." },
+			let outgoing = text.trim();
+			if (registry.options(chatId)?.role === "lead") {
+				refreshPlan();
+				if (planSnapshot) {
+					const announced = announcedBands.get(chatId) ?? new Map<string, number>();
+					announcedBands.set(chatId, announced);
+					const note = usageNotice(planWindows(planSnapshot), announced, store.get().modules.chat.planKeep || null);
+					if (note) outgoing = outgoing ? `${note}\n\n${outgoing}` : note;
+				}
+			}
+			if (registry.send(chatId, outgoing, pictures)) return;
+			track(presence?.tracker.closed(chatId));
+			// The window thinks this chat is alive; say otherwise, or it waits forever.
+			send("chat:event", {
+				chatId,
+				event: { kind: "run-error", sessionId: "", reason: "chat-closed", message: "This chat is no longer running. Start a new one with +." },
+			});
+		};
+
+		const next = (sendQueues.get(chatId) ?? Promise.resolve()).then(runSend, runSend);
+		sendQueues.set(chatId, next);
+		void next.finally(() => {
+			if (sendQueues.get(chatId) === next) sendQueues.delete(chatId);
 		});
 	});
 

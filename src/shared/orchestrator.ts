@@ -20,6 +20,12 @@ export const MAX_TASK = 20_000;
 
 export type WorkerState = "working" | "waiting" | "idle" | "error" | "closed";
 
+export type WorkerWorktree = {
+	readonly id: string;
+	readonly branch: string;
+	readonly path: string;
+};
+
 export type WorkerInfo = {
 	readonly id: string;
 	readonly agent: AgentKind;
@@ -33,6 +39,8 @@ export type WorkerInfo = {
 	readonly error?: string;
 	/** Tools waiting for the user to allow in the worker's tab. */
 	readonly asking?: readonly string[];
+	/** Isolated git worktree checkout when spawned with `--worktree`. */
+	readonly worktree?: WorkerWorktree;
 	/** Already reported to the Lead since it last changed: format as one line. */
 	readonly compact?: boolean;
 };
@@ -45,6 +53,8 @@ export type SpawnRequest = {
 	readonly title?: string;
 	/** A workspace's name; the Lead's own workspace when absent. */
 	readonly workspace?: string;
+	/** True for an auto-named isolated git worktree, or a custom slug string (`--worktree=slug`). */
+	readonly worktree?: boolean | string;
 };
 
 /** Told to the window when the Lead opens a worker, so it gets a tab. */
@@ -59,6 +69,8 @@ export type ChatSpawned = {
 	readonly task: string;
 	/** The Lead chat that spawned this worker, so the UI knows who owns it. */
 	readonly leadChatId?: string;
+	/** Isolated git worktree checkout if this worker runs in one. */
+	readonly worktree?: WorkerWorktree;
 };
 
 export type ProviderLine = {
@@ -114,6 +126,18 @@ export function parseSpawn(body: unknown): SpawnRequest | null {
 	if (b["workspace"] !== undefined) {
 		if (!isText(b["workspace"]) || b["workspace"].length > 200) return null;
 		out.workspace = b["workspace"];
+	}
+	if (b["worktree"] !== undefined) {
+		const wt = b["worktree"];
+		if (wt === true || wt === "true" || wt === "") {
+			out.worktree = true;
+		} else if (wt === false || wt === "false") {
+			// explicit false: omit
+		} else if (isText(wt) && wt.trim().length <= 80) {
+			out.worktree = wt.trim();
+		} else {
+			return null;
+		}
 	}
 	return out;
 }
@@ -203,9 +227,11 @@ export function formatManifest(m: Manifest): string {
 }
 
 export function formatWorker(w: WorkerInfo, full = false): string {
-	const head = `[${w.id}] ${w.agent}${w.model ? `/${w.model}` : ""} · ${w.state} · ${w.title} (${w.workspace})`;
+	const wtTag = w.worktree ? ` [worktree: ${w.worktree.branch}]` : "";
+	const head = `[${w.id}] ${w.agent}${w.model ? `/${w.model}` : ""} · ${w.state} · ${w.title} (${w.workspace})${wtTag}`;
 	if (!full && w.compact) return head;
 	const parts = [head];
+	if (w.worktree) parts.push(`  worktree path: ${w.worktree.path}`);
 	if (w.state === "waiting" && w.asking?.length) parts.push(`  waiting for the user to allow: ${w.asking.join(", ")} (in its tab)`);
 	if (w.state === "error" && w.error) parts.push(`  error: ${clip(w.error, 400)}`);
 	if (w.reply) parts.push(full ? w.reply : `  reply: ${clip(w.reply, REPLY_PREVIEW)}`);
@@ -233,16 +259,17 @@ export function leadContext(how: { readonly cli: string } | { readonly powershel
 		"## You are Teez Orchestrator",
 		"The user picked Teez Orchestrator for this chat tab in TeezOS. Do their tasks, and hand work to other AIs (Claude Code, Codex, Antigravity) when that helps, through the `teezos` command in your shell:",
 		"- `teezos status`: which AIs are ready, their models, how much of each plan is left, the workspaces and your open workers.",
-		'- `teezos spawn --agent claude|codex|agy [--model ID] [--effort LEVEL] [--workspace NAME] [--title "short name"] "task"`: starts a worker. It opens as a chat tab the user can watch and step into. Prints its id.',
+		'- `teezos spawn --agent claude|codex|agy [--model ID] [--effort LEVEL] [--workspace NAME] [--worktree[=SLUG]] [--title "short name"] "task"`: starts a worker. Pass `--worktree` to isolate parallel writers in their own git worktree branch.',
 		"- `teezos wait [ID ...] [--timeout SECONDS]`: blocks until the first worker settles (replies, needs the user, fails, or closes) — up to " +
 			`${WAIT_MAX_S}s (default ${WAIT_DEFAULT_S}s; raise your shell timeout if needed). Loop \`wait\` for fan-out.`,
 		'- `teezos read ID` (full reply) · `teezos send ID "message"` (follow-up) · `teezos stop ID` (cancels turn, keeps tab open) · `teezos close ID` (closes tab, frees worker slot) · `teezos list`.',
+		'- `teezos worktrees` (active worktrees) · `teezos diff ID` (inspect a worktree worker\'s changes) · `teezos merge ID [--message "commit msg"]` (merge a worktree worker\'s branch back).',
 		"- `teezos chat`: the latest messages of the chat the user has in front, when it is another tab.",
 		"How to delegate well:",
 		"- Delegate with `teezos spawn`, not with your own built-in subagents: those only run your own model, and the user cannot see them as tabs. The user picked this mode to get their different AIs working.",
 		"- When you hand out two or more jobs, spread them over the AIs that `teezos status` shows as ready, and have a different AI review a change than the one that wrote it. If only one is ready, say which are not and why (for example, Codex is signed out).",
 		"- Workers do not see this chat: write each task so it stands alone (goal, files, constraints, what to report back).",
-		"- All workers in a workspace share one working folder: give parallel writers disjoint files.",
+		"- All workers in a workspace share one working folder unless spawned with `--worktree`: either give parallel writers disjoint files or isolate them with `--worktree`.",
 		"- Match the work to the AI, and name the model with `--model` on every spawn: a light one (haiku, a Gemini low or medium) for reading, searching and simple edits; a middle one (sonnet) for normal coding; the strongest (opus, fable) only for hard reasoning, one worker at a time. Several strong workers at once can empty a 5-hour limit in minutes. A Claude worker without `--model` gets sonnet at most.",
 		"- Check `teezos status` before you hand out two or more jobs, and send most of the work to the plan with the most left.",
 		"- If you do use a built-in subagent, give it a light model too: without one it runs on yours.",
@@ -287,6 +314,8 @@ export type ApiCall = { readonly method: "GET" | "POST"; readonly path: string; 
  * command and the server's /run (which an Antigravity Lead calls straight from
  * PowerShell: its sandbox cannot run files outside the project).
  */
+const BOOLEAN_FLAGS: ReadonlySet<string> = new Set(["worktree", "all", "fix"]);
+
 export function argsToCall(args: readonly string[]): ApiCall | { readonly error: string } {
 	const [command, ...more] = args;
 	const flags: Record<string, string> = {};
@@ -296,6 +325,7 @@ export function argsToCall(args: readonly string[]): ApiCall | { readonly error:
 		if (a.startsWith("--") && a.length > 2) {
 			const eq = a.indexOf("=");
 			if (eq > 0) flags[a.slice(2, eq)] = a.slice(eq + 1);
+			else if (BOOLEAN_FLAGS.has(a.slice(2))) flags[a.slice(2)] = "true";
 			else if (i + 1 < more.length) flags[a.slice(2)] = more[++i] as string;
 			else flags[a.slice(2)] = "";
 		} else rest.push(a);
@@ -307,9 +337,14 @@ export function argsToCall(args: readonly string[]): ApiCall | { readonly error:
 			return { method: "GET", path: "/status" };
 		case "list":
 			return { method: "GET", path: "/workers" };
+		case "worktrees":
+			return { method: "GET", path: "/worktrees" };
 		case "spawn": {
 			const body: Record<string, unknown> = { agent: flags["agent"], task: rest.join(" ") };
 			for (const key of ["model", "effort", "workspace", "title"]) if (flags[key] !== undefined) body[key] = flags[key];
+			if (flags["worktree"] !== undefined) {
+				body["worktree"] = flags["worktree"] === "true" || flags["worktree"] === "" ? true : flags["worktree"];
+			}
 			return { method: "POST", path: "/workers", body };
 		}
 		case "wait": {
@@ -318,6 +353,12 @@ export function argsToCall(args: readonly string[]): ApiCall | { readonly error:
 		}
 		case "read":
 			return id ? { method: "GET", path: worker() } : { error: "read needs a worker id: teezos read w1" };
+		case "diff":
+			return id ? { method: "GET", path: worker("/diff") } : { error: "diff needs a worker id: teezos diff w1" };
+		case "merge":
+			return id
+				? { method: "POST", path: worker("/merge"), body: flags["message"] ? { message: flags["message"] } : {} }
+				: { error: "merge needs a worker id: teezos merge w1 [--message \"...\"]" };
 		case "send":
 			return id ? { method: "POST", path: worker("/message"), body: { text: rest.slice(1).join(" ") } } : { error: 'send needs a worker id: teezos send w1 "message"' };
 		case "stop":
@@ -325,7 +366,7 @@ export function argsToCall(args: readonly string[]): ApiCall | { readonly error:
 		case "close":
 			return id ? { method: "POST", path: worker("/close") } : { error: "close needs a worker id: teezos close w1" };
 		default:
-			return { error: "Unknown command. Commands: status, spawn, wait, read, send, stop, close, list, chat." };
+			return { error: "Unknown command. Commands: status, spawn, wait, read, send, stop, close, list, worktrees, diff, merge, chat, recall, skills, checkpoints, doctor." };
 	}
 }
 
