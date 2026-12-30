@@ -20,6 +20,14 @@ describe("explainUpdateError", () => {
 		expect(explainUpdateError("HttpError: 403 Forbidden")).toEqual({ message: "GitHub refused the token: replace it below", retryable: false });
 	});
 
+	test("a release without a build for this system says so", () => {
+		const raw = (file: string): string => `Cannot find ${file} in the latest release artifacts (https://github.com/x/${file}): HttpError: 404\n"method: GET"`;
+		expect(explainUpdateError(raw("latest-mac.yml"))).toEqual({ message: "the latest release has no macOS build yet", retryable: false });
+		expect(explainUpdateError(raw("latest-linux.yml")).message).toBe("the latest release has no Linux build yet");
+		expect(explainUpdateError(raw("latest-linux-arm64.yml")).message).toBe("the latest release has no Linux build yet");
+		expect(explainUpdateError(raw("latest.yml")).message).toContain("Cannot find latest.yml");
+	});
+
 	test("anything else keeps its first line, shortened", () => {
 		const result = explainUpdateError(`Something odd happened\n${"x".repeat(500)}`);
 		expect(result).toEqual({ message: "Something odd happened", retryable: false });
