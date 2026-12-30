@@ -7,7 +7,7 @@ import { bool, clamp, isBag, pick } from "./normalize.ts";
  * src/renderer/startup/scenes, one folder each.
  */
 
-export const STARTUP_ANIMATION_IDS = ["genesis", "reactor", "singularity", "mochi", "resonance"] as const;
+export const STARTUP_ANIMATION_IDS = ["genesis", "reactor", "singularity", "mochi", "resonance", "overdrive"] as const;
 export type StartupAnimationId = (typeof STARTUP_ANIMATION_IDS)[number];
 
 export type StartupAnimationInfo = {
@@ -24,6 +24,7 @@ export const STARTUP_ANIMATIONS: readonly StartupAnimationInfo[] = [
 	{ id: "singularity", name: "Singularity", description: "Thousands of specks fall into a single point, and burst out to become the logo.", duration: 4.5 },
 	{ id: "mochi", name: "Mochi", description: "Mochi, the cat-hooded girl who lives in TeezOS, knocks on the glass, drops the logo, and catches it.", duration: 7 },
 	{ id: "resonance", name: "Resonance", description: "An old screen warms up onto a dark world of glass. Four notes tune it, and the pieces become the logo.", duration: 5.2 },
+	{ id: "overdrive", name: "Overdrive", description: "Ignition, five red lights and three gears flat out, until the wind itself draws the logo in titanium.", duration: 6.4 },
 ];
 
 export type StartupSettings = {

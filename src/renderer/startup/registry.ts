@@ -7,6 +7,7 @@ const LOADERS: Readonly<Record<StartupAnimationId, () => Promise<StartupAnimatio
 	reactor: () => import("./scenes/reactor/index.ts").then((m) => m.reactor),
 	singularity: () => import("./scenes/singularity/index.ts").then((m) => m.singularity),
 	resonance: () => import("./scenes/resonance/index.ts").then((m) => m.resonance),
+	overdrive: () => import("./scenes/overdrive/index.ts").then((m) => m.overdrive),
 	mochi: () => import("./scenes/mochi/index.ts").then((m) => m.mochi),
 };
 

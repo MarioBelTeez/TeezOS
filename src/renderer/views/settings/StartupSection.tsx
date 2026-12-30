@@ -4,13 +4,14 @@ import { DEFAULT_STARTUP, STARTUP_ANIMATIONS, type StartupAnimationId, type Star
 import genesis from "../../assets/startup/genesis.jpg";
 import mochi from "../../assets/startup/mochi.jpg";
 import reactor from "../../assets/startup/reactor.jpg";
+import overdrive from "../../assets/startup/overdrive.jpg";
 import resonance from "../../assets/startup/resonance.jpg";
 import singularity from "../../assets/startup/singularity.jpg";
 import { useSettings } from "../../state/settings.ts";
 import { NumberField, Row, Section, Toggle } from "./controls.tsx";
 
 /** A frame of each animation, drawn by the animation itself (scripts/startup-lab.mjs). */
-const FRAMES: Readonly<Record<StartupAnimationId, string>> = { genesis, reactor, singularity, mochi, resonance };
+const FRAMES: Readonly<Record<StartupAnimationId, string>> = { genesis, reactor, singularity, mochi, resonance, overdrive };
 
 const lessMotion = (): boolean => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 

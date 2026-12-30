@@ -1,6 +1,6 @@
 # Startup sounds
 
-Development only. Each startup animation's sound is mixed from real recordings and a few synthesizer notes, by one recipe per animation (`genesis.py`, `reactor.py`, `singularity.py`, `mochi.py`, `resonance.py`). The recipes read their moments from the animation's own `cues.ts`. The app ships only the result, `src/renderer/startup/scenes/<name>/sound.ogg`.
+Development only. Each startup animation's sound is mixed from real recordings and a few synthesizer notes, by one recipe per animation (`genesis.py`, `reactor.py`, `singularity.py`, `mochi.py`, `resonance.py`, `overdrive.py`). The recipes read their moments from the animation's own `cues.ts`. The app ships only the result, `src/renderer/startup/scenes/<name>/sound.ogg`.
 
 After changing a recipe, `desk.py` or a `cues.ts`, make the sound again, or `sounds.test.ts` fails:
 
@@ -24,6 +24,8 @@ All CC0 (public domain), from `https://opengameart.org/content/<name>`:
 `100-cc0-sfx`, `30-cc0-sfx-loops`, `50-rpg-sound-effects`, `33-metal-clang-sounds-cast-iron-pans`, `4-metal-dingsrings`, `7-mechanical-clicks-and-buzzes`, `cave-in`, `chunky-explosion`, `electricity-game-sound-pack`, `glass-break`, `impact`, `metal-impact-sounds`, `old-elevator-door`, `underwater-or-space-engine-rumble`, `wind1`
 
 For Mochi also: `18-random-video-game-sound-effects`, `3-pop-sounds`, `bell-dingschimes`, `bubble-sound-effects`, `bubbles-pop`, `pop-sounds`, `spring-sounds`. Her toy piano, bells, plucked strings and springs are calculated in the recipe.
+
+For Overdrive also, from [BigSoundBank](https://bigsoundbank.com) (CC0), each in its own subfolder: `0534` (AC Cobra 427), `0600` (Aston Martin) and `0675` (a broken exhaust); and `rocket-engine` from OpenGameArt.
 
 ## Mochi's voice
 
