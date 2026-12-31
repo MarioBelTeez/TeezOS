@@ -12,6 +12,7 @@ import { popoutBlocked } from "../../shared/popouts.ts";
 import { isPopped } from "./popout-store.ts";
 import { moveBack, moveToNewWindow } from "./popouts.ts";
 import { closeDesk, closePanel, cycleDesk, newDesk, openWorkspace, PANEL_LABEL, resetLayout, revealPanel, showView, toggleLock, togglePanel } from "./dock-actions.ts";
+import { fileManager } from "../platform.ts";
 
 /**
  * Everything the command palette can do. Keyboard shortcuts call the same
@@ -186,7 +187,7 @@ export function buildCommands(): Command[] {
 			},
 			{
 				id: "workspace.reveal",
-				label: "Open workspace in File Explorer",
+				label: `Open workspace in ${fileManager}`,
 				run: () => void window.teez.workspaces.reveal(workspaceId, ""),
 			},
 		);

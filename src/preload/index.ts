@@ -106,10 +106,12 @@ function on<T>(channel: string, handler: (payload: T) => void): () => void {
 }
 
 const teez = {
+	/** process.platform: "win32", "darwin" or "linux". */
+	platform: process.platform as string,
 	app: {
 		info: (): Promise<{ version: string; electron: string; platform: string; userData: string }> =>
 			ipcRenderer.invoke("app:info"),
-		/** Start with Windows. Pass nothing to read; null in a dev run. */
+		/** Start at login. Pass nothing to read; null in a dev run. */
 		loginItem: (enable?: boolean): Promise<boolean | null> => ipcRenderer.invoke("app:login-item", enable),
 		/** Open the app's logs folder in the system file manager. */
 		openLogs: (): Promise<void> => ipcRenderer.invoke("app:open-logs"),
@@ -528,7 +530,7 @@ const teez = {
 		/** The transcript file itself, for a chat with another AI to pick up from; null when not found. */
 		transcriptFile: (workspaceId: string, sessionId: string, agent: string): Promise<string | null> =>
 			ipcRenderer.invoke("sessions:transcript-file", workspaceId, sessionId, agent),
-		/** Moves the session to the Recycle Bin. */
+		/** Moves the session to the Recycle Bin (the Trash off Windows). */
 		remove: (workspaceId: string, sessionId: string, agent?: SessionSummary["agent"]): Promise<SessionDeleteResult> =>
 			ipcRenderer.invoke("sessions:delete", workspaceId, sessionId, agent),
 	},

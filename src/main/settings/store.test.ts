@@ -36,13 +36,13 @@ describe("normalizeSettings", () => {
 			workspaces: [
 				{ id: "a", name: "Vault", path: "C:\\v" },
 				{ id: 3, name: "bad" },
-				{ id: "b", name: "", path: "C:\\b" },
+				{ id: "b", name: "", path: "C:/b" },
 			],
 			activeWorkspaceId: "a",
 		});
 		expect(settings.workspaces).toEqual([
 			{ id: "a", name: "Vault", path: "C:\\v" },
-			{ id: "b", name: "b", path: "C:\\b" },
+			{ id: "b", name: "b", path: "C:/b" },
 		]);
 		expect(settings.activeWorkspaceId).toBe("a");
 	});

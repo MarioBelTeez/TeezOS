@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { join } from "node:path";
-import { downloadGate, formatBytes, isBlockedDownload, MAX_PENDING_DOWNLOADS, safeFileName, uniquePath, zoneIdentifier } from "./downloads.ts";
+import { downloadGate, formatBytes, isBlockedDownload, MAX_PENDING_DOWNLOADS, safeFileName, uniquePath, quarantineValue, zoneIdentifier } from "./downloads.ts";
 
 describe("downloadGate", () => {
 	test("a download is asked about first; a blocked type is refused without asking", () => {
@@ -92,4 +92,8 @@ describe("isBlockedDownload", () => {
 	test("ordinary files pass", () => {
 		for (const name of ["report.pdf", "photo.jpg", "archive.zip", "notes.txt", "README", "url.txt", "scf"]) expect(isBlockedDownload(name)).toBe(false);
 	});
+});
+
+test("quarantineValue marks a macOS download with its time in hex", () => {
+	expect(quarantineValue(0x65000000 * 1000 + 999)).toBe("0081;65000000;TeezOS;");
 });

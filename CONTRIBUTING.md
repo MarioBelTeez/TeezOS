@@ -6,7 +6,7 @@ For anything bigger than a theme or a small fix, please [open an issue](https://
 
 ## Set up
 
-You need Git and Node.js 24 or newer.
+You need Git and Node.js 24 or newer. On Linux also Python 3, `make` and a C++ compiler, for the terminal's native part.
 
 1. Fork the repo on GitHub.
 2. Clone your fork and install:
@@ -44,6 +44,7 @@ npm test
 npm run typecheck
 ```
 
+- TeezOS runs on Windows, macOS and Linux. Anything that differs between them (paths, shells, shortcuts, window calls) goes through a small tested helper: see `src/shared/platform.ts`.
 - Keep each pull request to one change.
 - Say what you changed and how you tried it.
 - Don't commit keys, tokens or personal files.

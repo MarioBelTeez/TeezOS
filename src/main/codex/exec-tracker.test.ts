@@ -15,7 +15,10 @@ type RunEvent = Extract<UiEvent, { kind: "agent-run" }>;
 type StepEvent = Extract<UiEvent, { kind: "agent-run-step" }>;
 
 const POLL = 10;
-const CWD = "C:\\work\\work";
+const WINDOWS = process.platform === "win32";
+/** A folder as this system writes it. */
+const folder = (path: string): string => (WINDOWS ? `C:${path.replaceAll("/", "\\")}` : path);
+const CWD = folder("/work/work");
 const ASTRA = "gpt-6.3-astra";
 const KILLED_PROMPT = "Run exactly this PowerShell command and wait: Start-Sleep -Seconds 50";
 const EDIT_PROMPT = "Create a.txt containing hello with your patch tool, then run in PowerShell: Get-Content a.txt; then answer ok";
@@ -460,28 +463,28 @@ describe("ExecTracker: whose log is whose", () => {
 		const tracker = newTracker();
 		const one = openChat(tracker);
 		const other = openChat(tracker);
-		one.start("t1", 'codex exec "check tests"', { cwd: "C:\\work\\a" });
-		other.start("t1", 'codex exec "check tests"', { cwd: "C:\\work\\b" });
-		new Log("resumed", { prompt: "check tests", cwd: "C:\\work\\b" }).write(6);
+		one.start("t1", 'codex exec "check tests"', { cwd: folder("/work/a") });
+		other.start("t1", 'codex exec "check tests"', { cwd: folder("/work/b") });
+		new Log("resumed", { prompt: "check tests", cwd: folder("/work/b") }).write(6);
 		await until(() => other.last()?.state === "done");
-		new Log("edit", { prompt: "check tests", cwd: "C:\\work\\c" }).write();
+		new Log("edit", { prompt: "check tests", cwd: folder("/work/c") }).write();
 		await settle();
 		expect(one.last()?.state).toBe("running");
 		expect(one.steps()).toHaveLength(0);
-		new Log("edit", { prompt: "check tests", cwd: "C:\\work\\a" }).write();
+		new Log("edit", { prompt: "check tests", cwd: folder("/work/a") }).write();
 		await until(() => one.last()?.state === "done");
 	});
 
 	it("prefers the chat in the log's folder when that is only a guess, and leaves a tie alone", async () => {
 		const tracker = newTracker();
-		const one = openChat(tracker, "C:\\work\\a");
-		const other = openChat(tracker, "C:\\work\\b");
+		const one = openChat(tracker, folder("/work/a"));
+		const other = openChat(tracker, folder("/work/b"));
 		one.start("t1", 'codex exec "check tests"');
 		other.start("t1", 'codex exec "check tests"');
-		new Log("edit", { prompt: "check tests", cwd: "C:\\work\\c" }).write();
+		new Log("edit", { prompt: "check tests", cwd: folder("/work/c") }).write();
 		await settle();
 		expect([...one.steps(), ...other.steps()]).toHaveLength(0);
-		new Log("resumed", { prompt: "check tests", cwd: "C:\\work\\b" }).write(6);
+		new Log("resumed", { prompt: "check tests", cwd: folder("/work/b") }).write(6);
 		await until(() => other.last()?.durationMs === 7832);
 	});
 
@@ -555,7 +558,7 @@ describe("ExecTracker: whose log is whose", () => {
 		new Log("edit", { prompt: "mine" }).write();
 		chat.start("t1", `codex exec -m ${ASTRA} "Say the word plum"`);
 		new Log("edit", { prompt: "typed in a terminal" }).write();
-		new Log("edit", { prompt: "Say the word plum", cwd: "C:\\elsewhere", at: Date.now() - 60_000 }).write();
+		new Log("edit", { prompt: "Say the word plum", cwd: folder("/elsewhere"), at: Date.now() - 60_000 }).write();
 		new Log("edit", { prompt: "Say the word plum", model: "gpt-other" }).write();
 		new Log("edit", { prompt: "Say the word plum", exec: false }).write();
 		await settle();
@@ -567,11 +570,11 @@ describe("ExecTracker: whose log is whose", () => {
 
 	it("rejects another folder when the command names its own", async () => {
 		const chat = openChat(newTracker());
-		chat.start("t1", 'codex exec -C /c/work/edit "Say the word plum"');
+		chat.start("t1", `codex exec -C ${WINDOWS ? "/c/work/edit" : "/work/edit"} "Say the word plum"`);
 		new Log("resumed", { prompt: "Say the word plum" }).write(6);
 		await settle();
 		expect(chat.last()?.state).toBe("running");
-		new Log("edit", { prompt: "Say the word plum", cwd: "c:\\work\\edit\\" }).write();
+		new Log("edit", { prompt: "Say the word plum", cwd: WINDOWS ? "c:\\work\\edit\\" : "/work/edit/" }).write();
 		await until(() => chat.last()?.state === "done");
 		expect(chat.last()?.durationMs).toBe(19332);
 	});
@@ -605,8 +608,8 @@ describe("ExecTracker: whose log is whose", () => {
 		const chat = openChat(newTracker());
 		chat.start("t1", 'codex exec "Say the word plum"');
 		chat.start("t2", 'codex exec -C sub "Say the word pear"');
-		new Log("edit", { prompt: "Say the word plum", cwd: "C:\\work\\work\\moved" }).write();
-		new Log("resumed", { prompt: "Say the word pear", cwd: "C:\\work\\work\\moved\\sub" }).write(6);
+		new Log("edit", { prompt: "Say the word plum", cwd: folder("/work/work/moved") }).write();
+		new Log("resumed", { prompt: "Say the word pear", cwd: folder("/work/work/moved/sub") }).write(6);
 		await until(() => chat.ids().every((id) => chat.last(id)?.state === "done"));
 		expect(chat.ids().map((id) => chat.last(id)?.durationMs)).toEqual([19332, 7832]);
 	});
@@ -615,7 +618,7 @@ describe("ExecTracker: whose log is whose", () => {
 		const chat = openChat(newTracker());
 		chat.start("t1", 'codex exec -C one "Say the word plum"');
 		chat.start("t2", 'codex exec -C two "Say the word plum"');
-		new Log("resumed", { prompt: "Say the word plum", cwd: "C:\\work\\work\\moved\\two" }).write(6);
+		new Log("resumed", { prompt: "Say the word plum", cwd: folder("/work/work/moved/two") }).write(6);
 		const [first, second] = chat.ids();
 		await until(() => chat.last(second)?.state === "done");
 		expect(chat.last(first)?.state).toBe("running");
@@ -715,7 +718,7 @@ describe("ExecTracker: resume", () => {
 
 	it("follows the folder's newest session for --last when this chat ran none", async () => {
 		const log = new Log("resumed", { at: Date.now() - 3_600_000 }).write(6);
-		new Log("edit", { at: Date.now() - 60_000, cwd: "C:\\elsewhere" }).write();
+		new Log("edit", { at: Date.now() - 60_000, cwd: folder("/elsewhere") }).write();
 		const chat = openChat(newTracker());
 		chat.start("t1", 'codex exec resume --last "Which word? One word."');
 		await settle();
@@ -764,7 +767,8 @@ describe("ExecTracker: only what the chat's own command did", () => {
 			expect(chat.steps()).toEqual([]);
 		}));
 
-	it("never touches a file on another computer that a command names", async () => {
+	// Only Windows signs in to another computer because a path names it.
+	it.runIf(WINDOWS)("never touches a file on another computer that a command names", async () => {
 		vi.mocked(stat).mockClear();
 		const chat = openChat(newTracker());
 		chat.start("t1", "codex exec - < //fileserver/share/task.md");
@@ -777,13 +781,13 @@ describe("ExecTracker: only what the chat's own command did", () => {
 	it("takes only a review's log for a review, and that for nothing else", async () => {
 		let now = Date.now();
 		const tracker = newTracker(() => now);
-		const [review, theirs, unread] = [openChat(tracker, "C:\\a"), openChat(tracker, "C:\\b"), openChat(tracker, "C:\\c")];
+		const [review, theirs, unread] = [openChat(tracker, folder("/a")), openChat(tracker, folder("/b")), openChat(tracker, folder("/c"))];
 		review.start("t1", "codex exec review --uncommitted");
 		theirs.start("t1", "codex exec review --uncommitted");
 		unread.start("t1", 'codex exec "$PROMPT"');
-		new Log("edit", { at: now, cwd: "C:\\a", review: true }).write();
-		new Log("edit", { at: now, cwd: "C:\\b" }).write();
-		new Log("edit", { at: now, cwd: "C:\\c", review: true }).write();
+		new Log("edit", { at: now, cwd: folder("/a"), review: true }).write();
+		new Log("edit", { at: now, cwd: folder("/b") }).write();
+		new Log("edit", { at: now, cwd: folder("/c"), review: true }).write();
 		now += 11_000;
 		await until(() => review.steps().length > 0);
 		await settle();
@@ -1421,7 +1425,7 @@ describe("ExecTracker: whose log it is, where prompts are alike", () => {
 	it("does not know a prompt by half its words in another folder", async () => {
 		const chat = openChat(newTracker());
 		chat.start("t1", 'sleep 30; codex exec "Review changes in $file"');
-		new Log("edit", { prompt: "Review changes in src/a.ts", cwd: "C:\\other\\place" }).write();
+		new Log("edit", { prompt: "Review changes in src/a.ts", cwd: folder("/other/place") }).write();
 		await settle();
 		expect(chat.steps()).toEqual([]);
 	});

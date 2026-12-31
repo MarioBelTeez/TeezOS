@@ -1,0 +1,146 @@
+# Tests and builds TeezOS on Windows, macOS and Linux. It publishes nothing and
+# uses no secrets: the installers are attached to the run, for trying them out.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            files: release/*.exe
+          - name: macOS
+            os: macos-latest
+            files: |
+              release/*.dmg
+              release/*.zip
+          - name: Linux
+            os: ubuntu-latest
+            files: |
+              release/*.AppImage
+              release/*.deb
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      # Some tests make commits in temporary repositories.
+      - name: Git identity for the tests
+        run: |
+          git config --global user.name "TeezOS CI"
+          git config --global user.email "ci@example.invalid"
+          git config --global init.defaultBranch main
+
+      - run: npm ci
+
+      - name: Tests
+        run: npx vitest run
+
+      # Type check, bundle, then the installers of this system, never published.
+      # macOS signs ad hoc here (scripts/build-plan.mjs), also on pull requests.
+      - name: Installers
+        run: npm run package
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          CSC_FOR_PULL_REQUEST: "true"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TeezOS-${{ matrix.name }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+          retention-days: 7
+
+      # The finished app is opened as its user would, and photographed.
+      - name: Opens on Windows
+        if: runner.os == 'Windows'
+        run: node scripts/check-starts.mjs release/win-unpacked/TeezOS.exe pictures/windows.png
+
+      - name: Opens on macOS, from the disk image
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" release/*-mac-arm64.dmg
+          mkdir "$RUNNER_TEMP/app"
+          cp -R "$RUNNER_TEMP/dmg/TeezOS.app" "$RUNNER_TEMP/app/"
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          codesign --verify --deep --strict "$RUNNER_TEMP/app/TeezOS.app"
+          node scripts/check-starts.mjs "$RUNNER_TEMP/app/TeezOS.app/Contents/MacOS/TeezOS" pictures/mac-arm64.png
+
+      - name: Opens on Linux, installed and as an AppImage
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libfuse2t64 ./release/*.deb
+          # As on an Ubuntu desktop, whatever this runner allows.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1 || true
+          xvfb-run -a -s "-screen 0 1440x900x24" node scripts/check-starts.mjs /opt/TeezOS/teezos pictures/linux-deb.png
+          chmod +x release/*.AppImage
+          xvfb-run -a -s "-screen 0 1440x900x24" node scripts/check-starts.mjs release/*.AppImage pictures/linux-appimage.png --window-only
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Pictures-${{ matrix.name }}
+          path: pictures/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The Mac above has Apple silicon; the Intel app is opened on an Intel Mac.
+  intel-mac:
+    name: Intel Mac
+    needs: build
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: TeezOS-macOS
+          path: release
+
+      - name: Opens on an Intel Mac, from the disk image
+        run: |
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" release/*-mac-x64.dmg
+          mkdir "$RUNNER_TEMP/app"
+          cp -R "$RUNNER_TEMP/dmg/TeezOS.app" "$RUNNER_TEMP/app/"
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          codesign --verify --deep --strict "$RUNNER_TEMP/app/TeezOS.app"
+          node scripts/check-starts.mjs "$RUNNER_TEMP/app/TeezOS.app/Contents/MacOS/TeezOS" pictures/mac-x64.png
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Pictures-Intel-Mac
+          path: pictures/
+          if-no-files-found: ignore
+          retention-days: 7

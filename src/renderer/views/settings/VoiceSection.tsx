@@ -9,6 +9,7 @@ import { Button, NumberField, Row, Section, Select, Segmented, Toggle, type Opti
 import { KeyRow } from "./FeedPage.tsx";
 import { KokoroRows } from "./KokoroRows.tsx";
 import { kokoroLanguage } from "../../../shared/kokoro-voices.ts";
+import { isMac, isWindows } from "../../platform.ts";
 
 /**
  * Settings → Chat → Voice: whether new chats speak their replies, which
@@ -87,7 +88,7 @@ export function VoiceSection(): React.JSX.Element | null {
 				label="Engine"
 				hint={
 					voice.engine === "system"
-						? "Windows' own voices: free and offline."
+						? `${isWindows ? "Windows'" : "Your system's"} own voices: free and offline.`
 						: voice.engine === "elevenlabs"
 							? "ElevenLabs Flash v2.5, billed to your ElevenLabs account per character spoken."
 							: "Kokoro 82M, on this PC: free, natural and offline after a one-time download. English, Italian and French voices (the Italian and French ones are fewer and rougher); other languages are read with the English voice."
@@ -97,7 +98,7 @@ export function VoiceSection(): React.JSX.Element | null {
 				<Segmented value={voice.engine} options={ENGINES} onChange={(id) => change({ engine: id as TtsEngineId, engineChosen: true })} />
 			</Row>
 			{voice.engine === "system" ? (
-				<Row label="System voice" hint="Voices installed in Windows (Settings → Time & language → Speech adds more).">
+				<Row label="System voice" hint={isWindows ? "Voices installed in Windows (Settings → Time & language → Speech adds more)." : isMac ? "Voices installed in macOS (System Settings → Accessibility → Spoken Content adds more)." : "Voices from speech-dispatcher. An empty list means it is not installed."}>
 					<Select label="System voice" value={voice.systemVoice} options={systemOptions} onChange={(systemVoice) => change({ systemVoice, engineChosen: true })} />
 				</Row>
 			) : null}

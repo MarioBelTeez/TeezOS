@@ -7,6 +7,7 @@
  */
 
 import { CATALOG, type Category } from "./catalog.ts";
+import { cliAccess, type CliAccess } from "./orchestrator.ts";
 
 export type ConnectionTransport = "stdio" | "http";
 
@@ -214,17 +215,17 @@ export function formatToolResult(result: unknown): { readonly text: string; read
 }
 
 /** Added to every chat's TeezOS note while connections are on: names only, the rest on demand. */
-export function connectionsContext(names: readonly string[], how: { readonly cli: string } | { readonly powershell: string }): string {
+export function connectionsContext(names: readonly string[], how: CliAccess | { readonly powershell: string }): string {
 	const call = "cli" in how ? "`teezos …` in your shell" : "the PowerShell line below (arguments as an array in place of ARGS)";
 	return [
 		`## Connected services (TeezOS): ${names.join(", ")}`,
 		`Use them with ${call}: \`teezos tools\` lists them; \`teezos NAME\` lists a service's tools; \`teezos NAME TOOL --help\` shows a tool's arguments; \`teezos NAME TOOL key=value …\` (or \`--json '{…}'\`) calls it. Prefer these over guessing. Keys are held by TeezOS; never ask the user for them.`,
-		...("cli" in how ? [`If \`teezos\` is not found, run it by its full path: ${how.cli}`] : [how.powershell, "For example ARGS = 'tools', or 'context7','resolve-library-id','libraryName=react'."]),
+		...("cli" in how ? [cliAccess(how)] : [how.powershell, "For example ARGS = 'tools', or 'context7','resolve-library-id','libraryName=react'."]),
 	].join("\n");
 }
 
 /** Built-in TeezOS harness tools available to every chat via `teezos`. */
-export function harnessToolsContext(how: { readonly cli: string } | { readonly powershell: string }, includeAccessLine: boolean): string {
+export function harnessToolsContext(how: CliAccess | { readonly powershell: string }, includeAccessLine: boolean): string {
 	const lines = [
 		"## TeezOS harness commands",
 		'- `teezos recall "<query>" [--all] [--limit N]`: full-text search across past Claude, Codex and Antigravity sessions.',
@@ -234,7 +235,7 @@ export function harnessToolsContext(how: { readonly cli: string } | { readonly p
 	];
 	if (includeAccessLine) {
 		if ("cli" in how) {
-			lines.push(`If \`teezos\` is not found, run it by its full path: ${how.cli}`);
+			lines.push(cliAccess(how));
 		} else {
 			lines.push("Run any `teezos` command through this PowerShell line (arguments as an array in place of ARGS):", how.powershell);
 		}

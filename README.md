@@ -14,7 +14,7 @@ and your notes around them, so you stop switching windows.
 - **Canvas.** Sketch a layout and send it to the chat; anything an AI draws as SVG or HTML opens there to view, mark up and send back.
 - **A Brain that fills up as you build.** A starter vault with memory, wrap-ups and session habits built in, so tomorrow's chat does not start from zero.
 
-Free and open source (MIT). Windows first, Linux from source. If it helps you, [star it](https://github.com/MarioBelTeez/TeezOS) and tell me what to fix (Settings → About has feedback and bug-report buttons).
+Free and open source (MIT). Windows first; macOS and Linux are new and still being tested. If it helps you, [star it](https://github.com/MarioBelTeez/TeezOS) and tell me what to fix (Settings → About has feedback and bug-report buttons).
 
 ![The Brain: a notes vault as a reader, with backlinks, search and a link graph](docs/screenshots/brain.png)
 
@@ -30,7 +30,7 @@ Free and open source (MIT). Windows first, Linux from source. If it helps you, [
 | **Canvas** | A sketchpad to draw a wireframe and send it straight into the chat, and a viewer for the SVG, HTML, Markdown and 3D models an agent produces, which you can annotate and send back |
 | **Brain** | A Markdown vault (Obsidian-style) as a reader: wikilinks, callouts, backlinks, search, a link graph, and a chat bound to the vault |
 | **Code** | Pinned folders, a live file tree with git badges, a Monaco editor (tabs, save, diff against HEAD), quick open (`Ctrl+P`), commands (`Ctrl+K`), search in files, source control that commits only the files you tick, past Claude and Codex sessions of the folder |
-| **Terminal** | Real shells (node-pty + xterm.js): PowerShell, SSH hosts, `claude`, `agy` |
+| **Terminal** | Real shells (node-pty + xterm.js): PowerShell, zsh or bash, SSH hosts, `claude`, `agy` |
 | **Agents** | Every running chat, task and sub-agent as a live tree or a live map, with what each is doing right now |
 | **Browser** | A built-in browser with pinned tabs: links from a chat open here on left click, in your own browser on middle click |
 
@@ -52,7 +52,7 @@ Twenty themes ship with it, fifteen dark and five light (Settings → General �
 
 ## Requirements
 
-- Windows 10/11 (or Linux, built from source)
+- Windows 10/11, macOS 13 or newer (Apple silicon or Intel), or a 64-bit Linux desktop
 - At least one agent, logged in on your own account:
   [Claude Code](https://code.claude.com), [Codex](https://github.com/openai/codex) (ChatGPT) or the Antigravity CLI (`agy`)
 - Optionally a Gemini or Groq API key for Feed
@@ -70,10 +70,21 @@ Settings → Modules:
 ## Install
 
 Download the installer from the [Releases](../../releases) page and run it.
-Windows may show a SmartScreen warning for an unsigned app (**More info → Run anyway**).
+The app is not signed, so each system warns about it once:
+
+- **Windows** (`TeezOS-Setup-….exe`): SmartScreen says it protected your PC. **More info → Run anyway**.
+- **macOS** (`…-mac-arm64.dmg` for Apple silicon, `…-mac-x64.dmg` for Intel): drag TeezOS to
+  Applications and open it once. When macOS refuses, open **System Settings → Privacy & Security**
+  and click **Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/TeezOS.app`.
+- **Linux**: `chmod +x` the `.AppImage` and run it (it needs FUSE 2: `libfuse2` on Ubuntu), or install
+  the `.deb` with `sudo apt install ./TeezOS-….deb`.
+
+macOS and Linux files are on the Releases page only for versions that were built for them;
+otherwise [build from source](#build-from-source).
 
 **Auto-update** checks this repository's releases, so a new version is offered
-when one is published here.
+when one is published here. Windows and the Linux AppImage update themselves; the
+`.deb` and macOS (until the app is signed) show a button to the download instead.
 
 ## Contributing
 
@@ -86,11 +97,22 @@ npm install          # also fetches Electron's binary (scripts/ensure-electron.m
 npm run dev          # TEEZAI_DEBUG_PORT=9222 to drive it over DevTools
 npm test             # vitest: main-process logic, reducers, the runner
 npm run typecheck
-npm run package      # Windows installer in release/
+npm run package      # installers for this system in release/
 ```
 
-`node-pty` ships N-API prebuilds, so nothing is compiled (`npmRebuild` is off in
-the electron-builder config).
+On Windows and macOS nothing is compiled: `node-pty` ships N-API prebuilds
+(`npmRebuild` is off in the electron-builder config). On Linux `npm install` compiles
+it, which needs Python 3, `make` and a C++ compiler (`build-essential` on Debian and Ubuntu).
+`.npmrc` skips the CUDA files `onnxruntime-node` would download there; npm warns that it does not
+know that setting, which is harmless.
+
+`npm run package` builds for the system it runs on: NSIS on Windows, `.dmg` and `.zip`
+(Intel and Apple silicon) on macOS, AppImage and `.deb` (x64) on Linux. On a Mac without a
+certificate the app is signed ad hoc. With a Developer ID, set `CSC_LINK` and
+`CSC_KEY_PASSWORD` (or `CSC_NAME` for one in the keychain), and `APPLE_ID`,
+`APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` to notarize. The
+[Build workflow](.github/workflows/build.yml) runs the tests and builds all three without
+publishing. `scripts/release.mjs` explains releases for more than one system.
 
 ## Layout
 
@@ -113,7 +135,8 @@ the electron-builder config).
   links open in the browser, never in the window.
 - Paths from the window are resolved inside a pinned workspace or refused
   (`..`, drives, UNC, `\\?\`, NTFS streams, 8.3 names, junction escapes).
-- API keys and tokens are encrypted with the OS keystore (DPAPI on Windows) and
+- API keys and tokens are encrypted with the OS keystore (DPAPI on Windows, the Keychain
+  on macOS, libsecret or KWallet on Linux) and
   read only in the main process; the window is only told whether one exists.
 - The Proxmox token belongs to a dedicated user with a limited role and is only
   sent over TLS pinned to the cluster CA and certificate fingerprint. The runner

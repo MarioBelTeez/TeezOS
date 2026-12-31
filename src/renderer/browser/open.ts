@@ -3,6 +3,8 @@ import { useSettings } from "../state/settings.ts";
 import { overMainWindow, useUi } from "../state/ui.ts";
 import { revealPanel } from "../shell/dock-actions.ts";
 import { MAX_BROWSER_TABS } from "../../shared/modules.ts";
+import { platform } from "../platform.ts";
+import { appModifierFlags } from "../../shared/platform.ts";
 
 /** Whether links should open in the built-in browser (the module is on). */
 export function browserEnabled(): boolean {
@@ -79,7 +81,7 @@ export function wireBrowser(): () => void {
 		}),
 		// App shortcuts pressed inside a page: replayed on the window, where App.tsx listens.
 		api.onKey(({ key, ctrl, shift, alt }) => {
-			window.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: ctrl, shiftKey: shift, altKey: alt, bubbles: true, cancelable: true }));
+			window.dispatchEvent(new KeyboardEvent("keydown", { key, ...appModifierFlags(key, ctrl, platform), shiftKey: shift, altKey: alt, bubbles: true, cancelable: true }));
 		}),
 	];
 	return () => {

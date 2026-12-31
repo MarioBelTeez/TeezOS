@@ -10,6 +10,7 @@ import { enabledViews, VIEW_IDS } from "../../shared/views.ts";
 import { isModuleEnabled } from "../../shared/modules.ts";
 import { closePanel, showView, useDesk, VIEW_PANEL } from "./dock-actions.ts";
 import { VIEW_META } from "./views.ts";
+import { shortcuts } from "../platform.ts";
 
 /**
  * The left edge: views and settings. Views can be dragged to reorder or hidden.
@@ -106,7 +107,7 @@ const shown = view === "desk" && visible.includes(VIEW_PANEL[v]);
 								{mark(v)}
 								<button
 									type="button"
-									title={`${label}  (${key})\nShows it on this desk. Drag to reorder, right-click for more`}
+									title={`${label}  (${shortcuts(key)})\nShows it on this desk. Drag to reorder, right-click for more`}
 									aria-label={label}
 									onClick={() => showView(v)}
 									onContextMenu={(event) => {
@@ -159,7 +160,7 @@ function HelperButton(): React.JSX.Element {
 	return (
 		<button
 			type="button"
-			title="TeezAI Helper (Ctrl+Shift+A)"
+			title={shortcuts("TeezAI Helper (Ctrl+Shift+A)")}
 			aria-label="TeezAI Helper"
 			onClick={toggleHelper}
 			className={`flex h-10 w-10 items-center justify-center transition-colors ${open ? "tab-active text-red-hot" : "text-muted hover:text-text"}`}

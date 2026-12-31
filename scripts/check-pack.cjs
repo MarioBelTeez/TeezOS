@@ -15,11 +15,19 @@
  * package appears in the asar. It runs after packing
  * and before the installer is built or anything is published, so a throw here
  * stops `npm run package` and `npm run release` with nothing uploaded.
+ *
+ * It also checks that node-pty's native part for the target is there (without
+ * it the app opens and every terminal fails), and on macOS makes its helper
+ * executable. This is before signing, so the signature covers it.
  */
 
 const fs = require("node:fs");
 const path = require("node:path");
 const { listPackage } = require("@electron/asar");
+const { makeHelpersExecutable, missingPtyFiles } = require("./pty-files.cjs");
+
+/** electron-builder's Arch enum, by number. */
+const ARCH = ["ia32", "x64", "armv7l", "arm64", "universal"];
 
 function readJson(file) {
 	try {
@@ -88,7 +96,9 @@ function checkPack(projectDir, asarPath) {
 
 module.exports = async function afterPack(context) {
 	const projectDir = context.packager.projectDir;
-	const asarPath = path.join(context.appOutDir, "resources", "app.asar");
+	// Inside TeezOS.app/Contents on macOS, next to the program elsewhere.
+	const resources = context.packager.getResourcesDir(context.appOutDir);
+	const asarPath = path.join(resources, "app.asar");
 	const { expected, missing } = checkPack(projectDir, asarPath);
 	if (missing.length > 0) {
 		const shown = missing.slice(0, 15).join("\n  ");
@@ -99,6 +109,17 @@ module.exports = async function afterPack(context) {
 		);
 	}
 	console.log(`  • check-pack: all ${expected} runtime packages are in app.asar`);
+
+	const ptyDir = path.join(`${asarPath}.unpacked`, "node_modules", "node-pty");
+	const arch = ARCH[context.arch];
+	const absent = missingPtyFiles(ptyDir, context.electronPlatformName, arch);
+	if (absent.length > 0) {
+		throw new Error(
+			`node-pty has no build for ${context.electronPlatformName}-${arch} (${absent.join(", ")}), so no terminal would open. ` +
+				"On Linux it is compiled by `npm ci`, which needs Python, make and a C++ compiler.",
+		);
+	}
+	if (context.electronPlatformName === "darwin") makeHelpersExecutable(ptyDir);
 };
 
 module.exports.checkPack = checkPack;

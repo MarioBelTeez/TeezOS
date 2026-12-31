@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import * as pty from "node-pty";
 import type { ShellChoice } from "../../shared/modules.ts";
-import { autoShell, shellProgram } from "./shell.ts";
+import { autoShell, shellProgram, terminalEnv } from "./shell.ts";
 import { remoteControlCommand } from "./remote.ts";
 import { locateGh } from "../github/gh.ts";
 
@@ -40,7 +40,7 @@ type Live = {
 const FLUSH_MS = 16;
 const MAX_BUFFER = 256 * 1024;
 
-/** PowerShell 7 when installed, Windows PowerShell otherwise; $SHELL on Linux. */
+/** PowerShell 7 when installed, Windows PowerShell otherwise; $SHELL on macOS and Linux. */
 export function defaultShell(env: NodeJS.ProcessEnv = process.env, platform = process.platform): string {
 	return autoShell(env, platform, existsSync);
 }
@@ -144,7 +144,7 @@ export class TerminalService {
 			cols: Math.max(2, Math.floor(options.cols)),
 			rows: Math.max(2, Math.floor(options.rows)),
 			cwd: options.cwd,
-			env: { ...process.env, TERM_PROGRAM: "TeezOS", COLORTERM: "truecolor" } as Record<string, string>,
+			env: terminalEnv(process.env, process.platform),
 			useConpty: true,
 		});
 		const info: TerminalInfo = { id, workspaceId: options.workspaceId, title, profile: options.profile };

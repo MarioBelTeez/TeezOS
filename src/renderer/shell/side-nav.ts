@@ -9,6 +9,7 @@ import { activeWorkspaceIdOf, useSettings } from "../state/settings.ts";
 import { showView, switchDesk } from "./dock-actions.ts";
 import { usePlaces } from "./popout-store.ts";
 import { eachWindow, elementOf } from "./windows.ts";
+import { platform } from "../platform.ts";
 
 /**
  * Back / forward from the mouse side buttons and Alt+Left / Alt+Right. The
@@ -93,7 +94,7 @@ export function installSideNav(): () => void {
 		fire(direction, areaOf(elementOf(event.target)));
 	};
 	const onKey = (event: KeyboardEvent): void => {
-		const direction = keyDirection(event);
+		const direction = keyDirection(event, platform);
 		if (!direction || event.defaultPrevented) return;
 		event.preventDefault();
 		fire(direction, routeNav(areaOf((event.view ?? window).document.activeElement), hovered));

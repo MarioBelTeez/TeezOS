@@ -9,6 +9,7 @@ import type { Workspace } from "../../main/settings/store.ts";
 import { ROLE_OPTIONS, modelLabel, roleLabel } from "./composer-labels.ts";
 import { choiceOf, effortOfModelId, geminiAtEffort, modelForChoice, type Effort, type ModelChoice } from "../../shared/models.ts";
 import { effortOptions, isEffort } from "../../shared/effort.ts";
+import { shortcuts } from "../platform.ts";
 
 const isAgyEffort = (value: string): value is Effort => isEffort("agy", value);
 import { useChats, type Chat } from "../state/chats.ts";
@@ -150,10 +151,10 @@ function MicButton({ state, disabled, onClick }: { readonly state: DictationStat
 	}, [recording]);
 	const seconds = recording ? Math.floor((Date.now() - state.startedAt) / 1000) : 0;
 	const title = recording
-		? "Stop and transcribe (Ctrl+Shift+Space) · Esc to discard"
+		? shortcuts("Stop and transcribe (Ctrl+Shift+Space) · Esc to discard")
 		: state.kind === "transcribing"
 			? "Transcribing…"
-			: "Dictate — experimental (Ctrl+Shift+Space). Needs a Groq key in Settings → Feed.";
+			: shortcuts("Dictate, experimental (Ctrl+Shift+Space). Needs a Groq key in Settings → Feed.");
 	return (
 		<BarButton title={title} active={recording} disabled={disabled || state.kind === "transcribing"} onClick={onClick}>
 			{state.kind === "transcribing" ? <Loader2 size={13} className="animate-spin" /> : <Mic size={13} className={recording ? "animate-pulse" : ""} />}

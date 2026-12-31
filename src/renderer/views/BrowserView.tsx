@@ -6,6 +6,7 @@ import { onDeskLayout, useDesk } from "../shell/dock-actions.ts";
 import { BrowserTabs } from "../browser/BrowserTabs.tsx";
 import { AddressBar } from "../browser/AddressBar.tsx";
 import { openHomeTab } from "../browser/open.ts";
+import { appKey, shortcuts } from "../platform.ts";
 
 /**
  * The Browser panel: tabs, address bar, and a page area the main process
@@ -93,7 +94,7 @@ export function BrowserView(): React.JSX.Element {
 			data-nav-area="browser"
 			className="flex h-full min-h-0 w-full min-w-0 flex-col bg-bg"
 			onKeyDown={(event) => {
-				const ctrl = event.ctrlKey || event.metaKey;
+				const ctrl = appKey(event);
 				const key = event.key.toLowerCase();
 				if (ctrl && !event.shiftKey && key === "f" && active) {
 					event.preventDefault();
@@ -156,7 +157,7 @@ function FindBar({ tabId }: { readonly tabId: string }): React.JSX.Element {
 				className="h-6 w-56 bg-bg px-2 font-mono text-[12px] text-text outline-none ring-1 ring-border focus:glow"
 			/>
 			<span className="w-16 font-mono text-[10px] text-muted">{text && found ? `${found.active}/${found.matches}` : ""}</span>
-			<button type="button" title="Previous (Shift+Enter)" aria-label="Previous match" onClick={() => go(false)} className="flex h-6 w-6 items-center justify-center text-muted hover:text-text">
+			<button type="button" title={shortcuts("Previous (Shift+Enter)")} aria-label="Previous match" onClick={() => go(false)} className="flex h-6 w-6 items-center justify-center text-muted hover:text-text">
 				<ChevronUp size={14} />
 			</button>
 			<button type="button" title="Next (Enter)" aria-label="Next match" onClick={() => go(true)} className="flex h-6 w-6 items-center justify-center text-muted hover:text-text">

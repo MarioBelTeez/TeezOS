@@ -85,14 +85,20 @@ describe("resolveClaudeBinary", () => {
 		expect(result).toEqual({ ok: true, path: real, source: "npm-global" });
 	});
 
-	test("on Linux an extensionless PATH hit is accepted, but not the npm shim dir", () => {
-		const shim = "/home/user/.npm-global/bin/claude";
+	test("finds the package's claude.exe on macOS, where Homebrew's npm puts it", () => {
+		const real = "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe";
+		const result = resolveClaudeBinary({ platform: "darwin", home: "/Users/user", pathEntries: [], isFile: (p) => p === real });
+		expect(result).toEqual({ ok: true, path: real, source: "npm-global" });
+	});
+
+	test("on Linux and macOS npm's entry on PATH is a link to the executable, so it is accepted", () => {
+		const link = "/home/user/.npm-global/bin/claude";
 		const result = resolveClaudeBinary({
 			platform: "linux",
 			home: "/home/user",
 			pathEntries: ["/home/user/.npm-global/bin"],
-			isFile: (p) => p === shim,
+			isFile: (p) => p === link,
 		});
-		expect(result.ok).toBe(false);
+		expect(result).toEqual({ ok: true, path: link, source: "path" });
 	});
 });

@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { formatMegabytes, kokoroDownloadBytes } from "../../shared/voice.ts";
 import { dismissKokoroIntro, neededVoices, startKokoroDownload, useKokoroIntro } from "./kokoro-intro.ts";
+import { isWindows } from "../platform.ts";
 
 /**
  * The one-time notice the first voice button shows: TeezOS speaks with
@@ -45,7 +46,7 @@ export function KokoroIntro(): React.JSX.Element | null {
 						Kokoro is a free, natural-sounding voice that runs on your PC: nothing you hear is sent online, and it works offline.
 					</p>
 					<p className="text-[13px] leading-relaxed text-muted">
-						The first time, TeezOS downloads the voice model ({size}): one shared model, plus {voices === 1 ? "the small file of your voice" : "a small file for each of the voices Auto uses (English, Italian, French)"}. {variant === "cpu" ? " This PC has no graphics card Kokoro can use, so it runs on the processor and may pause between sentences." : ""} Until it is ready, Windows' own voice speaks. You can change the voice, and download or remove other voices one by one or a language at a time, in Settings → Chat → Voice.
+						The first time, TeezOS downloads the voice model ({size}): one shared model, plus {voices === 1 ? "the small file of your voice" : "a small file for each of the voices Auto uses (English, Italian, French)"}. {variant === "cpu" ? " This PC has no graphics card Kokoro can use, so it runs on the processor and may pause between sentences." : ""} Until it is ready, {isWindows ? "Windows'" : "your system's"} own voice speaks. You can change the voice, and download or remove other voices one by one or a language at a time, in Settings → Chat → Voice.
 					</p>
 					{progress ? (
 						<div className="flex items-center gap-2 font-mono text-[11px] text-muted" aria-live="polite">

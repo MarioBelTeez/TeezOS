@@ -10,6 +10,7 @@ import {
 } from "./update-config.ts";
 import { explainUpdateError, retryDelayMs } from "./update-error.ts";
 import { checkReleases } from "./prereleases.ts";
+import { readUpdateMode, updateMode, type UpdateMode } from "./update-mode.ts";
 
 /**
  * Keep the installed app current without anyone remembering to.
@@ -17,7 +18,8 @@ import { checkReleases } from "./prereleases.ts";
  * electron-updater reads the releases published by `npm run release` and
  * swaps the app on the next restart. Everything credential-shaped lives in
  * update-config.ts; this file only wires that decision to the library and
- * reports what is happening.
+ * reports what is happening. An install that cannot replace itself (see
+ * update-mode.ts) only says that a new version is out.
  *
  * Failure here is never fatal: no token, no network, a rate-limited GitHub —
  * each ends as a status the window can show, and the app carries on.
@@ -27,7 +29,8 @@ export type UpdateStatus =
 	| { readonly state: "disabled"; readonly reason: string }
 	| { readonly state: "checking" }
 	| { readonly state: "current"; readonly version: string }
-	| { readonly state: "available"; readonly version: string }
+	/** `manual`: this install cannot replace itself, the user downloads it. */
+	| { readonly state: "available"; readonly version: string; readonly manual?: true }
 	| { readonly state: "downloading"; readonly percent: number }
 	| { readonly state: "ready"; readonly version: string }
 	| { readonly state: "failed"; readonly message: string; readonly retryAt?: number };
@@ -72,12 +75,13 @@ export function startUpdates(report: (status: UpdateStatus) => void, readStoredT
 		return () => undefined;
 	}
 
-	if (config.fromGeneralEnv) {
+	if (config.fromGeneralEnv || process.platform === "darwin") {
 		let cancelled = false;
 		let stopInner: (() => void) | null = null;
-		void checkReleaseAccess(config.token).then((access) => {
+		const token = config.fromGeneralEnv ? checkReleaseAccess(config.token).then((access) => (access.ok ? config.token : "")) : config.token;
+		void Promise.all([token, readUpdateMode()]).then(([usable, mode]) => {
 			if (cancelled) return;
-			stopInner = startWithToken(access.ok ? config.token : "", report, prereleases);
+			stopInner = startWithToken(usable, report, prereleases, mode);
 		});
 		return () => {
 			cancelled = true;
@@ -85,10 +89,10 @@ export function startUpdates(report: (status: UpdateStatus) => void, readStoredT
 		};
 	}
 
-	return startWithToken(config.token, report, prereleases);
+	return startWithToken(config.token, report, prereleases, updateMode(process.platform, process.env, false));
 }
 
-function startWithToken(token: string, report: (status: UpdateStatus) => void, prereleases: boolean): () => void {
+function startWithToken(token: string, report: (status: UpdateStatus) => void, prereleases: boolean, mode: UpdateMode): () => void {
 	const { autoUpdater } = electronUpdater;
 	// The token goes straight to the library. It used to be set as GH_TOKEN in
 	// process.env, which every terminal, git call and agent then inherited —
@@ -97,7 +101,7 @@ function startWithToken(token: string, report: (status: UpdateStatus) => void, p
 
 	// Download when one is found, but never restart under the user: a session
 	// mid-turn should not vanish because a release landed.
-	autoUpdater.autoDownload = true;
+	autoUpdater.autoDownload = mode === "auto";
 	// A pre-release already downloaded is not installed once the user has turned them off.
 	autoUpdater.autoInstallOnAppQuit = prereleases || !prereleaseWaiting;
 
@@ -111,7 +115,7 @@ function startWithToken(token: string, report: (status: UpdateStatus) => void, p
 	};
 	const onAvailable = (info: { version: string }): void => {
 		succeeded();
-		report({ state: "available", version: String(info.version) });
+		report({ state: "available", version: String(info.version), ...(mode === "manual" ? { manual: true as const } : {}) });
 	};
 	const onProgress = (progress: { percent: number }): void => report({ state: "downloading", percent: Math.round(progress.percent) });
 	const onReady = (info: { version: string }): void => {

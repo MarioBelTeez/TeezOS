@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Orchestrator } from "./service.ts";
 import { startOrchestratorServer, type OrchestratorServer } from "./server.ts";
 import { cmdShim, installCli, leadEnv, shShim, type CliPaths } from "./cli.ts";
-import { AGY_CALL } from "../../shared/orchestrator.ts";
+import { AGY_CALL, AGY_CURL } from "../../shared/orchestrator.ts";
 
 /** The real `teezos` script, run with Node, against the real server and a real Orchestrator. */
 
@@ -199,6 +199,15 @@ describe("an Antigravity Lead's PowerShell line", () => {
 		expect(await run("'spawn','--agent','claude','--title','Quotes','Say ''hi'' – café'")).toContain("Started w");
 		expect(sent.slice(before)).toEqual([expect.objectContaining({ text: "Say 'hi' – café" })]);
 		expect(await run("'read','w404'")).toContain("No worker w404");
+	}, 60_000);
+});
+
+describe("an Antigravity chat's curl line on macOS and Linux", () => {
+	it.runIf(process.platform !== "win32")("runs teezos commands through /run", async () => {
+		const out = await new Promise<string>((resolve) => {
+			execFile("/bin/sh", ["-c", AGY_CURL.replace("ARGS", '"status"')], { env: { ...process.env, TEEZOS_URL: server.url, TEEZOS_TOKEN: token }, timeout: 30_000 }, (_error, stdout, stderr) => resolve(String(stdout) + String(stderr)));
+		});
+		expect((JSON.parse(out) as { text: string }).text).toContain("claude · Claude Code: ready");
 	}, 60_000);
 });
 

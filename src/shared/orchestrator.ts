@@ -242,14 +242,24 @@ export function formatWorkers(workers: readonly WorkerInfo[]): string {
 	return ["Workers:", ...workers.map((w) => formatWorker(w))].join("\n");
 }
 
+/** How a chat's shell reaches `teezos`: its full path, and for a sandbox that cannot run it, a line that calls TeezOS directly. */
+export type CliAccess = { readonly cli: string; readonly curl?: string };
+
+export function cliAccess(how: CliAccess): string {
+	const line = `If \`teezos\` is not found, run it by its full path: ${how.cli}`;
+	return how.curl
+		? `${line}\nIf your shell's sandbox refuses to run that file, use this line instead, with the command's arguments as JSON strings in place of ARGS (for example "tools"); the answer is in \`text\`:\n${how.curl}`
+		: line;
+}
+
 /**
  * Added to the Lead's TeezOS note. Short on purpose: the live details (who is
  * ready, models, usage) come from `teezos status` when needed, not every turn.
  */
-export function leadContext(how: { readonly cli: string } | { readonly powershell: true }): string {
+export function leadContext(how: CliAccess | { readonly powershell: true }): string {
 	const access =
 		"cli" in how
-			? [`If \`teezos\` is not found, run it by its full path: ${how.cli}`]
+			? [cliAccess(how)]
 			: [
 					"Your shell's sandbox cannot run the `teezos` file, so call TeezOS directly: run each teezos command as this one PowerShell line, with its arguments as a PowerShell array of single-quoted strings in place of ARGS (double any ' inside a string):",
 					AGY_CALL,
@@ -286,13 +296,13 @@ export function leadContext(how: { readonly cli: string } | { readonly powershel
  * top of the TeezOS context every chat gets. `how` is how it runs `teezos`
  * (null when the command could not be installed: no reading the chat then).
  */
-export function helperContext(how: { readonly cli: string } | { readonly powershell: string } | null): string {
+export function helperContext(how: CliAccess | { readonly powershell: string } | null): string {
 	const peek = !how
 		? []
 		: [
 				"## The chat in front of the user",
 				'You are also their side chat: they ask you about what is happening in the chat they have open ("what did Claude just do?", "explain that error", "is it stuck?") instead of interrupting it. When a question is about that chat, run `teezos chat` first: it prints that chat\'s latest messages and tool calls. Answer from it; you cannot write into that chat.',
-				...("cli" in how ? [`If \`teezos\` is not found, run it by its full path: ${how.cli}`] : ["Your shell's sandbox cannot run the `teezos` file: run this PowerShell line with ARGS = 'chat':", how.powershell]),
+				...("cli" in how ? [cliAccess(how)] : ["Your shell's sandbox cannot run the `teezos` file: run this PowerShell line with ARGS = 'chat':", how.powershell]),
 			];
 	return [
 		"## You are the TeezAI Helper",
@@ -373,6 +383,10 @@ export function argsToCall(args: readonly string[]): ApiCall | { readonly error:
 /** The one PowerShell line an Antigravity Lead runs per command; `ARGS` is a PowerShell array of the teezos arguments. */
 export const AGY_CALL =
 	"$ProgressPreference='SilentlyContinue'; try { [Console]::OutputEncoding=[Text.Encoding]::UTF8 } catch {}; $a=@(ARGS); try { (Invoke-RestMethod -Method Post -TimeoutSec 600 -Uri \"$env:TEEZOS_URL/run\" -Headers @{Authorization=\"Bearer $env:TEEZOS_TOKEN\"} -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -InputObject @{args=$a})))).text } catch { $_.ErrorDetails.Message }";
+
+/** The same for Antigravity on macOS and Linux, if its sandbox refuses the command; `ARGS` is a comma-separated list of JSON strings. */
+export const AGY_CURL =
+	`curl -sS --max-time 600 -X POST "$TEEZOS_URL/run" -H "Authorization: Bearer $TEEZOS_TOKEN" -H "Content-Type: application/json" --data-binary @- <<'JSON'\n{"args":[ARGS]}\nJSON`;
 
 /** Autonomy rank (0 = read-only, 4 = unrestricted) per agent permission mode. */
 const PERMISSION_RANK: Readonly<Record<AgentKind, readonly (readonly [string, number])[]>> = {

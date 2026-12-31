@@ -5,6 +5,7 @@ import { useSettings } from "../../state/settings.ts";
 import { CREDITS, DISCORD_INVITE, GITHUB_REPO, bugReportUrl } from "../../../shared/about-links.ts";
 import { useUi } from "../../state/ui.ts";
 import { Button, Section } from "./controls.tsx";
+import { isWindows } from "../../platform.ts";
 
 const BADGE: Readonly<Record<DoctorCheck["status"], { readonly text: string; readonly color: string }>> = {
 	ok: { text: "[OK]", color: "text-[#73c991]" },
@@ -151,7 +152,7 @@ export function AboutPage(): React.JSX.Element {
 					<dt className="text-muted">Brain (vault)</dt>
 					<dd>{vaultPath ?? "not found"}</dd>
 					<dt className="text-muted">Settings file</dt>
-					<dd className="truncate">{info ? `${info.userData}\\settings.json` : "…"}</dd>
+					<dd className="truncate">{info ? `${info.userData}${isWindows ? "\\" : "/"}settings.json` : "…"}</dd>
 				</dl>
 			</Section>
 

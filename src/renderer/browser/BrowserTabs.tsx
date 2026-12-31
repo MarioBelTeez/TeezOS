@@ -4,6 +4,7 @@ import { useSettings } from "../state/settings.ts";
 import { useUi } from "../state/ui.ts";
 import { MAX_BROWSER_PINS, isHttpUrl } from "../../shared/modules.ts";
 import { openHomeTab } from "./open.ts";
+import { shortcuts } from "../platform.ts";
 
 /**
  * The browser's tab strip: pinned tabs first as icons only, then the rest
@@ -119,7 +120,7 @@ export function BrowserTabs(): React.JSX.Element {
 			})}
 			<button
 				type="button"
-				title="New tab (Ctrl+T in a page)"
+				title={shortcuts("New tab (Ctrl+T in a page)")}
 				aria-label="New tab"
 				onClick={openHomeTab}
 				className="flex w-8 shrink-0 items-center justify-center text-muted hover:text-text"

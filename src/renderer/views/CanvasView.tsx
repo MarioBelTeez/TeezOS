@@ -30,6 +30,7 @@ import {
 	canvasKindForPath,
 	extractArtifactsFromMarkdown,
 } from "./canvas-utils.ts";
+import { appKey, shortcuts } from "../platform.ts";
 
 /** three.js is about as big as the rest of the app's own code: it loads with the first 3D model, not with TeezOS. */
 const Model3DPane = lazy(() => import("./model3d/Model3DPane.tsx"));
@@ -421,11 +422,11 @@ function SketchpadPane(): React.JSX.Element {
 		<div
 			tabIndex={-1}
 			onKeyDown={(e) => {
-				if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+				if (appKey(e) && e.key.toLowerCase() === "z") {
 					e.preventDefault();
 					if (e.shiftKey) redo();
 					else undo();
-				} else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+				} else if (appKey(e) && e.key.toLowerCase() === "y") {
 					e.preventDefault();
 					redo();
 				}
@@ -512,10 +513,10 @@ function SketchpadPane(): React.JSX.Element {
 					>
 						{darkCanvas ? "Dark" : "White"}
 					</button>
-					<button type="button" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={undo} className="p-1.5 text-muted hover:text-text disabled:opacity-30">
+					<button type="button" title={shortcuts("Undo (Ctrl+Z)")} disabled={!canUndo} onClick={undo} className="p-1.5 text-muted hover:text-text disabled:opacity-30">
 						<Undo2 size={14} />
 					</button>
-					<button type="button" title="Redo (Ctrl+Y)" disabled={!canRedo} onClick={redo} className="p-1.5 text-muted hover:text-text disabled:opacity-30">
+					<button type="button" title={shortcuts("Redo (Ctrl+Y)")} disabled={!canRedo} onClick={redo} className="p-1.5 text-muted hover:text-text disabled:opacity-30">
 						<Redo2 size={14} />
 					</button>
 					<button type="button" title="Download PNG" onClick={handleDownload} className="p-1.5 text-muted hover:text-text">
@@ -588,7 +589,7 @@ function SketchpadPane(): React.JSX.Element {
 					value={caption}
 					onChange={(e) => setCaption(e.target.value)}
 					onKeyDown={(e) => {
-						if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+						if (e.key === "Enter" && appKey(e)) {
 							e.preventDefault();
 							void handleSendToChat();
 						}

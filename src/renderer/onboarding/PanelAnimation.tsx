@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Columns2, Layers, LayoutGrid, MousePointer2, Pause, Play } from "lucide-react";
+import { shortcuts } from "../platform.ts";
 
 export type DemoMode = "split" | "stack" | "desks";
 
@@ -308,9 +309,9 @@ export function PanelAnimation(): React.JSX.Element {
 											: "Click '+' in the top bar to open another Desk for a second project, or pick a Preset to rearrange panels immediately."}
 									</p>
 									<div className="mt-auto flex items-center gap-2 pt-2 text-[9.5px] text-muted">
-										<span className="border border-border bg-bg px-2 py-0.5">Ctrl+T: New Desk</span>
-										<span className="border border-border bg-bg px-2 py-0.5">Ctrl+Tab: Cycle Desks</span>
-										<span className="border border-border bg-bg px-2 py-0.5">Alt+1..9: Jump to Desk</span>
+										<span className="border border-border bg-bg px-2 py-0.5">{shortcuts("Ctrl+T: New Desk")}</span>
+										<span className="border border-border bg-bg px-2 py-0.5">{shortcuts("Ctrl+Tab: Cycle Desks")}</span>
+										<span className="border border-border bg-bg px-2 py-0.5">{shortcuts("Alt+1..9: Jump to Desk")}</span>
 									</div>
 								</div>
 							</div>

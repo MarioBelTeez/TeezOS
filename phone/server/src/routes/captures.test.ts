@@ -20,7 +20,8 @@ beforeEach(async () => {
 	await mkdir(dataDir, { recursive: true });
 });
 afterEach(async () => {
-	await rm(dir, { recursive: true, force: true });
+	// The log is still written after an answer; try again when that lands during the removal.
+	await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 type Call = readonly string[];

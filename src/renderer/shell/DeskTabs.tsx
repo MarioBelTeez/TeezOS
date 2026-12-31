@@ -6,6 +6,7 @@ import { useUi } from "../state/ui.ts";
 import { useWorkspaceIcons } from "../state/icons.ts";
 import { initials } from "./ActivityBar.tsx";
 import { closeDesk, moveDesk, newDesk, renameDesk, switchDesk } from "./dock-actions.ts";
+import { shortcuts } from "../platform.ts";
 
 /**
  * The desks along the top, like browser tabs: one per thing on the go, each
@@ -146,7 +147,7 @@ export function DeskTabs(): React.JSX.Element | null {
 			})}
 			<button
 				type="button"
-				title="New desk (Ctrl+T) — pick the project"
+				title={shortcuts("New desk (Ctrl+T): pick the project")}
 				aria-label="New desk"
 				onClick={(event) => {
 					const rect = event.currentTarget.getBoundingClientRect();

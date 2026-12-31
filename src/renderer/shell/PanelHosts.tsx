@@ -7,6 +7,7 @@ import { PANEL_LABEL, closePanel } from "./dock-actions.ts";
 import { PanelWindow } from "./panel-window.ts";
 import { hostOf, usePlaces } from "./popout-store.ts";
 import { moveBack } from "./popouts.ts";
+import { isMac } from "../platform.ts";
 
 /**
  * Draws every open panel, each into an element of its own (popout-store.ts)
@@ -31,11 +32,11 @@ export function PanelHosts(): React.JSX.Element {
 	);
 }
 
-/** The top of a panel's own window: drag it to move the window; the system draws the window buttons at its right. */
+/** The top of a panel's own window: drag it to move the window; the system draws the window buttons at its right (left on a Mac). */
 function WindowBar({ panel }: { readonly panel: PanelKind }): React.JSX.Element {
 	const Icon = PANEL_ICON[panel];
 	return (
-		<header className="drag-region relative flex h-8 shrink-0 items-center gap-1 border-b border-border bg-surface pr-[150px] pl-3">
+		<header className={`drag-region relative flex h-8 shrink-0 items-center gap-1 border-b border-border bg-surface ${isMac ? "pr-3 pl-[76px]" : "pr-[150px] pl-3"}`}>
 			<span className="pointer-events-none absolute inset-x-0 -bottom-px h-px bg-linear-to-r from-transparent via-red/60 to-transparent" />
 			<div
 				className="no-drag flex h-full min-w-0 items-center gap-1.5 pr-2 font-condensed text-[12px] tracking-[0.12em] uppercase"

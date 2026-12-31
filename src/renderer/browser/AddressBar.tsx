@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Download, ExternalLink, Lock, LockOpen, Minus, Plus, RotateCw, X } from "lucide-react";
 import { useBrowser, type BrowserTab } from "../state/browser.ts";
 import { IconButton } from "../shell/IconButton.tsx";
+import { shortcuts } from "../platform.ts";
 
 /**
  * Back, forward, reload or stop, the address (a URL, a host, or words to
@@ -100,7 +101,7 @@ export function AddressBar({ tab }: { readonly tab: BrowserTab }): React.JSX.Ele
 			</IconButton>
 			<button
 				type="button"
-				title="Reset zoom (Ctrl+0)"
+				title={shortcuts("Reset zoom (Ctrl+0)")}
 				onClick={() => api.zoom(tab.id, 0)}
 				className="w-10 font-mono text-[10px] text-muted hover:text-text"
 			>

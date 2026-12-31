@@ -14,6 +14,7 @@ import { IconButton } from "../shell/IconButton.tsx";
 import { usePanelWindow } from "../shell/panel-window.ts";
 import { clipboardHere } from "../shell/windows.ts";
 import { MarkdownPreview, isMarkdown } from "./MarkdownPreview.tsx";
+import { fileManager, shortcuts } from "../platform.ts";
 
 /**
  * Tabs, a breadcrumb, and one Monaco editor that swaps models as tabs change —
@@ -52,7 +53,7 @@ export function EditorArea({ workspace }: { readonly workspace: Workspace }): Re
 							onClick={() => void window.teez.workspaces.reveal(workspace.id, active.path)}
 							className="mt-2 cut-corner px-4 py-1 font-condensed text-xs uppercase tracking-wider ring-1 ring-border hover:ring-red/50"
 						>
-							Show in File Explorer
+							Show in {fileManager}
 						</button>
 					</div>
 				) : null}
@@ -444,7 +445,7 @@ function WelcomeAction({
 			className="cut-corner flex items-center gap-3 bg-surface px-4 py-2 font-condensed text-sm uppercase tracking-wider ring-1 ring-border transition-colors hover:ring-red/50"
 		>
 			{label}
-			<span className="font-mono text-[10px] normal-case text-muted">{keys}</span>
+			<span className="font-mono text-[10px] normal-case text-muted">{shortcuts(keys)}</span>
 		</button>
 	);
 }

@@ -20,16 +20,22 @@ function powerShell7(env: Env, exists: Exists): string | null {
 	return candidates.find((candidate) => candidate !== "" && exists(candidate)) ?? null;
 }
 
+/** $SHELL, or the system's usual one when an app started from the desktop has none. */
+function unixShell(env: Env, platform: NodeJS.Platform): string {
+	return env["SHELL"] || (platform === "darwin" ? "/bin/zsh" : "/bin/bash");
+}
+
 /** PowerShell 7 when installed, Windows PowerShell otherwise; $SHELL off Windows. */
 export function autoShell(env: Env, platform: NodeJS.Platform, exists: Exists): string {
-	if (platform !== "win32") return env["SHELL"] || "/bin/bash";
+	if (platform !== "win32") return unixShell(env, platform);
 	return powerShell7(env, exists) ?? "powershell.exe";
 }
 
 export type ShellProgram = { readonly file: string; readonly args: readonly string[]; readonly title: string };
 
 function describe(file: string, platform: NodeJS.Platform): ShellProgram {
-	if (platform !== "win32") return { file, args: [], title: "shell" };
+	// On macOS every terminal opens login shells: Homebrew and the rest are set up in .zprofile.
+	if (platform !== "win32") return { file, args: platform === "darwin" ? ["-l"] : [], title: "shell" };
 	if (/pwsh\.exe$/i.test(file)) return { file, args: ["-NoLogo"], title: "pwsh" };
 	if (/powershell\.exe$/i.test(file)) return { file, args: ["-NoLogo"], title: "powershell" };
 	if (/bash\.exe$/i.test(file)) return { file, args: ["--login", "-i"], title: "bash" };
@@ -54,6 +60,22 @@ export function shellProgram(choice: ShellChoice, env: Env, platform: NodeJS.Pla
 
 /** What Settings → Terminal shows: what "Automatic" means here, and whether Git Bash can be picked. */
 export function shellsAvailable(env: Env, platform: NodeJS.Platform, exists: Exists): { readonly auto: string; readonly gitBash: boolean } {
-	if (platform !== "win32") return { auto: env["SHELL"] || "/bin/bash", gitBash: false };
+	if (platform !== "win32") return { auto: unixShell(env, platform), gitBash: false };
 	return { auto: powerShell7(env, exists) ? "PowerShell 7" : "Windows PowerShell", gitBash: exists(GIT_BASH) };
+}
+
+/**
+ * The environment of a terminal. Started from the Dock, a macOS app has no
+ * language set, and shells then take every accent for two characters. What is
+ * left of an AppImage (the updater needs it, a shell does not) goes as well.
+ */
+export function terminalEnv(env: Env, platform: NodeJS.Platform): Record<string, string> {
+	const result: Record<string, string> = {};
+	for (const [name, value] of Object.entries(env)) if (value !== undefined) result[name] = value;
+	if (platform === "darwin" && !env["LANG"] && !env["LC_ALL"] && !env["LC_CTYPE"]) result["LANG"] = "en_US.UTF-8";
+	if (platform === "linux") {
+		delete result["APPIMAGE"];
+		delete result["APPDIR"];
+	}
+	return { ...result, TERM_PROGRAM: "TeezOS", COLORTERM: "truecolor" };
 }

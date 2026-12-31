@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { BrowserWindow, ipcMain, screen, systemPreferences, type IpcMainEvent, type Rectangle } from "electron";
 import { startupAnimationInfo, startupQuery, type StartupAnimationId, type StartupRequest, type StartupSettings } from "../../shared/startup-experience.ts";
 import type { Logger } from "../logger.ts";
+import { removeWindowMenu, startupWindowChrome } from "../window-chrome.ts";
 import { FADE_MS, HANDOVER_START, HOLD_LIMIT_MS, START_LIMIT_MS, fadeOpacity, frameReport, handoverStep, type HandoverState } from "./handover.ts";
 
 /**
@@ -47,12 +48,11 @@ export class StartupWindow {
 		const animation = options.animation ?? settings.animation;
 		this.#seconds = startupAnimationInfo(animation).duration;
 		const display = near ? screen.getDisplayMatching(near) : screen.getPrimaryDisplay();
+		const { byHand, ...chrome } = startupWindowChrome(process.platform);
 		this.#window = new BrowserWindow({
 			...display.bounds,
 			title: "TeezOS",
-			frame: false,
-			// Windows leaves the taskbar's strip free under a frameless window made full screen; there it is sized by hand below.
-			fullscreen: process.platform !== "win32",
+			...chrome,
 			thickFrame: false,
 			resizable: false,
 			skipTaskbar: true,
@@ -66,10 +66,10 @@ export class StartupWindow {
 				backgroundThrottling: false,
 			},
 		});
-		this.#window.removeMenu();
-		// Above the taskbar too.
+		removeWindowMenu(this.#window);
+		// Above the taskbar and the menu bar too.
 		this.#window.setAlwaysOnTop(true, "screen-saver");
-		if (process.platform === "win32") this.#window.setBounds(display.bounds);
+		if (byHand) this.#window.setBounds(display.bounds);
 		// Shown before its page is there, in the colour the animation starts from: no flash, and full screen from the first moment.
 		this.#window.show();
 		const contents = this.#window.webContents;

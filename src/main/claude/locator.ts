@@ -5,8 +5,9 @@
  * on PATH. Handing that path to the Agent SDK fails with a message about the
  * binary not matching the system's libc, which reads like a platform problem
  * and is really "that file is a script". The real executable lives inside the
- * package directory. So PATH is the last resort, npm shim directories are
- * skipped outright, and on Windows only a genuine `.exe` counts.
+ * package directory. So PATH is the last resort, and on Windows npm shim
+ * directories are skipped outright and only a genuine `.exe` counts. On macOS
+ * and Linux npm links straight to the executable, so what PATH has is usable.
  *
  * Pure and dependency-injected: the platform, home directory, PATH entries and
  * the file check all arrive as arguments, so every branch is testable on any
@@ -30,7 +31,7 @@ export type LocateResult =
 	  }
 	| { readonly ok: false; readonly reason: string };
 
-/** Path fragments that mark a directory as holding npm's shims, not binaries. */
+/** Path fragments that mark a Windows directory as holding npm's shims, not binaries. */
 const SHIM_DIR_MARKERS: readonly string[] = [
 	"/npm/",
 	"/.npm-global/",
@@ -70,9 +71,8 @@ function isShimDirectory(dir: string): boolean {
 
 /** Where a global npm install puts the package itself, per platform. */
 function npmGlobalCandidates(deps: LocateDeps): readonly string[] {
-	const exe = isWindows(deps.platform) ? "claude.exe" : "claude";
-
 	if (isWindows(deps.platform)) {
+		const exe = "claude.exe";
 		return [
 			joinFor(
 				deps.platform,
@@ -87,13 +87,12 @@ function npmGlobalCandidates(deps: LocateDeps): readonly string[] {
 		];
 	}
 
+	const prefixes = [`${deps.home}/.npm-global/lib`, "/usr/local/lib", "/usr/lib", `${deps.home}/.local/lib`, "/opt/homebrew/lib"];
 	return [
-		joinFor(deps.platform, deps.home, ".npm-global", "lib", ...PACKAGE_SUBPATH, exe),
-		joinFor(deps.platform, "/usr/local/lib", ...PACKAGE_SUBPATH, exe),
-		joinFor(deps.platform, "/usr/lib", ...PACKAGE_SUBPATH, exe),
-		joinFor(deps.platform, deps.home, ".local/lib", ...PACKAGE_SUBPATH, exe),
-		joinFor(deps.platform, deps.home, ".local", "bin", exe),
-		joinFor(deps.platform, "/opt/homebrew/bin", exe),
+		// The package names its executable claude.exe on every system; older versions had no extension.
+		...prefixes.flatMap((prefix) => ["claude", "claude.exe"].map((exe) => joinFor(deps.platform, prefix, ...PACKAGE_SUBPATH, exe))),
+		joinFor(deps.platform, deps.home, ".local", "bin", "claude"),
+		joinFor(deps.platform, "/opt/homebrew/bin", "claude"),
 	];
 }
 
@@ -103,7 +102,7 @@ function searchPath(deps: LocateDeps): string | null {
 	const names = isWindows(deps.platform) ? ["claude.exe"] : ["claude"];
 
 	for (const dir of deps.pathEntries) {
-		if (!dir || isShimDirectory(dir)) continue;
+		if (!dir || (isWindows(deps.platform) && isShimDirectory(dir))) continue;
 		for (const name of names) {
 			const candidate = joinFor(deps.platform, dir, name);
 			if (deps.isFile(candidate)) return candidate;
@@ -135,7 +134,7 @@ export function resolveClaudeBinary(deps: LocateDeps): LocateResult {
 		ok: false,
 		reason:
 			"Could not find the Claude Code executable. Install it with " +
-			"`npm install -g @anthropic-ai/claude-code`, or set the path in settings. " +
-			"Note that the `claude` on PATH is usually npm's shim, not the executable.",
+			"`npm install -g @anthropic-ai/claude-code`, or set the path in settings." +
+			(isWindows(deps.platform) ? " Note that the `claude` on PATH is usually npm's shim, not the executable." : ""),
 	};
 }

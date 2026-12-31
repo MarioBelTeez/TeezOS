@@ -1,4 +1,5 @@
 import { homedir, tmpdir } from "node:os";
+import { trashName } from "../../shared/platform.ts";
 import { app, dialog, ipcMain, shell, type BrowserWindow } from "electron";
 import type { SettingsStore } from "../settings/store.ts";
 import type { ConnectionManager } from "../connections/manager.ts";
@@ -178,12 +179,12 @@ export function registerSkillsIpc(
 		const window = getWindow();
 		const options = {
 			type: "warning" as const,
-			buttons: ["Move to Recycle Bin", "Cancel"],
+			buttons: [`Move to ${trashName(process.platform)}`, "Cancel"],
 			defaultId: 1,
 			cancelId: 1,
 			title: "Remove skill",
 			message: `Remove procedural skill "${name}" (${scope})?`,
-			detail: "Its folder will be moved to the Recycle Bin.",
+			detail: `Its folder will be moved to the ${trashName(process.platform)}.`,
 		};
 		const answer = window ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
 		if (answer.response !== 0) return { ok: false as const, reason: "cancelled" };

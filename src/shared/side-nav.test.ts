@@ -11,6 +11,16 @@ describe("mouseDirection", () => {
 	});
 });
 
+describe("keyDirection on a Mac", () => {
+	const key = (name: string, over: Partial<Parameters<typeof keyDirection>[0]> = {}) => keyDirection({ key: name, altKey: false, ctrlKey: false, metaKey: true, shiftKey: false, ...over }, "darwin");
+	test("Cmd+[ and Cmd+], never Option+arrows", () => {
+		expect(key("[")).toBe("back");
+		expect(key("]")).toBe("forward");
+		expect(key("[", { shiftKey: true })).toBeNull();
+		expect(key("ArrowLeft", { metaKey: false, altKey: true })).toBeNull();
+	});
+});
+
 describe("keyDirection", () => {
 	const key = (over: Partial<Parameters<typeof keyDirection>[0]>) => ({ key: "ArrowLeft", altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, ...over });
 	test("Alt+Left and Alt+Right", () => {
