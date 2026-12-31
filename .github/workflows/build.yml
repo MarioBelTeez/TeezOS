@@ -79,18 +79,15 @@ jobs:
         if: runner.os == 'Windows'
         run: node scripts/check-starts.mjs release/win-unpacked/TeezOS.exe pictures/windows.png
 
-      - name: Opens on macOS, from the disk images
+      - name: Opens on macOS, from the disk image
         if: runner.os == 'macOS'
         run: |
-          for arch in arm64 x64; do
-            hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg-$arch" release/*-mac-$arch.dmg
-            mkdir -p "$RUNNER_TEMP/$arch"
-            cp -R "$RUNNER_TEMP/dmg-$arch/TeezOS.app" "$RUNNER_TEMP/$arch/"
-            hdiutil detach "$RUNNER_TEMP/dmg-$arch"
-            codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/$arch/TeezOS.app"
-            # The Intel app runs through Rosetta here.
-            node scripts/check-starts.mjs "$RUNNER_TEMP/$arch/TeezOS.app/Contents/MacOS/TeezOS" pictures/mac-$arch.png
-          done
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" release/*-mac-arm64.dmg
+          mkdir "$RUNNER_TEMP/app"
+          cp -R "$RUNNER_TEMP/dmg/TeezOS.app" "$RUNNER_TEMP/app/"
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          codesign --verify --deep --strict "$RUNNER_TEMP/app/TeezOS.app"
+          node scripts/check-starts.mjs "$RUNNER_TEMP/app/TeezOS.app/Contents/MacOS/TeezOS" pictures/mac-arm64.png
 
       - name: Opens on Linux, installed and as an AppImage
         if: runner.os == 'Linux'
@@ -107,6 +104,43 @@ jobs:
         if: always()
         with:
           name: Pictures-${{ matrix.name }}
+          path: pictures/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The Mac above has Apple silicon; the Intel app is opened on an Intel Mac.
+  intel-mac:
+    name: Intel Mac
+    needs: build
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: TeezOS-macOS
+          path: release
+
+      - name: Opens on an Intel Mac, from the disk image
+        run: |
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" release/*-mac-x64.dmg
+          mkdir "$RUNNER_TEMP/app"
+          cp -R "$RUNNER_TEMP/dmg/TeezOS.app" "$RUNNER_TEMP/app/"
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          codesign --verify --deep --strict "$RUNNER_TEMP/app/TeezOS.app"
+          node scripts/check-starts.mjs "$RUNNER_TEMP/app/TeezOS.app/Contents/MacOS/TeezOS" pictures/mac-x64.png
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Pictures-Intel-Mac
           path: pictures/
           if-no-files-found: ignore
           retention-days: 7
