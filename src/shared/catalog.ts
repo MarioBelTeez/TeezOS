@@ -85,6 +85,18 @@ export const CATALOG: readonly Preset[] = [
 		secrets: [],
 		requires: "Press Install, or get it from github.com/h4ckf0r0day/obscura.",
 	},
+	{
+		id: "teezdive",
+		name: "TeezDive",
+		category: "Browser",
+		auth: "none",
+		blurb: "Desktop screen copilot: observe windows, draw click-through Guidance highlights, and act through a Safety Gate.",
+		transport: "stdio",
+		command: "teezdive-mcp",
+		args: [],
+		secrets: [],
+		requires: "Build github.com/MarioBelTeez/TeezDive (auto-detected from PATH or ~/Projects/teezdive).",
+	},
 	{ id: "playwright", name: "Playwright", category: "Browser", auth: "none", blurb: "Microsoft's browser automation: open, click, type, screenshot.", ...npx("@playwright/mcp@latest"), secrets: [] },
 	{ id: "chrome-devtools", name: "Chrome DevTools", category: "Browser", auth: "none", blurb: "Inspect pages, console, network and performance in Chrome.", ...npx("chrome-devtools-mcp@latest"), secrets: [] },
 	{

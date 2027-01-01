@@ -251,7 +251,9 @@ export class ConnectionManager {
 	/** A program TeezOS knows is run by its full path, so PATH does not matter. */
 	#located(connection: Connection): Connection {
 		const found = connection.command === TOOLS[connection.preset]?.command ? this.#find(connection.preset) : null;
-		return found ? { ...connection, command: found } : connection;
+		if (!found) return connection;
+		if (found.endsWith(".js") || found.endsWith(".mjs")) return { ...connection, command: "node", args: [found, ...(connection.args ?? [])] };
+		return { ...connection, command: found };
 	}
 
 	/** Only once signed in: before that, a 401 is reported rather than starting a sign-in. */

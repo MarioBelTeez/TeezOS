@@ -14,7 +14,7 @@ describe("catalogue", () => {
 	});
 
 	test("the ids people already saved keys under are still there", () => {
-		for (const id of ["github", "supabase", "brave-search", "context7", "obscura"]) expect(CATALOG.map((p) => p.id)).toContain(id);
+		for (const id of ["github", "supabase", "brave-search", "context7", "obscura", "teezdive"]) expect(CATALOG.map((p) => p.id)).toContain(id);
 	});
 });
 

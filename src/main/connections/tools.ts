@@ -9,7 +9,12 @@ import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:f
 import path from "node:path";
 import { promisify } from "node:util";
 
-export type Tool = { readonly command: string; readonly url: string; readonly sha256: string; readonly exe: string };
+export type Tool = {
+	readonly command: string;
+	readonly exe: string;
+	readonly url?: string;
+	readonly sha256?: string;
+};
 
 /** By preset id. Change the version and the checksum together. */
 export const TOOLS: Readonly<Record<string, Tool>> = {
@@ -18,6 +23,10 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
 		url: "https://github.com/h4ckf0r0day/obscura/releases/download/v0.3.0/obscura-x86_64-windows.zip",
 		sha256: "953de759aef7839876a03423cd905d64ad79a334be28bce4bc1cec642acea579",
 		exe: "obscura.exe",
+	},
+	teezdive: {
+		command: "teezdive-mcp",
+		exe: "teezdive-mcp.cmd",
 	},
 };
 
@@ -29,16 +38,31 @@ export type ToolHost = {
 	readonly arch: string;
 };
 
-export const canInstall = (id: string, host: ToolHost): boolean => Boolean(TOOLS[id]) && host.platform === "win32" && host.arch === "x64";
+export const canInstall = (id: string, host: ToolHost): boolean => {
+	const tool = TOOLS[id];
+	return Boolean(tool?.url && tool.sha256) && host.platform === "win32" && host.arch === "x64";
+};
 
 /** The program's full path: ours, the usual install folder, then PATH. */
 export function findTool(id: string, host: ToolHost): string | null {
 	const tool = TOOLS[id];
 	if (!tool) return null;
+	if (id === "teezdive") {
+		const envPath = host.env["TEEZDIVE_MCP_PATH"];
+		if (envPath && path.isAbsolute(envPath) && existsSync(envPath)) return envPath;
+	}
 	const exe = host.platform === "win32" ? tool.exe : tool.command;
 	const local = host.env["LOCALAPPDATA"];
-	const folders = [path.join(host.root, id), ...(local ? [path.join(local, "Programs", "Obscura", "bin")] : []), ...(host.env["PATH"] ?? host.env["Path"] ?? "").split(path.delimiter).filter((p) => path.isAbsolute(p))];
-	return folders.map((folder) => path.join(folder, exe)).find((file) => existsSync(file)) ?? null;
+	const home = host.env["USERPROFILE"] ?? host.env["HOME"];
+	const extraFolders = id === "obscura" && local ? [path.join(local, "Programs", "Obscura", "bin")] : [];
+	const folders = [path.join(host.root, id), ...extraFolders, ...(host.env["PATH"] ?? host.env["Path"] ?? "").split(path.delimiter).filter((p) => path.isAbsolute(p))];
+	const direct = folders.map((folder) => path.join(folder, exe)).find((file) => existsSync(file));
+	if (direct) return direct;
+	if (id === "teezdive" && home && path.isAbsolute(home)) {
+		const localBuild = path.join(home, "Projects", "teezdive", "out", "mcp", "server.js");
+		if (existsSync(localBuild)) return localBuild;
+	}
+	return null;
 }
 
 const download = async (url: string): Promise<Buffer> => {
@@ -54,7 +78,7 @@ const unzip = async (zip: string, into: string): Promise<void> => {
 
 export async function installTool(id: string, host: ToolHost, deps = { download, unzip }): Promise<string> {
 	const tool = TOOLS[id];
-	if (!tool || !canInstall(id, host)) throw new Error("TeezOS can't install that here.");
+	if (!tool || !tool.url || !tool.sha256 || !canInstall(id, host)) throw new Error("TeezOS can't install that here.");
 	const bytes = await deps.download(tool.url);
 	if (createHash("sha256").update(bytes).digest("hex") !== tool.sha256) throw new Error("The download does not match the expected file, so it was not installed.");
 	const target = path.join(host.root, id);

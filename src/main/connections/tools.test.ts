@@ -32,4 +32,13 @@ describe("tools", () => {
 	test("is not offered off Windows", async () => {
 		await expect(installTool("obscura", { ...host(), platform: "linux" })).rejects.toThrow(/can't install/);
 	});
+
+	test("auto-detects a local TeezDive MCP bundle from USERPROFILE/Projects/teezdive", () => {
+		const h = host();
+		const fakeHome = mkdtempSync(path.join(tmpdir(), "teezdive-home-"));
+		const bundle = path.join(fakeHome, "Projects", "teezdive", "out", "mcp", "server.js");
+		mkdirSync(path.dirname(bundle), { recursive: true });
+		writeFileSync(bundle, "// bundle\n");
+		expect(findTool("teezdive", { ...h, env: { USERPROFILE: fakeHome } })).toBe(bundle);
+	});
 });
